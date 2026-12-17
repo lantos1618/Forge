@@ -29,6 +29,7 @@ const LITTLE_ENDIAN = true
 const BUDGET_ERROR = "Scene exceeds native bridge capacity"
 const MISSING_MATERIAL = "Each solid needs a material before resolution"
 const NESTED_LINKS = "Nested assemblies are rigid groups. Declare constraints and joints at the root"
+const LIVE_GAS = "Chambers require a live mechanism slide"
 const EMPTY_GROUP = "An assembly must contain at least one solid"
 const FOREIGN_NODE = "Part does not belong to this assembly instance"
 const FOREIGN_FACE = "Face does not belong to this assembly instance"
@@ -207,6 +208,7 @@ export function encode(model: Assembly<Parts, JointMap>): EncodedScene {
     out.u32(location(joint.a).body)
     out.u32(location(joint.b).body)
     if (joint.kind === "fixed") return
+    if (joint.chamber) throw new Error(LIVE_GAS)
     const axis = AXES.findIndex(a => a.every((component, i) => component === joint.axis[i]))
     if (axis < 0) throw new Error(INVALID_AXIS)
     out.u8(axis)

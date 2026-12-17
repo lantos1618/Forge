@@ -11,6 +11,7 @@
 #include <Jolt/Physics/Collision/Shape/OffsetCenterOfMassShape.h>
 #include <Jolt/Physics/Collision/Shape/ScaledShape.h>
 #include <Jolt/Physics/Constraints/FixedConstraint.h>
+#include <Jolt/Physics/Constraints/DistanceConstraint.h>
 #include <Jolt/Physics/Constraints/HingeConstraint.h>
 #include <Jolt/Physics/Constraints/SliderConstraint.h>
 #include <algorithm>
@@ -25,6 +26,8 @@ namespace {
 // Forces scale with length, moments and inertia with its square.
 constexpr float scale=100, squaredScale=scale*scale;
 constexpr double maxStep=0.00025, maxFrame=10;
+// Short, thick flexure chains excite higher bending modes than the rigid demo.
+constexpr double maxFlexureStep=0.000125;
 constexpr unsigned maxBodies=128, maxPairs=8192, maxContacts=16384, mutexes=1;
 constexpr unsigned velocityIterations=20, positionIterations=6;
 constexpr float hullTolerance=1e-5f, penetrationSlop=0.0002f, speculativeDistance=0.01f;
@@ -32,6 +35,10 @@ constexpr float impactSpeed=0.2f;
 constexpr float minScale=1e-6f;
 constexpr float grabRate=1200, maxHandForce=35, maxSpeed=200, maxSpin=1000;
 constexpr float critical=2;
+constexpr double endMassFraction=0.5, maxPhaseStep=0.18, seatTolerance=1.e-7;
+constexpr double minSpringStep=1.e-6;
+constexpr auto invalidSpring="Invalid spring seats or initial span below solid height";
+constexpr auto stiffSpring="Spring stiffness requires substeps shorter than one microsecond";
 constexpr JPH::ObjectLayer fixedLayer=0, movingLayer=1;
 constexpr unsigned layerCount=2;
 constexpr auto invalidBody="Invalid mass, density or collision volume";
@@ -84,12 +91,15 @@ struct Rigid {
     std::vector<Material> materials;
 };
 
-Rigid rigid(const std::vector<Solid3D>& solids) {
+Rigid rigid(const std::vector<Solid3D>& solids,std::vector<MassProperties> props) {
     Rigid out;
     JPH::StaticCompoundShapeSettings compound;
-    std::vector<MassProperties> props;
     Vec3 center{};
     double total=0;
+    for (const auto& end:props) {
+        total+=end.mass;
+        center+=end.center*end.mass;
+    }
     for (const auto& solid:solids) {
         const auto m=solid.massProperties();
         if (!(m.mass>0)) throw std::invalid_argument(invalidBody);
@@ -176,11 +186,18 @@ struct Contacts final : JPH::ContactListener {
 } // namespace
 
 struct System::World {
+    struct Wire {
+        coil::Result properties;
+        JPH::Vec3 localA{}, localB{};
+    };
     Config config;
     std::vector<resolver::Pose> initial;
     std::vector<Rigid> solids;
     std::vector<JPH::Body*> bodies;
     std::vector<JPH::TwoBodyConstraint*> constraints;
+    std::vector<Wire> wires;
+    std::vector<std::optional<chamber::Gas>> chambers;
+    double timeLimit=maxStep;
     State state;
     Layers layers;
     Contacts contacts{solids,state.contacts};
@@ -195,7 +212,26 @@ struct System::World {
         if (assembly.poses.empty() || assembly.poses.size()>maxBodies || !assembly.resolve().converged)
             throw std::invalid_argument(invalidScene);
         initial=assembly.poses;
-        for (BodyId i=0;i<initial.size();++i) solids.push_back(rigid(assembly.solids(i)));
+        // Axial reduction. Lump half of the wire's mass at each seat, in
+        // that body's design coordinates, before building its mass tensor.
+        std::vector<std::vector<MassProperties>> ends(initial.size());
+        for (const auto& s:config.coils) {
+            if (s.a>=initial.size() || s.b>=initial.size() || s.a==s.b)
+                throw std::invalid_argument(invalidSpring);
+            auto result=coil::solve(s.wire);
+            if (!(norm(s.end-s.start)+seatTolerance>=result.solidHeight))
+                throw std::invalid_argument(invalidSpring);
+            const auto addEnd=[&](BodyId id,Vec3 point) {
+                const auto& pose=initial[id];
+                auto center=xyz(quat(pose.rotation).Conjugated()*vec(point-pose.translation));
+                ends[id].push_back({endMassFraction*result.mass,0,center,{},0});
+            };
+            addEnd(s.a,s.start);
+            addEnd(s.b,s.end);
+            wires.push_back({std::move(result)});
+        }
+        for (BodyId i=0;i<initial.size();++i)
+            solids.push_back(rigid(assembly.solids(i),std::move(ends[i])));
         physics.Init(maxBodies,mutexes,maxPairs,maxContacts,layers,layers,layers);
         auto options=physics.GetPhysicsSettings();
         options.mSpeculativeContactDistance=speculativeDistance;
@@ -217,6 +253,7 @@ struct System::World {
         held=nullptr;
         for (auto* constraint:constraints) physics.RemoveConstraint(constraint);
         constraints.clear();
+        chambers.clear();
         auto& api=physics.GetBodyInterface();
         for (auto* body:bodies) {
             auto id=body->GetID();
@@ -248,9 +285,79 @@ struct System::World {
             api.AddBody(body->GetID(),p.fixed?JPH::EActivation::DontActivate:JPH::EActivation::Activate);
         }
         for (const auto& link:config.joints) attach(link);
+        state.coils.assign(wires.size(),{});
+        for (std::size_t i=0;i<wires.size();++i) attachWire(i);
         state.bodies.resize(initial.size());
-        state.joints.resize(config.joints.size());
+        state.joints.assign(config.joints.size(),{});
         sample();
+    }
+
+    void attachWire(std::size_t i) {
+        auto& w=wires[i];
+        const auto& s=config.coils[i];
+        auto& a=*bodies[s.a];
+        auto& b=*bodies[s.b];
+        JPH::DistanceConstraintSettings stop;
+        stop.mPoint1=lengthUnits(s.start);
+        stop.mPoint2=lengthUnits(s.end);
+        w.localA=a.GetRotation().Conjugated()*(stop.mPoint1-a.GetCenterOfMassPosition());
+        w.localB=b.GetRotation().Conjugated()*(stop.mPoint2-b.GetCenterOfMassPosition());
+        if (a.IsStatic() && b.IsStatic()) return;
+        // A one-sided geometric limit at coil bind. Beyond free length the
+        // seats can separate without pulling one another back together.
+        stop.mMinDistance=float(w.properties.solidHeight*scale);
+        stop.mMaxDistance=std::numeric_limits<float>::max();
+        auto* constraint=stop.Create(a,b);
+        physics.AddConstraint(constraint);
+        constraints.push_back(constraint);
+        // Bound the frequency using a conservative upper bound on the
+        // inverse point mass over arbitrary directions, including rotation.
+        auto compliance=[](const JPH::Body& body,JPH::Vec3 local) {
+            if (body.IsStatic()) return 0.f;
+            auto inertia=body.GetInverseInertia();
+            return body.GetMotionProperties()->GetInverseMass()
+                +local.LengthSq()*(inertia(0,0)+inertia(1,1)+inertia(2,2));
+        };
+        const auto inverseMass=compliance(a,w.localA)+compliance(b,w.localB);
+        timeLimit=std::min(timeLimit,maxPhaseStep/std::sqrt(w.properties.rate*inverseMass));
+        if (timeLimit<minSpringStep) throw std::invalid_argument(stiffSpring);
+    }
+
+    void wireForce(std::size_t i,bool apply) {
+        const auto& s=config.coils[i];
+        const auto& w=wires[i];
+        auto& a=*bodies[s.a];
+        auto& b=*bodies[s.b];
+        const auto x=a.GetCenterOfMassPosition()+a.GetRotation()*w.localA;
+        const auto y=b.GetCenterOfMassPosition()+b.GetRotation()*w.localB;
+        const auto delta=y-x;
+        const auto length=delta.Length();
+        if (!(length>0)) throw std::runtime_error(invalidSpring);
+        const auto direction=delta/length;
+        auto& sample=state.coils[i];
+        sample.span=double(length)/scale;
+        sample.bound=sample.span<=w.properties.solidHeight+seatTolerance;
+        // Single-precision world transforms can perturb an unloaded seat by a few nm.
+        sample.compression=sample.span+seatTolerance>=s.wire.freeLength ? 0.
+            : s.wire.freeLength-std::max(sample.span,w.properties.solidHeight);
+        sample.force=w.properties.rate*sample.compression;
+        sample.stress=w.properties.peakStressPerMetre*sample.compression;
+        sample.peakStress=std::max(sample.peakStress,sample.stress);
+        if (apply) {
+            const auto f=direction*float(sample.force*scale);
+            if (a.IsDynamic()) a.AddForce(-f,x);
+            if (b.IsDynamic()) b.AddForce(f,y);
+            return;
+        }
+        // Report the component along a shared slide, without applying it twice.
+        for (std::size_t j=0;j<config.joints.size();++j) {
+            const auto& link=config.joints[j];
+            if (link.kind!=Kind::Slide) continue;
+            if (!((s.a==link.a && s.b==link.b) || (s.b==link.a && s.a==link.b))) continue;
+            const auto axis=bodies[link.a]->GetRotation()*quat(initial[link.a].rotation).Conjugated()
+                *vec(link.axis/norm(link.axis));
+            state.joints[j].springForce+=(s.b==link.b?1:-1)*sample.force*direction.Dot(axis);
+        }
     }
 
     void attach(const Link& l) {
@@ -261,6 +368,33 @@ struct System::World {
             throw std::invalid_argument(invalidJoint);
         auto& a=*bodies[l.a];
         auto& b=*bodies[l.b];
+        const auto& f=l.flexure;
+        const bool elastic=f.width || f.thickness || f.length || f.youngsModulus;
+        if (elastic) timeLimit=std::min(timeLimit,maxFlexureStep);
+        chambers.emplace_back();
+        if (l.chamber) {
+            const auto& c=*l.chamber;
+            if (l.kind!=Kind::Slide || !(l.lower+c.initialLength>0))
+                throw std::invalid_argument(invalidJoint);
+            auto& gas=chambers.back().emplace(c);
+            // Maximum compression, including heat that could have been added
+            // at the largest volume. Estimate an upper bound on gas stiffness.
+            const auto minLength=c.initialLength+l.lower;
+            const auto area=gas.volume/c.initialLength;
+            const auto pressure=c.pressure*std::pow(c.initialLength/minLength,c.gamma)
+                +(c.gamma-1)*c.heatJ/(area*minLength)*std::pow((c.initialLength+l.upper)/minLength,c.gamma-1);
+            const auto rate=c.gamma*pressure*area/minLength+l.stiffness;
+            const auto inverseMass=[](const JPH::Body& body){
+                return body.IsStatic()?0.f:body.GetMotionProperties()->GetInverseMass();
+            };
+            const auto omega=std::sqrt(rate*(inverseMass(a)+inverseMass(b)));
+            if (!std::isfinite(omega)) throw std::invalid_argument(invalidJoint);
+            timeLimit=std::min(timeLimit,maxPhaseStep/omega);
+            if (timeLimit<minSpringStep) throw std::invalid_argument(stiffSpring);
+        }
+        if (elastic && !(l.kind==Kind::Hinge && f.width>0 && f.thickness>0 && f.length>0 &&
+              f.youngsModulus>0 && f.rate()>0 && std::isfinite(float(f.rate()*squaredScale))))
+            throw std::invalid_argument(invalidJoint);
         JPH::TwoBodyConstraint* constraint=nullptr;
         if (l.kind==Kind::Fixed) {
             JPH::FixedConstraintSettings joint;
@@ -277,7 +411,13 @@ struct System::World {
                 joint.mNormalAxis1=joint.mNormalAxis2=axis.GetNormalizedPerpendicular();
                 joint.mLimitsMin=float(l.lower);
                 joint.mLimitsMax=float(l.upper);
+                // Jolt's angular spring solves the elastic and viscous
+                // moments together with all neighbouring constraints.
+                if (elastic) joint.mMotorSettings.mSpringSettings={
+                    JPH::ESpringMode::StiffnessAndDamping,
+                    float(f.rate()*squaredScale),float(l.damping*squaredScale)};
                 constraint=joint.Create(a,b);
+                if (elastic) static_cast<JPH::HingeConstraint*>(constraint)->SetMotorState(JPH::EMotorState::Position);
             } else if (l.kind==Kind::Slide) {
                 JPH::SliderConstraintSettings joint;
                 joint.SetSliderAxis(axis);
@@ -300,6 +440,13 @@ struct System::World {
         if (l.kind==Kind::Hinge) {
             const auto& hinge=*static_cast<JPH::HingeConstraint*>(constraints[i]);
             const auto speed=axis.Dot(b.GetAngularVelocity()-a.GetAngularVelocity());
+            if (l.flexure.youngsModulus>0) {
+                const auto theta=hinge.GetCurrentAngle();
+                const auto stress=l.flexure.fibreStress(theta);
+                auto& peak=state.joints[i].peakStress;
+                peak=std::max(peak,stress);
+                return {theta,speed,0,-l.flexure.rate()*theta,stress,peak};
+            }
             if (apply) {
                 auto t=axis*float(-speed*l.damping*squaredScale);
                 if (b.IsDynamic()) b.AddTorque(t);
@@ -312,12 +459,20 @@ struct System::World {
         const auto point=b.GetCenterOfMassPosition();
         const auto speed=axis.Dot(b.GetLinearVelocity()-a.GetPointVelocity(point))/scale;
         const double spring=l.stiffness*(l.rest-position);
+        JointState result{position,speed,spring};
+        if (const auto& gas=chambers[i]) {
+            result.pressure=gas->pressure;
+            result.temperature=gas->temperature;
+            result.volume=gas->volume;
+            result.gasForce=gas->force;
+            result.heatAdded=gas->heatAdded;
+        }
         if (apply) {
-            const auto f=axis*float((spring-l.damping*speed)*scale);
+            const auto f=axis*float((result.gasForce+spring-l.damping*speed)*scale);
             if (b.IsDynamic()) b.AddForce(f);
             if (a.IsDynamic()) a.AddForce(-f,point);
         }
-        return {position,speed,spring};
+        return result;
     }
 
     void sample() {
@@ -330,7 +485,8 @@ struct System::World {
             state.bodies[i]={xyz(displacement)/scale,{q.GetW(),q.GetX(),q.GetY(),q.GetZ()},
                 xyz(b.GetLinearVelocity())/scale,xyz(b.GetAngularVelocity())};
         }
-        for (std::size_t i=0;i<constraints.size();++i) state.joints[i]=joint(i,false);
+        for (std::size_t i=0;i<config.joints.size();++i) state.joints[i]=joint(i,false);
+        for (std::size_t i=0;i<wires.size();++i) wireForce(i,false);
     }
     void update(float h) {
         if (held) {
@@ -340,9 +496,15 @@ struct System::World {
             if (magnitude>maxHandForce*scale) force*=maxHandForce*scale/magnitude;
             held->AddForce(force,point);
         }
-        for (std::size_t i=0;i<constraints.size();++i) joint(i,true);
+        for (std::size_t i=0;i<config.joints.size();++i) joint(i,true);
+        for (std::size_t i=0;i<wires.size();++i) wireForce(i,true);
         if (physics.Update(h,1,&temporary,&jobs)!=JPH::EPhysicsUpdateError::None)
             throw std::runtime_error(capacity);
+        // Work follows the constrained displacement, including contact stops.
+        for (std::size_t i=0;i<chambers.size();++i) if (chambers[i]) {
+            const auto& slider=*static_cast<JPH::SliderConstraint*>(constraints[i]);
+            chambers[i]->advance(slider.GetCurrentPosition()/scale,h);
+        }
     }
 };
 
@@ -353,6 +515,7 @@ System::System(Assembly assembly, Config config) {
 System::~System()=default;
 void System::reset() { world_->clear(); world_->build(); }
 const State& System::state() const { return world_->state; }
+const coil::Result& System::coilProperties(std::size_t i) const { return world_->wires.at(i).properties; }
 void System::grab(BodyId id,Vec3 point) {
     auto& w=*world_;
     auto* body=w.bodies.at(id);
@@ -366,7 +529,7 @@ void System::drag(Vec3 target) { world_->target=lengthUnits(target); }
 void System::release() { world_->held=nullptr; }
 const State& System::step(double seconds) {
     if (!(seconds>0 && seconds<=maxFrame)) throw std::invalid_argument(badStep);
-    const int count=int(std::ceil(seconds/maxStep));
+    const int count=int(std::ceil(seconds/world_->timeLimit));
     const float h=float(seconds/count);
     if (!(h>0)) throw std::invalid_argument(badStep);
     // Report encounters over the requested interval, including brief impacts

@@ -2,9 +2,10 @@
 // so dimensions can change without reloading the module or starting Node again.
 import { createInterface } from "node:readline"
 import { pathToFileURL } from "node:url"
+import { coilMesh, direction } from "./src/CoilMesh.ts"
 import { registry, type Plugin } from "./src/Plugins.ts"
 import { builtins } from "./plugins/index.ts"
-import type { Body, Controls, JointMap, Mechanism, RigidPose, MeshPart, Node3D, Parts, SampledTrace, Trace, Vec3 } from "./src/index.ts"
+import type { Body, Controls, JointMap, Mechanism, RigidPose, MeshPart, Node3D, Parts, SampledTrace, Trace } from "./src/index.ts"
 
 const MISSING_MODEL = "Export a default function returning createEngine(...)"
 const MISSING_SLIDE = "Cannot locate the slide in the resolved assembly"
@@ -48,8 +49,18 @@ function applyPose(parts: MeshPart[], mechanism: Mechanism | undefined, poses: r
         ![...translation,...rotation].every(Number.isFinite) ||
         Math.abs(Math.hypot(...rotation)-1) > UNIT_TOLERANCE) throw new RangeError(BAD_POSE)
   }
-  for (const part of parts) {
-    const { translation, rotation } = poses[mechanism.description.bodies.indexOf(part.path[0])]
+  const { bodies, coils } = mechanism.description
+  for (const [index,part] of parts.entries()) {
+    const body = bodies.indexOf(part.path[0])
+    if (body < 0) {
+      // A spring changes pitch and can lift off its seat. Rebuild it between
+      // the posed anchors instead of rigidly moving the design mesh.
+      const coil = coils.find(c => c.name === part.path[0])
+      if (!coil) throw new Error(BAD_POSE)
+      parts[index] = coilMesh(coil, poses)
+      continue
+    }
+    const { translation, rotation } = poses[body]
     for (const buffer of [part.triangles, part.edges]) {
       for (let i=0; i<buffer.length; i+=XYZ) {
         const v = direction(rotation,[buffer[i],buffer[i+1],buffer[i+2]])
@@ -61,15 +72,6 @@ function applyPose(parts: MeshPart[], mechanism: Mechanism | undefined, poses: r
 
 function packed(array: Float32Array) {
   return Buffer.from(array.buffer, array.byteOffset, array.byteLength).toString(ENCODING)
-}
-
-// Rotate the local guide axis by the C++ resolver's world pose (w, x, y, z).
-function direction(q: Float64Array | readonly number[], [a, b, c]: Vec3) {
-  const [w, x, y, z] = q
-  const i = y * c - z * b, j = z * a - x * c, k = x * b - y * a
-  return [a + 2 * (w * i + y * k - z * j),
-          b + 2 * (w * j + z * i - x * k),
-          c + 2 * (w * k + x * j - y * i)]
 }
 
 async function solution(engine: ModelEngine, timeline = false) {
@@ -131,8 +133,8 @@ export function session(engine: ModelEngine, plugins: readonly Plugin[] = []) {
       engine.set(reset ? { ...defaults, ...values } : values)
       const { mass } = engine.resolve()
       const motion = solved && engine.hasPhysics ? await solution(engine, timeline) : undefined
-      const controls = Object.entries(engine.controls).map(([key, { min, max }]) =>
-        ({ key, min, max, value: engine.settings[key] }))
+      const controls = Object.entries(engine.controls).map(([key, { min, max, unit, options }]) =>
+        ({ key, min, max, unit, options, value: engine.settings[key] }))
       const parts = engine.mesh().map(({ path, color, mass, triangles, edges }) => ({
         path, color, grams: mass * TO_G,
         ...(includeGeometry ? { triangles: packed(triangles), edges: packed(edges) } : {}),

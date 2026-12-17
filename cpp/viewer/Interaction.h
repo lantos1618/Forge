@@ -9,4 +9,7 @@
 - (void)reset:(id)sender;
 - (NSArray *)pose;
 @property(nonatomic,readonly) BOOL active;
+@property(nonatomic,readonly) BOOL hasStress;
+@property(nonatomic,weak) NSTextField *wireReadout;
+@property(nonatomic,weak) NSTextField *gasReadout;
 @end

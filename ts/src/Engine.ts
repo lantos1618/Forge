@@ -1,4 +1,5 @@
 import { encode } from "./IrEncoder.ts"
+import { coilMesh } from "./CoilMesh.ts"
 import { createMechanism, type MechanismSpec } from "./Mechanism.ts"
 import { native, type Body, type SolidMesh } from "./Native.ts"
 import { sampleMotion, simulate, type Trace } from "./Simulation.ts"
@@ -14,6 +15,7 @@ const BAD_SEARCH = "Build the optimization with the engine's controls and b.opti
 const BAD_OBJECTIVE = "Expected a finite objective"
 const INFEASIBLE = "No feasible candidate within the evaluation budget"
 const ASSEMBLY = "assembly"
+const LENGTH = "mm"
 const AMBIGUOUS_MOTION = "Use one motion model per engine"
 
 /** One solid at its solved assembly pose. Flat xyz in metres, grouped into
@@ -43,7 +45,10 @@ function evaluate<C extends Controls, M extends Model, S extends Studies<M>>(
   const scene = new native.Scene(ir.bytes)
   const diagnostics = scene.resolve()
   const entries = Object.keys(model.parts).map((name, i) => [name, Object.freeze(scene.body(i))] as const)
-  const mass = u.kg(entries.reduce((sum, [, body]) => sum + body.mass, 0))
+  const mechanism = config.mechanism && createMechanism(model, config.mechanism(model.parts,settings), ir)
+  const coils = mechanism?.description.coils ?? []
+  const mass = u.kg(entries.reduce((sum, [, body]) => sum + body.mass, 0)
+    + coils.reduce((sum,wire)=>sum+wire.mass,0))
   const bodies = Object.freeze(Object.fromEntries(entries)) as Bodies<M>
   const resolved = Object.freeze({ ...diagnostics, mass, bodies, parts: model.parts as M["parts"] })
   const stresses = new Map<object, StressResult>()
@@ -89,9 +94,9 @@ function evaluate<C extends Controls, M extends Model, S extends Studies<M>>(
       }
     }
     collect(model.parts, [])
+    for (const wire of coils) result.push(coilMesh(wire))
     return result
   }
-  const mechanism = config.mechanism && createMechanism(model, config.mechanism(model.parts,settings), ir)
   return { model, resolved, run, trace, solve, mesh, mechanism }
 }
 
@@ -120,7 +125,8 @@ export function createEngine<C extends Controls, M extends Model, S extends Stud
     for (const [name, value] of Object.entries(patch)) {
       const spec = controls[name]
       if (!Object.hasOwn(controls, name) || typeof value !== "number" || !Number.isFinite(value) ||
-          value < spec.min || value > spec.max) throw new RangeError(BAD_CONTROL + " · " + name)
+          value < spec.min || value > spec.max || (spec.unit!==LENGTH && !Number.isSafeInteger(value)))
+        throw new RangeError(BAD_CONTROL + " · " + name)
       if (current[name] !== value) changed = true
     }
     if (changed) {
@@ -143,7 +149,8 @@ export function createEngine<C extends Controls, M extends Model, S extends Stud
       Float64Array.from(vary, k => start[k]),
       maxEvaluations, point => {
         ++evaluations
-        const changes = Object.fromEntries(vary.map((name, i) => [name, point[i] as Millimeters]))
+        const changes = Object.fromEntries(vary.map((name, i) =>
+          [name, (controls[name].unit===LENGTH ? point[i] : Math.round(point[i])) as Millimeters]))
         const settings = Object.freeze({ ...start, ...changes }) as Infer<C>
         const trial = design(settings)
         const context: Candidate<C> = {

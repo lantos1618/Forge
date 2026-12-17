@@ -1,7 +1,9 @@
 #import "Viewport.h"
 #import "Schema.h"
+#include <array>
 #include <cmath>
 #include <limits>
+#include <numbers>
 
 namespace {
 using V3 = simd_float3;
@@ -14,11 +16,13 @@ constexpr float edgeWidth = 1.05f, highlightWidth = 1.6f;
 constexpr int samples = 4, verticesPerLine = 6, triangleSize = 3;
 constexpr float packScale = 255;
 constexpr float selectionTint = 0.75;
-constexpr unsigned coilTurns = 10, ringsPerTurn = 36, tubeSides = 16;
-constexpr unsigned coilRings = coilTurns * ringsPerTurn;
-constexpr unsigned tubeVertices = (coilRings + 1) * tubeSides * 6; // strip quads + two cap fans
-constexpr float wireFraction = 0.15f, pitchClearance = 2.1f;
+constexpr float noStress = -1;
+constexpr NSUInteger stressBufferIndex = 3;
+// Keep the sweep and triangulation in step with the manufacturing mesh.
+constexpr unsigned ringsPerTurn = 48, tubeSides = 16, verticesPerQuad = 6;
+constexpr float turnRadians = 2*std::numbers::pi_v<float>;
 constexpr float minSpan = 1e-6f, verticalThreshold = 0.9f;
+constexpr V3 poleZ{0,0,1}, poleY{0,1,0};
 constexpr NSUInteger pointComponents = 3, recordedSlide = 0;
 enum class Pass { Shadow, Surface, Outline };
 constexpr V4 linePaint = {0.19,0.245,0.318,edgeWidth}, activePaint = {0.025,0.32,0.8,highlightWidth};
@@ -28,8 +32,12 @@ NSString *const background = @"background", *const paper = @"paper", *const colo
 NSString *const surface = @"surface", *const outlineFn = @"outline", *const shadowFn = @"shadow";
 NSString *const coilFn = @"coil", *const mechanismKey = @"mechanism";
 NSString *const bodiesKey = @"bodies", *const fixedKey = @"fixed", *const coilsKey = @"coils";
+NSString *const travelKey = @"travel";
 NSString *const firstBodyKey = @"a", *const secondBodyKey = @"b";
-NSString *const startKey = @"start", *const endKey = @"end", *const radiusKey = @"radius";
+NSString *const startKey = @"start", *const endKey = @"end", *const nameKey = @"name";
+NSString *const wireKey = @"wireDiameter", *const meanKey = @"meanDiameter", *const turnsKey = @"turns";
+NSString *const freeKey = @"freeLength", *const solidKey = @"solidHeight", *const yieldKey = @"yieldStrength";
+NSString *const innerKey = @"inner", *const outerKey = @"outer";
 NSString *const scaleFormat = @"%g mm";
 NSArray<NSString *> *const axisLabels = @[@"X", @"Y", @"Z"];
 
@@ -41,13 +49,19 @@ struct Bounds {
 struct Part {
     id<MTLBuffer> faces, edges;
     Bounds bounds;
+    Bounds travel;
     V4 paint;
     bool hidden = false;
     NSUInteger body = NSNotFound;
+    NSUInteger spring = NSNotFound;
     bool draggable = false;
 };
 struct Uniforms { Matrix clip, world; V4 viewport; Matrix model; };
-struct Coil { V4 startRadius, endWire, axisSpan, radial; simd_uint4 detail; };
+struct Coil {
+    V4 startRadius, endWire, axisSpan, radial, paint;
+    simd_uint4 detail;
+    simd_uint2 display;
+};
 struct Hit { NSInteger index = NSNotFound; float depth = infinity; };
 
 // All render and picking paths share the same rigid transforms. The model
@@ -81,29 +95,103 @@ V3 point(NSArray *coordinates) {
     return {[coordinates[0] floatValue],[coordinates[1] floatValue],[coordinates[2] floatValue]};
 }
 
-struct Spring {
-    NSUInteger a,b;
-    V3 start,end;
-    float radius;
+V3 reference(V3 axis) {
+    const auto pole=std::abs(axis.z)<verticalThreshold ? poleZ : poleY;
+    return simd_normalize(simd_cross(axis,pole));
+}
 
-    void append(std::vector<Coil>& coils, const Poses& poses) const {
-        const auto first=poses.model(a);
-        const auto from=transform(first,start), to=transform(poses.model(b),end);
-        const auto span=simd_distance(from,to);
-        if (!(span>minSpan)) return;
-        const V3 axis=(to-from)/span;
-        // Attach the starting turn to the first body. Swing that frame onto
-        // the line joining both anchors even when they rotate independently.
-        const auto rest=simd_distance(start,end);
-        const V3 design=rest>minSpan ? (end-start)/rest : V3{1,0,0};
-        const V3 pole=std::abs(design.z)<verticalThreshold ? V3{0,0,1} : V3{0,1,0};
-        const V3 radial=simd_normalize(simd_cross(pole,design));
-        auto rotate=[&](V3 v){ return simd_normalize(simd_mul(first,simd_make_float4(v,0)).xyz); };
-        const auto phase=simd_act(simd_quaternion(rotate(design),axis),rotate(radial));
-        const float wire=std::min(radius*wireFraction,span/(pitchClearance*(coilTurns+1)));
-        coils.push_back({simd_make_float4(from,radius-wire),simd_make_float4(to,wire),
-                         simd_make_float4(axis,span),simd_make_float4(phase,0),
-                         {coilRings,tubeSides,coilTurns,0}});
+struct Spring {
+    NSUInteger part,a,b;
+    V3 start,end;
+    float freeLength,solidHeight;
+    id<MTLBuffer> fibres;
+    Coil wire{};
+
+    bool load(id<MTLDevice> device,NSDictionary *spec,NSUInteger index,NSUInteger bodyCount) {
+        NSArray *first=spec[startKey], *second=spec[endKey];
+        if (first.count!=pointComponents || second.count!=pointComponents) return false;
+        part=index;
+        a=[spec[firstBodyKey] unsignedIntegerValue];
+        b=[spec[secondBodyKey] unsignedIntegerValue];
+        start=point(first);
+        end=point(second);
+        if (a>=bodyCount || b>=bodyCount || !(simd_distance(start,end)>minSpan)) return false;
+        const unsigned turns=[spec[turnsKey] unsignedIntValue];
+        const float radius=[spec[meanKey] floatValue]/2, gauge=[spec[wireKey] floatValue]/2;
+        freeLength=[spec[freeKey] floatValue];
+        solidHeight=[spec[solidKey] floatValue];
+        const float yield=[spec[yieldKey] floatValue];
+        NSArray *inner=spec[innerKey], *outer=spec[outerKey];
+        if (!turns || !(radius>gauge && gauge>0 && solidHeight>0 && freeLength>=solidHeight) ||
+            !(yield>0) || !inner.count || inner.count!=outer.count) return false;
+        wire.detail={turns*ringsPerTurn,tubeSides,turns,unsigned(inner.count-1)};
+        wire.startRadius.w=radius;
+        wire.endWire.w=gauge;
+        // The solver supplies Pa per metre. Upload the ratios per mm once,
+        // independent of the changing seat separation and display mode.
+        fibres=[device newBufferWithLength:inner.count*sizeof(simd_float2) options:MTLResourceStorageModeShared];
+        if (!fibres) return false;
+        auto samples=static_cast<simd_float2 *>(fibres.contents);
+        for (NSUInteger i=0;i<inner.count;++i)
+            samples[i]=simd_float2{[inner[i] floatValue],[outer[i] floatValue]}/yield/mmPerMetre;
+        return true;
+    }
+
+    Bounds update(const Poses& poses) {
+        const auto second=poses.model(b);
+        const auto from=transform(poses.model(a),start), to=transform(second,end);
+        const auto gap=simd_distance(from,to);
+        const auto design=simd_normalize(end-start);
+        auto rotate=[&](V3 v){ return simd_mul(second,simd_make_float4(v,0)).xyz; };
+        const V3 axis=gap>minSpan ? (to-from)/gap : rotate(design);
+        // The coil remains seated on B at lift-off. Only pitch changes.
+        const auto span=std::clamp(gap,solidHeight,freeLength);
+        const auto seat=to-axis*span;
+        auto radial=rotate(reference(design));
+        radial-=axis*simd_dot(axis,radial);
+        radial=simd_length(radial)>minSpan ? simd_normalize(radial) : reference(axis);
+        wire.startRadius.xyz=seat;
+        wire.endWire.xyz=to;
+        wire.axisSpan=simd_make_float4(axis,span);
+        wire.radial=simd_make_float4(radial,freeLength-span);
+        // A cheap conservative envelope for shadow placement each frame.
+        const auto gauge=wire.endWire.w;
+        const auto low=seat+axis*gauge, high=to-axis*gauge;
+        const V3 projection{simd_length(axis.yz),simd_length(axis.xz),simd_length(axis.xy)};
+        const auto extent=wire.startRadius.w*projection+gauge;
+        return {simd_min(low,high)-extent,simd_max(low,high)+extent};
+    }
+
+    // Only reconstruct the current sweep on the CPU for picking or measuring.
+    // Using the original design mesh here would hit wires at their old pitch.
+    template<class Visit> void triangles(Visit visit) const {
+        const auto axis=wire.axisSpan.xyz, radial=wire.radial.xyz;
+        const auto transverse=simd_cross(axis,radial);
+        const auto gauge=wire.endWire.w, radius=wire.startRadius.w;
+        const auto pitch=(wire.axisSpan.w-2*gauge)/wire.detail.z;
+        const auto rings=wire.detail.x;
+        std::array<V3,tubeSides> previous{},current;
+        for (unsigned i=0;i<=rings;++i) {
+            const float turn=float(i)/ringsPerTurn, angle=turnRadians*turn;
+            const auto outward=radial*std::cos(angle)+transverse*std::sin(angle);
+            const auto tangent=simd_normalize(axis*pitch+simd_cross(axis,outward)*turnRadians*radius);
+            const auto binormal=simd_cross(tangent,outward);
+            const auto center=wire.startRadius.xyz+axis*(gauge+turn*pitch)+outward*radius;
+            for (unsigned j=0;j<tubeSides;++j) {
+                const auto phi=turnRadians*j/tubeSides;
+                current[j]=center+gauge*(outward*std::cos(phi)+binormal*std::sin(phi));
+            }
+            for (unsigned j=0;j<tubeSides;++j) {
+                const auto next=(j+1)%tubeSides;
+                if (i) {
+                    visit(previous[j],previous[next],current[next]);
+                    visit(previous[j],current[next],current[j]);
+                }
+                if (!i) visit(center,current[next],current[j]);
+                if (i==rings) visit(center,current[j],current[next]);
+            }
+            previous=current;
+        }
     }
 };
 
@@ -197,9 +285,8 @@ NSPoint cursor(NSView *view, NSEvent *event) {
     viewer::Camera _camera;
     std::vector<Part> _parts;
     Poses _poses;
+    std::vector<float> _bodyStress;
     std::vector<Spring> _springs;
-    std::vector<Coil> _coils;
-    std::vector<bool> _visible;
     id<MTLCommandQueue> _queue;
     id<MTLRenderPipelineState> _ground, _solid, _line, _shadow, _coil;
     id<MTLDepthStencilState> _depth;
@@ -260,15 +347,10 @@ NSPoint cursor(NSView *view, NSEvent *event) {
     NSArray *bodies=mechanism[bodiesKey], *fixed=mechanism[fixedKey];
     _recording=!mechanism && motion;
     _poses.bodies.assign(_recording?1:bodies.count,matrix_identity_float4x4);
+    _bodyStress.clear();
     _springs.clear();
-    for (NSDictionary *spec in mechanism[coilsKey]) {
-        NSArray *start=spec[startKey], *end=spec[endKey];
-        if (start.count!=pointComponents || end.count!=pointComponents) continue;
-        const auto a=[spec[firstBodyKey] unsignedIntegerValue], b=[spec[secondBodyKey] unsignedIntegerValue];
-        const float radius=[spec[radiusKey] floatValue];
-        if (a<bodies.count && b<bodies.count && radius>0)
-            _springs.push_back({a,b,point(start),point(end),radius});
-    }
+    NSMutableDictionary *coils=[NSMutableDictionary dictionary];
+    for (NSDictionary *spec in mechanism[coilsKey]) if (spec[nameKey]) coils[spec[nameKey]]=spec;
     NSArray *delta=motion[field::offset];
     if (delta.count==pointComponents)
         [self applySlideOffset:V3{[delta[0] floatValue],[delta[1] floatValue],[delta[2] floatValue]}];
@@ -279,15 +361,35 @@ NSPoint cursor(NSView *view, NSEvent *event) {
         NSDictionary *item=solids[i];
         Part& part=_parts[i];
         part.bounds={};
+        part.spring=NSNotFound;
         NSString *root=[item[field::path] firstObject];
         part.body=bodies ? [bodies indexOfObject:root] : NSNotFound;
+        part.travel={};
+        NSArray *travel=mechanism[travelKey];
+        if (part.body<travel.count) {
+            for (NSArray *offset in travel[part.body])
+                if (offset.count==pointComponents) part.travel.include(point(offset));
+        }
         part.draggable=part.body<fixed.count && ![fixed[part.body] boolValue];
         if (_recording && [motion[field::names] containsObject:root]) part.body=recordedSlide;
+        part.paint=paintFromHex(item[field::color]);
+        // The part still owns selection and visibility. Its changing helix
+        // replaces the export snapshot instead of drawing a second spring.
+        if (NSDictionary *spec=coils[root]) {
+            Spring spring;
+            if (spring.load(self.device,spec,i,bodies.count)) {
+                part.body=NSNotFound;
+                part.draggable=false;
+                part.faces=part.edges=nil;
+                part.spring=_springs.size();
+                _springs.push_back(spring);
+                continue;
+            }
+        }
         part.faces=upload(self.device,item[field::triangles],&part.bounds);
         part.edges=upload(self.device,item[field::edges],nullptr);
-        part.paint=paintFromHex(item[field::color]);
     }
-    [self refreshCoils];
+    [self updateCoils];
     if (fit || _selection>=(NSInteger)_parts.size()) _selection=NSNotFound;
     if (fit) [self fitSelection:NO];
     self.needsDisplay=YES;
@@ -303,14 +405,24 @@ NSPoint cursor(NSView *view, NSEvent *event) {
     [self updateCoils];
     self.needsDisplay=YES;
 }
-- (void)refreshCoils {
-    _visible.assign(_poses.bodies.size(),false);
-    for (const auto &p:_parts) if (!p.hidden && p.body<_visible.size()) _visible[p.body]=true;
-    [self updateCoils];
+- (void)applyBodyStress:(const std::vector<float>&)ratios {
+    if (!_recording && ratios.size()==_poses.bodies.size()) _bodyStress=ratios;
+    else _bodyStress.clear();
+    if (_showStress) self.needsDisplay=YES;
 }
 - (void)updateCoils {
-    _coils.clear();
-    for (const auto &s:_springs) if (_visible[s.a] && _visible[s.b]) s.append(_coils,_poses);
+    for (auto &s:_springs) _parts[s.part].bounds=s.update(_poses);
+}
+- (Bounds)boundsForPart:(NSUInteger)i {
+    const auto& part=_parts.at(i);
+    if (part.spring==NSNotFound) return _poses.bounds(part);
+    Bounds bounds;
+    _springs[part.spring].triangles([&](V3 a,V3 b,V3 c) {
+        bounds.include(a);
+        bounds.include(b);
+        bounds.include(c);
+    });
+    return bounds;
 }
 - (void)fitSelection:(BOOL)selected {
     [self cancelGrab];
@@ -318,37 +430,36 @@ NSPoint cursor(NSView *view, NSEvent *event) {
     Bounds bounds;
     for (NSInteger i=0;i<(NSInteger)_parts.size();++i) {
         if (_parts[i].hidden || (selected && _selection!=NSNotFound && _selection!=i)) continue;
-        const auto partBounds=_poses.bounds(_parts[i]);
+        const auto partBounds=[self boundsForPart:i];
         if (partBounds.valid()) {
             bounds.include(partBounds.low);
             bounds.include(partBounds.high);
+            const auto& p=_parts[i];
+            if ((!selected || _selection==NSNotFound) && p.travel.valid() && p.bounds.valid()) {
+                bounds.include(p.bounds.low+p.travel.low);
+                bounds.include(p.bounds.high+p.travel.high);
+            }
         }
     }
-    if (!selected || _selection==NSNotFound) for (const auto &coil:_coils) {
-        const auto a=coil.startRadius.xyz, b=coil.endWire.xyz;
-        const auto outer=coil.startRadius.w+coil.endWire.w;
-        bounds.include(simd_min(a,b)-outer);
-        bounds.include(simd_max(a,b)+outer);
-    }
-    if (bounds.valid()) _camera.fit(bounds.low,bounds.high);
+    if (bounds.valid()) _camera.fit(bounds.low,bounds.high,_fitInsets.top,_fitInsets.bottom);
     self.needsDisplay=YES;
 }
 - (void)orient:(viewer::View)view { _camera.orient(view); [self fitSelection:NO]; }
 - (void)setSelection:(NSInteger)i { _selection=i; self.needsDisplay=YES; }
 - (void)setShowEdges:(BOOL)on { _showEdges=on; self.needsDisplay=YES; }
 - (void)setShowGrid:(BOOL)on { _showGrid=on; self.needsDisplay=YES; }
+- (void)setShowStress:(BOOL)on { _showStress=on; self.needsDisplay=YES; }
 - (void)toggleHidden:(NSInteger)i {
     if (i<0 || i>=(NSInteger)_parts.size()) return;
     if (i==_grabIndex) [self cancelGrab];
     _parts[i].hidden=!_parts[i].hidden;
-    [self refreshCoils];
     if (_parts[i].hidden && _selection==i) _selection=NSNotFound;
     self.needsDisplay=YES;
 }
 - (BOOL)hiddenPart:(NSInteger)i { return i>=0 && i<(NSInteger)_parts.size() && _parts[i].hidden; }
-- (void)showAll { for (auto &p : _parts) p.hidden=false; [self refreshCoils]; self.needsDisplay=YES; }
+- (void)showAll { for (auto &p : _parts) p.hidden=false; self.needsDisplay=YES; }
 - (V3)dimensions:(NSInteger)i {
-    const auto b=_poses.bounds(_parts.at(i));
+    const auto b=[self boundsForPart:i];
     return b.high-b.low;
 }
 - (void)mtkView:(MTKView *)view drawableSizeWillChange:(CGSize)size {
@@ -365,10 +476,6 @@ NSPoint cursor(NSView *view, NSEvent *event) {
     _axes.camera=_camera; _axes.needsDisplay=YES;
     float ground=infinity;
     for (const auto &p:_parts) if (!p.hidden && p.bounds.valid()) ground=std::min(ground,_poses.ground(p));
-    for (const auto &coil:_coils) {
-        const auto low=std::min(coil.startRadius.z,coil.endWire.z);
-        ground=std::min(ground,low-coil.startRadius.w-coil.endWire.w);
-    }
     const auto clip=_camera.matrix();
     float spacing=_showGrid ? niceLength(_camera.unitsPerPoint()*gridPoints) : 0;
     Uniforms u{clip,simd_inverse(clip),{float(size.width),float(size.height),spacing,std::isfinite(ground)?ground:0},
@@ -393,6 +500,11 @@ NSPoint cursor(NSView *view, NSEvent *event) {
             if (first || p.body!=last) {
                 u.model=_poses.model(p.body);
                 [encoder setVertexBytes:&u length:sizeof u atIndex:1];
+                if (pass==Pass::Surface) {
+                    const float ratio=_showStress && p.body<_bodyStress.size() && std::isfinite(_bodyStress[p.body])
+                        ? _bodyStress[p.body] : noStress;
+                    [encoder setVertexBytes:&ratio length:sizeof ratio atIndex:stressBufferIndex];
+                }
                 first=false;
                 last=p.body;
             }
@@ -400,13 +512,20 @@ NSPoint cursor(NSView *view, NSEvent *event) {
             [encoder setVertexBuffer:buffer offset:0 atIndex:0];
             [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:edge?count/2*verticesPerLine:count];
         }
-        if (edge || _coils.empty()) return;
+        if (edge || _springs.empty()) return;
         [encoder setRenderPipelineState:_coil];
         [encoder setVertexBytes:&u length:sizeof u atIndex:1];
-        for (auto coil:_coils) {
-            coil.detail.w=pass==Pass::Shadow;
+        for (const auto &spring:_springs) {
+            const auto &part=_parts[spring.part];
+            if (part.hidden) continue;
+            auto coil=spring.wire;
+            coil.display={unsigned(pass==Pass::Shadow),unsigned(_showStress)};
+            coil.paint=part.paint;
+            if (_selection==NSInteger(spring.part)) coil.paint.w=selectionTint;
+            const auto count=(coil.detail.x+1)*tubeSides*verticesPerQuad;
             [encoder setVertexBytes:&coil length:sizeof coil atIndex:0];
-            [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:tubeVertices];
+            [encoder setVertexBuffer:spring.fibres offset:0 atIndex:2];
+            [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:count];
         }
     };
     if (clip.columns[2].z<0) draw(_shadow,Pass::Shadow);
@@ -425,13 +544,18 @@ NSPoint cursor(NSView *view, NSEvent *event) {
         if (part.hidden) continue;
         const auto matrix=_poses.model(part.body);
         auto project=[&](V3 v){ return _camera.project(transform(matrix,v)); };
+        auto check=[&](V3 a,V3 b,V3 c){
+            const float z=depthAt(V3{float(p.x),float(p.y),0},project(a),project(b),project(c));
+            if (z<hit.depth) hit={NSInteger(i),z};
+        };
+        if (part.spring!=NSNotFound) {
+            _springs[part.spring].triangles(check);
+            continue;
+        }
         const auto vertices=static_cast<const V3 *>(part.faces.contents);
         auto count=part.faces.length/sizeof(V3);
-        for (NSUInteger t=0;t<count;t+=triangleSize) {
-            const float z=depthAt(V3{float(p.x),float(p.y),0},project(vertices[t]),
-                                  project(vertices[t+1]),project(vertices[t+2]));
-            if (z<hit.depth) hit={NSInteger(i),z};
-        }
+        for (NSUInteger t=0;t<count;t+=triangleSize)
+            check(vertices[t],vertices[t+1],vertices[t+2]);
     }
     return hit;
 }

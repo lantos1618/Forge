@@ -1,5 +1,5 @@
 import { Axis, u, type Damping, type Density, type Length, type Millimeters,
-  type Pascals, type Radians, type RotaryDamping, type Stiffness, type Vec3 } from "./Units.ts"
+  type Pascals, type Radians, type RotaryDamping, type Seconds, type Stiffness, type Vec3 } from "./Units.ts"
 import { physics, stress, optimize } from "./Studies.ts"
 
 export * from "./Units.ts"
@@ -17,6 +17,13 @@ const ROOT = 1n
 const NO_DAMPING = u.NsPerM(0)
 const NO_ROTARY_DAMPING = u.NmsPerRad(0)
 const INVALID_HINGE = "Expected a nonzero hinge axis, limits within ±π containing zero and nonnegative damping"
+const INVALID_OPTIONS = "Expected distinct, nonempty option labels and a valid initial index"
+const INVALID_COUNT = "Expected integer input, minimum and maximum"
+const INVALID_GAS = "Expected a positive chamber, absolute pressures, gamma > 1, Kelvin temperature and timed nonnegative heat"
+const INVALID_TRAVEL = "The travel limits must leave a positive gas volume"
+const INVALID_COIL = "Expected a round compression coil with positive free pitch clearance and 1–128 whole turns"
+const MAX_COIL_TURNS = 128
+const COUNT = "count", CHOICE = "choice", BEAM = "beam", QUICK = "quick"
 const SKETCH = "sketch"
 const JOINT_ERROR = "Joint endpoints must be distinct parts of this assembly"
 const CONSTRAINT_ERROR = "Mate references must belong to this assembly"
@@ -49,7 +56,8 @@ function positive(...numbers: number[]) {
 }
 
 export interface Input {
-  readonly unit: "mm"
+  readonly unit: "mm" | "count" | "choice"
+  readonly options?: readonly string[]
   readonly value: Millimeters
   readonly min: Millimeters
   readonly max: Millimeters
@@ -65,6 +73,18 @@ function mm(value: Millimeters, min: Millimeters = -Number.MAX_VALUE, max: Milli
     unit: "mm", value, min, max,
     range: (lo: Millimeters, hi: Millimeters) => mm(value, lo, hi),
   })
+}
+
+function count(value:number, min=1, max=MAX_COIL_TURNS): Input {
+  if (![value,min,max].every(Number.isSafeInteger)) throw new RangeError(INVALID_COUNT)
+  return Object.freeze({ ...mm(value,min,max), unit:COUNT,
+    range: (lo:number,hi:number) => count(value,lo,hi) })
+}
+function choice(labels:readonly string[], initial=0): Input {
+  if (!labels.length || labels.some(v=>!v.trim()) || new Set(labels).size!==labels.length)
+    throw new RangeError(INVALID_OPTIONS)
+  return Object.freeze({ ...count(initial,0,labels.length-1), unit:CHOICE,
+    options:Object.freeze([...labels]), range: () => { throw new RangeError(INVALID_OPTIONS) } })
 }
 
 export interface Material {
@@ -231,11 +251,30 @@ export const Mate = Object.freeze({
 })
 
 export interface Spring { readonly rate: Stiffness; readonly freeLength: Length }
+export interface Chamber {
+  readonly bore: Millimeters
+  readonly initialLength: Millimeters
+  readonly pressure: Pascals
+  readonly backPressure: Pascals
+  readonly gamma: number
+  readonly temperature: number
+  readonly heatJ?: number
+  readonly heatDuration?: Seconds
+}
+function chamber(c: Chamber): Chamber {
+  const {bore, initialLength, pressure, backPressure, gamma, temperature, heatJ=0, heatDuration=0}=c
+  finite(bore,initialLength,pressure,backPressure,gamma,temperature,heatJ,heatDuration)
+  if (bore<=0 || initialLength<=0 || pressure<=0 || backPressure<0 || gamma<=1 ||
+      temperature<=0 || heatJ<0 || heatDuration<0 || (heatJ>0 && !heatDuration))
+    throw new RangeError(INVALID_GAS)
+  return Object.freeze({...c})
+}
 export interface SlideOptions {
   readonly axis: Vec3
   readonly limits: readonly [Millimeters, Millimeters]
   readonly damping?: Damping
   readonly spring?: Spring
+  readonly chamber?: Chamber
 }
 export type SlideJoint = Readonly<SlideOptions & {
   kind: "slide"; a: Node3D; b: Node3D; damping: Damping
@@ -254,28 +293,70 @@ function slide(a: Node3D, b: Node3D, options: SlideOptions): SlideJoint {
     finite(spring.freeLength)
     if (spring.freeLength < 0) throw new RangeError("Negative spring length")
   }
+  if (options.chamber && options.chamber.initialLength+limits[0]<=0) throw new RangeError(INVALID_TRAVEL)
   const direction: Vec3 = [axis[0] / norm, axis[1] / norm, axis[2] / norm]
   return Object.freeze({
     kind: "slide", a, b, damping,
     axis: Object.freeze(direction), limits: Object.freeze([...limits] as const),
     ...(spring && { spring: Object.freeze({ ...spring }) }),
+    ...(options.chamber && { chamber:chamber(options.chamber) }),
   })
 }
 
 export type XYZ = Vec3<Millimeters>
+export type CoilMethod = typeof BEAM | typeof QUICK
+export interface CoilOptions {
+  readonly wireDiameter: Millimeters
+  readonly meanDiameter: Millimeters
+  readonly turns: number
+  readonly freeLength: Millimeters
+  readonly method?: CoilMethod
+}
+export interface MountedCoil extends Required<CoilOptions> {
+  readonly material: Material
+  readonly a: Node3D
+  readonly b: Node3D
+  readonly start: XYZ
+  readonly end: XYZ
+}
+
+/** A compression spring seats on two bodies. All geometry is expressed in world mm. */
+function coil(mat:Material, {wireDiameter,meanDiameter,turns,freeLength,method=BEAM}:CoilOptions) {
+  positive(wireDiameter,meanDiameter,freeLength)
+  if (!(meanDiameter>wireDiameter && Number.isSafeInteger(turns) && turns>=1 && turns<=MAX_COIL_TURNS &&
+        freeLength>(turns+1)*wireDiameter && (method===QUICK || method===BEAM))) throw new RangeError(INVALID_COIL)
+  const wire=material(mat)
+  return Object.freeze({
+    between(a:Node3D, start:XYZ, b:Node3D, end:XYZ):MountedCoil {
+      return Object.freeze({a,b,start:Object.freeze([...start] as const),end:Object.freeze([...end] as const),
+        material:wire,wireDiameter,meanDiameter,turns,freeLength,method})
+    },
+  })
+}
+
+export interface FlexureSection {
+  readonly width:Millimeters
+  readonly thickness:Millimeters
+  readonly length:Millimeters
+}
+function flexure(mat:Material, {width,thickness,length}:FlexureSection) {
+  positive(width,thickness,length)
+  return Object.freeze({material:material(mat),width,thickness,length})
+}
 export interface HingeOptions {
   readonly pivot: XYZ
   readonly axis: Vec3
   readonly limits: readonly [Radians, Radians]
   readonly damping?: RotaryDamping
+  readonly flexure?:ReturnType<typeof flexure>
 }
-function hinge(a: Node3D, b: Node3D, { pivot, axis, limits, damping = NO_ROTARY_DAMPING }: HingeOptions) {
+function hinge(a: Node3D, b: Node3D, { pivot, axis, limits, damping = NO_ROTARY_DAMPING, flexure }: HingeOptions) {
   finite(...pivot, ...axis, ...limits, damping)
   const length = Math.hypot(...axis)
   if (!Number.isFinite(length) || !length || limits[0] < -Math.PI || limits[1] > Math.PI ||
       limits[0] > 0 || limits[1] < 0 || damping < 0) throw new RangeError(INVALID_HINGE)
   const direction: Vec3 = [axis[0]/length, axis[1]/length, axis[2]/length]
-  return Object.freeze({ kind: "hinge" as const, a, b, damping, axis: Object.freeze(direction),
+  return Object.freeze({ kind: "hinge" as const, a, b, damping, flexure, axis: Object.freeze(direction),
     pivot: Object.freeze([...pivot] as const), limits: Object.freeze([...limits] as const) })
 }
 export type HingeJoint = ReturnType<typeof hinge>
@@ -385,7 +466,7 @@ export class Assembly<P extends Parts, J extends JointMap = {}> {
 
 export const b = Object.freeze({
   inputs: <C extends Controls>(schema: C): Readonly<C> => Object.freeze({ ...schema }),
-  mm, material, joint, physics, stress, optimize,
+  mm, count, choice, material, coil, flexure, chamber, joint, physics, stress, optimize,
   rect(width: Millimeters, height: Millimeters) {
     positive(width, height)
     return new Shape2D(RECT, [width, height])

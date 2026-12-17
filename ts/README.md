@@ -17,6 +17,17 @@ npm run bench
 
 `npm test` builds the native addon, type-checks the public API and runs both builder and integration tests. Use `npm run build` to rebuild just the addon after C++ changes.
 
+## Live studies
+
+| Source | Edit | Inspect |
+| --- | --- | --- |
+| [lever.ts](examples/lever.ts) | Wire diameter, mean diameter, turns, free length, material and solution method | Current and peak stress on the helix |
+| [flexure.ts](examples/flexure.ts) | Strip length, thickness, width and segment count | Hinge torque and outer-fibre stress |
+| [pneumatic.ts](examples/pneumatic.ts) | Absolute charge pressure, bore and coil | Travel, volume, gas temperature and force balance |
+| [power-stroke.ts](examples/power-stroke.ts) | Heat and pulse duration | Work from a prescribed heat input to the same sealed piston |
+
+Use `engine.controls` to inspect bounds and option labels. `b.choice` values are zero-based indices. The viewer's playback selection changes how quickly it advances the model. Calling `step(u.ms(10))` always advances ten simulated milliseconds.
+
 ## Drive the lever
 
 On macOS, run `npm run view` and drag the orange grip to the right. Choose **Code** (⌘E) to edit [lever.ts](examples/lever.ts). Save with ⌘S to rebuild the model. To repeat a drag from TypeScript, use the same engine headlessly.
@@ -31,12 +42,13 @@ mechanism.grab("lever", [0, 90, 30])
 mechanism.drag([60, 70, 30])
 mechanism.step(u.ms(600))
 const held = mechanism.step(u.ms(30))
+console.log(mechanism.description.coils[0].rate, held.coils.returnSpring.stress / u.MPa(1))
 console.log(held.joints.guide.position / u.mm(1), held.joints.guide.springForce, held.contacts)
 mechanism.release()
 console.log(mechanism.step(u.ms(500)).joints.guide.position / u.mm(1))
 ```
 
-The grab names the body you pull. Both points are world XYZ coordinates in mm. The first output gives held travel in mm, signed spring force in N and the contacts Forge detected from the solids. The second gives travel after release. See [interactive contact](../DSL.md#interactive-contact) for supported shapes and units.
+The grab names the body you pull. Both points are world XYZ coordinates in mm. The first output gives stiffness in N/m and the estimated wire stress in MPa. The next gives held travel in mm, signed spring force in N and the contacts Forge detected from the solids. The last gives travel after release. See [interactive contact](../DSL.md#interactive-contact) for supported shapes and units.
 
 ## A complete first study
 

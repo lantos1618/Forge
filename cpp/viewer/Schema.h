@@ -11,6 +11,7 @@ inline NSString *const motion = @"motion", *const names = @"names", *const offse
 inline NSString *const axis = @"axis", *const samples = @"samples", *const velocity = @"velocity";
 inline NSString *const spring = @"springN", *const stop = @"stopN";
 inline NSString *const controls = @"controls", *const key = @"key", *const value = @"value";
+inline NSString *const options = @"options", *const unit = @"unit", *const coils = @"coils";
 inline NSString *const min = @"min", *const max = @"max", *const error = @"error";
 inline NSString *const hasPhysics = @"hasPhysics", *const mm = @"mm", *const ms = @"ms", *const peak = @"peakN";
 }

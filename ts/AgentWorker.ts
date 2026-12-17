@@ -1,16 +1,19 @@
 import { parentPort, workerData } from "node:worker_threads"
 import type { createEngine } from "./src/index.ts"
 import { runMechanism } from "./src/AgentMechanism.ts"
+import { waveBenchmark } from "./src/WaveBenchmark.ts"
 import { session } from "./viewer.ts"
 
 const OP = {
+  wave: "wave",
   describe: "describe", schema: "schema", resolve: "resolve", physics: "physics",
   trace: "trace", mechanism: "mechanism", stress: "stress", mesh: "mesh", tool: "tool",
 } as const
 const BAD_MODEL = "Export a default function returning createEngine(...)"
 const BAD_ID = "Expected a string or safe integer id"
 const BAD_OP = "Unknown operation. Use describe to list supported operations"
-const BAD_INPUT = "Expected values to be an object of dimensions in millimetres"
+const BAD_INPUT = "Expected values to be an object of model controls"
+const BAD_WAVE = "The wave benchmark accepts cells and reactive independently of any CAD model"
 const BAD_STUDY = "Expected study to name a registered stress study"
 const BAD_TOOL = "Expected a tool id and optional nonnegative part index"
 const BAD_POSE = "Expected solved to be a boolean"
@@ -31,6 +34,8 @@ type Job = {
   solved?: boolean
   maxSamples?: number
   actions?: unknown
+  cells?: 200|400|800
+  reactive?: boolean
 }
 
 // The trusted module loads once per worker. Each request gets a fresh engine
@@ -39,9 +44,16 @@ const model = await import(workerData)
 if (typeof model.default !== "function") throw new TypeError(BAD_MODEL)
 parentPort!.postMessage(READY)
 
-async function execute({ op, values = {}, study, tool, part, solved, maxSamples, actions }: Job) {
+async function execute({ op, values = {}, study, tool, part, solved, maxSamples, actions, cells, reactive }: Job) {
   if (!values || typeof values !== "object" || Array.isArray(values)) throw new Error(BAD_INPUT)
   if (solved !== undefined && typeof solved !== "boolean") throw new Error(BAD_POSE)
+  if (op===OP.wave) {
+    if (Object.keys(values).length || solved!==undefined || actions!==undefined) throw new Error(BAD_WAVE)
+    const {frames,...summary}=waveBenchmark({cells,reactive})
+    return {...summary,frames:frames.map(({time,front,pressure,reacted})=>({
+      time,front,peakPressure:Math.max(...pressure),meanReacted:reacted.reduce((a,b)=>a+b,0)/reacted.length,
+    }))}
+  }
   const engine: ReturnType<typeof createEngine> = await model.default()
   engine.set(values)
   switch (op) {
@@ -80,7 +92,9 @@ async function execute({ op, values = {}, study, tool, part, solved, maxSamples,
       const hasMechanism = !!live
       const mechanism = live && {
         bodies: live.bodies.map((name, i) => ({ name, fixed: live.fixed[i] })),
-        joints: live.joints.map(({name, kind, a, b}) => ({ name, kind, a: live.bodies[a], b: live.bodies[b] })),
+        coils: live.coils.map(({name,method,rate,mass,peakStressPerMetre,yieldStrength}) =>
+          ({name,method,rate,mass,peakStressPerMetre,yieldStrength})),
+        joints: live.joints.map(link => ({ ...link, a: live.bodies[link.a], b: live.bodies[link.b] })),
       }
       const studies = Object.keys(engine.stress)
       const operations = Object.values(OP).filter(name => {

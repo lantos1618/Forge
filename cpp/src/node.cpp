@@ -2,6 +2,7 @@
 #include <napi.h>
 #include "cad/ffi.h"
 #include "cad/optimize.hpp"
+#include "cad/wave.hpp"
 #include "mechanism_config.hpp"
 
 #include <algorithm>
@@ -25,6 +26,15 @@ constexpr auto nodes = "nodes", elements = "elements", iterations = "iterations"
 constexpr auto mechanism = "Mechanism", grab = "grab", drag = "drag", release = "release";
 constexpr auto reset = "reset", state = "state", omega = "angularVelocity", speed = "speed";
 constexpr auto bodies = "bodies", joints = "joints", contacts = "contacts";
+constexpr auto coils = "coils", properties = "coilProperties", rate = "rate", solidHeight = "solidHeight";
+constexpr auto peakPerLength = "peakStressPerMetre", inner = "inner", outer = "outer";
+constexpr auto span = "span", compression = "compression", force = "force", bound = "bound", peakStress = "peakStress";
+constexpr auto springTorque = "springTorque";
+constexpr auto pressure = "pressure", temperature = "temperature", volume = "volume";
+constexpr auto gasForce = "gasForce", heatAdded = "heatAdded";
+constexpr auto wave = "waveBenchmark", time = "time", front = "front", reacted = "reacted";
+constexpr auto xMin = "xMin", xMax = "xMax", frames = "frames";
+constexpr auto energy = "energy", initial = "initial", finalValue = "final", inflow = "netInflow";
 constexpr auto a = "a", b = "b", childA = "childA", childB = "childB";
 constexpr auto depth = "depth", point = "point", normal = "normal";
 }
@@ -34,6 +44,7 @@ constexpr auto invalidNumber = "Expected a finite number";
 constexpr auto invalidIndex = "Expected a nonnegative integer within native range";
 constexpr auto invalidVector = "Expected a Float64Array";
 constexpr auto invalidBatch = "A batch must contain at least one step";
+constexpr auto invalidWave = "Expected a boolean reaction switch";
 constexpr uint32_t activeStudy = 0; // TS owns a copy of each completed study.
 
 double scalar(Value v) {
@@ -187,6 +198,18 @@ class Mechanism : public ObjectWrap<Mechanism> {
     void drag(const CallbackInfo& info) { system.drag({scalar(info[0]),scalar(info[1]),scalar(info[2])}); }
     void release(const CallbackInfo&) { system.release(); }
     void reset(const CallbackInfo&) { system.reset(); }
+    Napi::Value coilProperties(const CallbackInfo& info) {
+        auto env=info.Env();
+        auto row=Object::New(env);
+        const auto& c=system.coilProperties(indexOf(info[0]));
+        row.Set(key::rate,c.rate);
+        row.Set(key::mass,c.mass);
+        row.Set(key::solidHeight,c.solidHeight);
+        row.Set(key::peakPerLength,c.peakStressPerMetre);
+        row.Set(key::inner,numbers(env,c.inner));
+        row.Set(key::outer,numbers(env,c.outer));
+        return row;
+    }
     Napi::Value step(const CallbackInfo& info) {
         system.step(scalar(info[0]));
         return state(info);
@@ -197,6 +220,7 @@ class Mechanism : public ObjectWrap<Mechanism> {
         auto result=Object::New(env);
         auto bodies=Array::New(env,s.bodies.size());
         auto joints=Array::New(env,s.joints.size());
+        auto coils=Array::New(env,s.coils.size());
         auto contacts=Array::New(env,s.contacts.size());
         for (unsigned i=0;i<s.bodies.size();++i) {
             const auto& body=s.bodies[i];
@@ -216,7 +240,26 @@ class Mechanism : public ObjectWrap<Mechanism> {
             row.Set(key::position,joint.position);
             row.Set(key::speed,joint.speed);
             row.Set(key::spring,joint.springForce);
+            row.Set(key::springTorque,joint.springTorque);
+            row.Set(key::stress,joint.stress);
+            row.Set(key::peakStress,joint.peakStress);
+            row.Set(key::pressure,joint.pressure);
+            row.Set(key::temperature,joint.temperature);
+            row.Set(key::volume,joint.volume);
+            row.Set(key::gasForce,joint.gasForce);
+            row.Set(key::heatAdded,joint.heatAdded);
             joints.Set(i,row);
+        }
+        for (unsigned i=0;i<s.coils.size();++i) {
+            const auto& spring=s.coils[i];
+            auto row=Object::New(env);
+            row.Set(key::span,spring.span);
+            row.Set(key::compression,spring.compression);
+            row.Set(key::force,spring.force);
+            row.Set(key::stress,spring.stress);
+            row.Set(key::peakStress,spring.peakStress);
+            row.Set(key::bound,spring.bound);
+            coils.Set(i,row);
         }
         for (unsigned i=0;i<s.contacts.size();++i) {
             const auto& c=s.contacts[i];
@@ -229,6 +272,7 @@ class Mechanism : public ObjectWrap<Mechanism> {
         }
         result.Set(key::bodies,bodies);
         result.Set(key::joints,joints);
+        result.Set(key::coils,coils);
         result.Set(key::contacts,contacts);
         return result;
     }
@@ -237,6 +281,7 @@ public:
         system(load(info),cad::mechanism::readConfig(vectorOf(info[1]))) {}
     static Function create(Napi::Env env) {
         return DefineClass(env,key::mechanism,{
+            InstanceMethod(key::properties,&Mechanism::coilProperties),
             InstanceMethod(key::grab,&Mechanism::grab), InstanceMethod(key::drag,&Mechanism::drag),
             InstanceMethod(key::release,&Mechanism::release), InstanceMethod(key::reset,&Mechanism::reset),
             InstanceMethod(key::step,&Mechanism::step), InstanceMethod(key::state,&Mechanism::state),
@@ -255,10 +300,41 @@ Value optimize(const CallbackInfo& info) {
     };
     return numbers(info.Env(),cad::opt::optimizeNelderMead(search,indexOf(info[3])));
 }
+Value waveBenchmark(const CallbackInfo& info) {
+    if (!info[1].IsBoolean()) throw std::invalid_argument(invalidWave);
+    auto env=info.Env();
+    const auto solution=cad::wave::solve(indexOf(info[0]),info[1].As<Boolean>().Value());
+    auto result=Object::New(env);
+    result.Set(key::xMin,cad::wave::xMin);
+    result.Set(key::xMax,cad::wave::xMax);
+    const auto budget=[&](cad::wave::Budget b) {
+        auto values=Object::New(env);
+        values.Set(key::initial,b.initial);
+        values.Set(key::finalValue,b.final);
+        values.Set(key::inflow,b.netInflow);
+        return values;
+    };
+    result.Set(key::mass,budget(solution.mass));
+    result.Set(key::energy,budget(solution.energy));
+    auto frames=Array::New(env,solution.frames.size());
+    unsigned i=0;
+    for (const auto& frame:solution.frames) {
+        HandleScope scope(env);
+        auto sample=Object::New(env);
+        sample.Set(key::time,frame.time);
+        sample.Set(key::front,frame.front);
+        sample.Set(key::pressure,numbers(env,frame.pressure));
+        sample.Set(key::reacted,numbers(env,frame.reacted));
+        frames.Set(i++,sample);
+    }
+    result.Set(key::frames,frames);
+    return result;
+}
 Object init(Env env, Object exports) {
     exports.Set(key::scene,Scene::create(env));
     exports.Set(key::mechanism,Mechanism::create(env));
     exports.Set(key::optimize,Function::New(env,optimize));
+    exports.Set(key::wave,Function::New(env,waveBenchmark));
     return exports;
 }
 }

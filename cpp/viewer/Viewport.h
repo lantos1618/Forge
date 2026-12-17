@@ -12,6 +12,9 @@
 @property(nonatomic,copy) void (^grabMoved)(simd_float3 worldPoint);
 @property(nonatomic,copy) void (^grabEnded)(void);
 @property(nonatomic) BOOL showEdges, showGrid;
+// Color solved wire and flexure stresses relative to the material's yield.
+@property(nonatomic) BOOL showStress;
+@property(nonatomic) NSEdgeInsets fitInsets;
 @property(nonatomic) NSInteger selection;
 - (instancetype)initWithFrame:(NSRect)frame error:(NSError **)error;
 - (void)load:(NSDictionary *)scene fit:(BOOL)fit;
@@ -19,6 +22,8 @@
 - (void)applySlideOffset:(simd_float3)offset;
 // Each matrix maps design world coordinates to current world coordinates in mm.
 - (void)applyTransforms:(const std::vector<simd_float4x4>&)transforms;
+// Peak bending stress / yield by rigid root. A negative value means no data.
+- (void)applyBodyStress:(const std::vector<float>&)ratios;
 - (void)cancelGrab;
 - (void)orient:(viewer::View)view;
 - (void)fitSelection:(BOOL)selection;

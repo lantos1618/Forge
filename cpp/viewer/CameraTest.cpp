@@ -72,6 +72,17 @@ void navigation() {
     check(std::isfinite(c.project(box).x) && c.unitsPerPoint() > 0);
 }
 
+void fitAroundControls() {
+    constexpr float top=56, bottom=152;
+    const simd_float3 rod={5,5,80};
+    Camera c;
+    c.resize(width,height);
+    c.orient(View::Front);
+    c.fit(offset-rod,offset+rod,top,bottom);
+    near(c.project(offset).y,(height+top-bottom)/2);
+    check(c.project(offset+rod).y>top && c.project(offset-rod).y<height-bottom);
+}
+
 void fitAndOrbit() {
     Camera c;
     c.resize(height, width);
@@ -97,6 +108,7 @@ void fitAndOrbit() {
 int main() {
     presets();
     navigation();
+    fitAroundControls();
     fitAndOrbit();
     std::cout << success << '\n';
 }

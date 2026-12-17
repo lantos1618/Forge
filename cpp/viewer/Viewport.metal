@@ -8,8 +8,9 @@ struct Camera {
     float4x4 model;
 };
 struct Coil {
-    float4 startRadius, endWire, axisSpan, radial;
-    uint4 detail; // lengthwise rings, wire sides, turns, shadow flag
+    float4 startRadius, endWire, axisSpan, radial, paint;
+    uint4 detail; // lengthwise rings, wire sides, turns, stress intervals
+    uint2 display; // shadow pass, stress enabled
 };
 struct Vertex { float4 position [[position]]; float3 color; };
 struct Plane { float4 position [[position]]; float2 ndc; };
@@ -22,14 +23,21 @@ constant float majorInterval = 5.0;
 constant float edgeBias = 0.000012;
 constant float shadowReach = 0.45;
 constant float3 shadowTint = {0.78,0.81,0.85};
-constant float3 brass = {0.97,0.68,0.21};
+constant float3 selectionBlue = {0.19,0.62,0.98};
+constant float3 stressRamp[] = {
+    float3(32,91,232)/255.f, float3(0,201,216)/255.f,
+    float3(255,220,64)/255.f, float3(239,56,53)/255.f
+};
+constant uint stressBands = 3;
+constant float stressAmbient = 0.84, stressDiffuse = 0.16;
 constant float wireAmbient = 0.49;
 constant float wireDiffuse = 0.57;
 constant float wireShine = 0.65;
 constant float wireGloss = 26;
 constant float turnRadians = 6.28318530718;
-constant uint ringTriangle[] = {0,1,1,0,1,0};
-constant uint sideTriangle[] = {0,0,1,0,1,1};
+constant uint ringTriangle[] = {0,0,1,0,1,1};
+constant uint sideTriangle[] = {0,1,1,0,1,0};
+constant uint capTriangle[] = {0,1,0,0,0,1};
 constant float2 corners[] = {{0,-1},{1,-1},{0,1},{0,1},{1,-1},{1,1}};
 
 vertex Plane background(uint id [[vertex_id]]) {
@@ -55,18 +63,30 @@ fragment float4 paper(Plane in [[stage_in]], constant Camera &cam [[buffer(0)]])
     return float4(base, 1);
 }
 
+float3 stressColor(float stressRatio, float diffuse) {
+    const float location=saturate(stressRatio)*float(stressBands);
+    const uint band=min(uint(location),stressBands-1);
+    const float3 stress=mix(stressRamp[band],stressRamp[band+1],location-float(band));
+    return stress*(stressAmbient+stressDiffuse*diffuse);
+}
+
 vertex Vertex surface(uint id [[vertex_id]], const device float3 *points [[buffer(0)]],
-                      constant Camera &cam [[buffer(1)]], constant float4 &paint [[buffer(2)]]) {
+                      constant Camera &cam [[buffer(1)]], constant float4 &paint [[buffer(2)]],
+                      constant float &stressRatio [[buffer(3)]]) {
     uint i = id - id % 3;
     float3 localNormal = cross(points[i+1] - points[i], points[i+2] - points[i]);
     float3 n = normalize((cam.model * float4(localNormal, 0)).xyz);
+    const float4 position=cam.clip * (cam.model * float4(points[id], 1));
+    // Keep the stress reading independent of selection. The feature edges
+    // still use selection highlighting.
+    if (stressRatio>=0) return {position,stressColor(stressRatio,saturate(dot(n, light)))};
     float3 eye = -normalize(cam.world[2].xyz);
     float3 halfVector = normalize(light + eye);
     float diffuse = 0.64 + 0.45 * saturate(dot(n, light)) + 0.07 * n.z;
     float3 specular = 0.18 * pow(saturate(dot(n,halfVector)), 30.0);
     float rim = 0.06 * pow(1.0 - saturate(dot(n, eye)), 3.0);
-    float3 tint = mix(paint.rgb, float3(0.19,0.62,0.98), paint.a);
-    return {cam.clip * (cam.model * float4(points[id], 1)), tint * diffuse + specular + rim};
+    float3 tint = mix(paint.rgb, selectionBlue, paint.a);
+    return {position, tint * diffuse + specular + rim};
 }
 
 Vertex onGround(float3 p, constant Camera &cam) {
@@ -81,11 +101,10 @@ vertex Vertex shadow(uint id [[vertex_id]], const device float3 *points [[buffer
     return onGround((cam.model * float4(points[id],1)).xyz,cam);
 }
 
-// Sweep a round wire around the line between the two solver anchors. The
-// end turns stay nearly closed. The pitch of the active turns takes up the
-// change in span. Both anchors follow their bodies in world space.
+// Uniform open helix between the live seats, swept with the design wire
+// diameter. The axial compression is in radial.w in mm.
 vertex Vertex coil(uint id [[vertex_id]], constant Coil &wire [[buffer(0)]],
-                   constant Camera &cam [[buffer(1)]]) {
+                   constant Camera &cam [[buffer(1)]], const device float2 *fibres [[buffer(2)]]) {
     const uint rings=wire.detail.x, sides=wire.detail.y;
     const float turns=float(wire.detail.z);
     const float radius=wire.startRadius.w, gauge=wire.endWire.w;
@@ -93,28 +112,36 @@ vertex Vertex coil(uint id [[vertex_id]], constant Coil &wire [[buffer(0)]],
     const bool cap=quad>=rings*sides;
     const bool last=cap && id%6>=3;
     const uint ring=cap ? (last?rings:0) : (quad/sides + ringTriangle[id%6]);
-    const uint side=(quad%sides + (cap ? uint(id%3==2) : sideTriangle[id%6]))%sides;
+    const uint side=(quad%sides + (cap ? capTriangle[id%6] : sideTriangle[id%6]))%sides;
     const float t=float(ring)*turns/float(rings);
     const float angle=turnRadians*t;
     const float phi=turnRadians*float(side)/float(sides);
-    const float endPitch=2*gauge;
     const float3 axis=wire.axisSpan.xyz;
     const float span=wire.axisSpan.w;
-    const float pitch=(span-2*gauge-2*endPitch)/(turns-2);
-    const float activeTurns=clamp(t-1,0.f,turns-2);
-    const float advance=gauge+(t-activeTurns)*endPitch+activeTurns*pitch;
+    const float pitch=(span-2*gauge)/turns;
+    const float advance=gauge+t*pitch;
     const float3 reference=wire.radial.xyz;
     const float3 radial=cos(angle)*reference + sin(angle)*cross(axis,reference);
-    const float localPitch=(t<1 || t>turns-1) ? endPitch : pitch;
-    const float3 tangent=normalize(axis*localPitch+cross(axis,radial)*turnRadians*radius);
+    const float3 tangent=normalize(axis*pitch+cross(axis,radial)*turnRadians*radius);
     const float3 normal=radial*cos(phi)+cross(tangent,radial)*sin(phi);
     const float3 center=wire.startRadius.xyz+axis*advance+radius*radial;
     const float3 p=cap && id%3==0 ? center : center + normal*gauge;
-    if (wire.detail.w) return onGround(p,cam);
+    if (wire.display.x) return onGround(p,cam);
     const float3 n=cap ? (last?tangent:-tangent) : normal;
+    const float diffuse=saturate(dot(n,light));
+    if (wire.display.y) {
+        const uint intervals=wire.detail.w;
+        const float sampleIndex=float(ring)/float(rings)*float(intervals);
+        const uint lo=min(uint(sampleIndex),intervals), hi=min(lo+1,intervals);
+        const auto pair=mix(fibres[lo],fibres[hi],fract(sampleIndex));
+        // Interpolate between the two solved fibres around the tube.
+        const float radialCosine=cap && id%3==0 ? 0.f : cos(phi);
+        const float ratio=mix(pair.x,pair.y,(radialCosine+1)*0.5f)*wire.radial.w;
+        return {cam.clip*float4(p,1),stressColor(ratio,diffuse)};
+    }
     const float3 eye=-normalize(cam.world[2].xyz);
     const float shine=wireShine*pow(saturate(dot(n,normalize(light+eye))),wireGloss);
-    const float3 tint=brass*(wireAmbient+wireDiffuse*saturate(dot(n,light)))+shine;
+    const float3 tint=mix(wire.paint.rgb,selectionBlue,wire.paint.a)*(wireAmbient+wireDiffuse*diffuse)+shine;
     return {cam.clip*float4(p,1),tint};
 }
 

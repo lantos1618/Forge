@@ -1,6 +1,6 @@
 # Forge C++20
 
-Compute the mass of a cut profile, solve an assembly, drive a slide and feed its peak reaction into a static stress study. The [native example](examples/enclosure.hpp) connects these operations in one design. The [TypeScript API](../ts) uses the same library through Node-API.
+The [native enclosure example](examples/enclosure.hpp) computes the mass of a cut profile, solves an assembly, drives a slide and feeds its peak reaction into a static stress study. Interactive mechanisms can also use compression coils and bending hinges. The [TypeScript API](../ts) uses the same library through Node-API.
 
 ## Build and test
 
@@ -45,6 +45,45 @@ int main() {
 }
 ```
 
+## Calculate spring rate and wire stress
+
+The [coil solver](include/cad/coil.hpp) is header-only. It accepts SI values. Save the following as `spring.cpp` and run `c++ -std=c++20 -Iinclude spring.cpp -o build/spring && build/spring` after creating the build directory.
+
+```cpp
+#include "cad/coil.hpp"
+#include <iostream>
+
+int main() {
+    constexpr cad::coil::Spec wire{
+        .method = cad::coil::Method::Beam,
+        .wireDiameter = 0.0007,
+        .meanDiameter = 0.010,
+        .turns = 10,
+        .freeLength = 0.058,
+        .youngsModulus = 200e9,
+        .poissonsRatio = 0.3,
+        .density = 7850
+    };
+    constexpr double compression = 0.010;
+    const auto response = cad::coil::solve(wire);
+    std::cout << response.rate << " N/m, "
+              << response.rate * compression << " N, "
+              << response.peakStressPerMetre * compression << " Pa\n";
+}
+```
+
+This gives approximately **229.4 N/m**, **2.29 N** and **353 MPa**. `Method::Beam` integrates bending, torsion, axial stretch and transverse shear along the helix, with lateral motion and end rotations constrained. Use `Method::Quick` for a close-coiled approximation. It uses `G d⁴ / (8 D³ N)` with shear modulus `G`, wire diameter `d`, mean diameter `D` and turn count `N`.
+
+Both methods return wire mass in kg and sample the inner and outer fibres at 24 intervals per turn. Multiply an entry of `inner` or `outer` by compression in metres to get the estimated von Mises stress in Pa. `peakStressPerMetre` is the largest sampled value per metre of compression. Use only the elastic range. Yield, plastic flow, fatigue, buckling and individual turn collisions are outside this calculation.
+
+### Couple elasticity to motion
+
+- Add a `cad::mechanism::CompressionSpring` to `Config::coils` with body indices, two world seat positions in metres and the wire specification. The initial gap must be at least `solidHeight = (N + 1) d`. Each seat follows its body and carries half the wire mass. The spring pushes along the line between them and unloads at free length. A distance constraint limits compression at solid height. `System::coilProperties(i)` exposes the geometry-derived properties. `System::state().coils[i]` reports the current span, compression, elastic force, stress, peak stress and bind flag. The force excludes the stop reaction.
+- To use a prescribed bidirectional slide spring, set `Link::stiffness` in N/m and `Link::rest` in metres. A slide spring and a mounted coil act in parallel if both are present. The [guided enclosure](examples/enclosure.hpp) uses the separate recorded slide API. Edit `.spring={80_N_m,30_mm}` there to change its rate or unloaded coordinate.
+- Set `Link::flexure` on a hinge to a rectangular section with width, thickness, represented length and Young's modulus. Its elastic rotational stiffness is `E I / length`, where `I = width × thickness³ / 12`. `Link::damping` uses N·m·s/rad. Joint state reports elastic torque in N·m and estimated outer fibre stress in Pa. The [cantilever](../ts/examples/flexure.ts) distributes the bend over several rigid sections with a half interval at the clamp. These estimates describe the modelled bending axis only.
+
+The [native coil tests](tests/coil_test.cpp) check dimensional scaling, clamped end reactions, quadrature refinement and invalid inputs. Run `npm test` from [ts](../ts) after `npm ci` for the [mounted coil](../ts/tests/mechanism.test.ts), [posed mesh exports](../ts/tests/coil_mesh.test.ts) and [cantilever](../ts/tests/flexure.test.ts) checks.
+
 ## Public headers
 
 | Header | Use |
@@ -55,7 +94,10 @@ int main() {
 | [assembly.hpp](include/cad/assembly.hpp) | Bodies, groups, geometric mates, fixed links and slide joints. |
 | [resolver.hpp](include/cad/resolver.hpp) | Rigid poses and point, plane, concentric and distance constraints. The local Levenberg–Marquardt solver reports remaining degrees of freedom. It commits poses only on convergence. |
 | [physics.hpp](include/cad/physics.hpp) | [Guided slide dynamics](docs/physics.md), gravity, friction, damping, springs and limit reactions. |
-| [mechanism.hpp](include/cad/mechanism.hpp) | 3D rigid bodies with automatic contact, hinges, slides, fixed joints, damping and springs. The [motion guide](../docs/motion.md) describes the supported geometry. |
+| [coil.hpp](include/cad/coil.hpp) | Helical compression spring stiffness, mass, solid height and wire stress estimates. |
+| [chamber.hpp](include/cad/chamber.hpp) | Uniform sealed ideal gas, volume work, back pressure and optional heat. Mount `cad::chamber::Spec` on a live slide through `Link::chamber`. |
+| [wave.hpp](include/cad/wave.hpp) | `cad::wave::solve(cells, reactive)` returns an independent dimensionless 1D history, including mass and energy balances. |
+| [mechanism.hpp](include/cad/mechanism.hpp) | 3D rigid bodies with automatic contact, hinges, slides, fixed joints, damping, compression coils, flexures and gas chambers. The [motion guide](../docs/motion.md) describes the supported geometry. |
 | [fea.hpp](include/cad/fea.hpp) | [Linear static elasticity](docs/fea.md) for structured bars or caller-supplied Tet4 meshes with tagged loads. |
 | [optimize.hpp](include/cad/optimize.hpp) | Bounded Nelder–Mead with a caller-provided scalar objective and evaluation budget. |
 | [ffi.h](include/cad/ffi.h) | C handle lifecycle, binary scene import, body poses, slide stepping and axial stress results. |
@@ -68,4 +110,4 @@ Call `cad_resolve_constraints` before inspecting poses. Use `cad_slide_begin`, `
 
 Use `cad_mesh` after resolution to get world-space triangles and feature lines for one solid. Copy the borrowed arrays before requesting the next mesh, reloading the scene or destroying the handle. The [viewer](viewer) renders on the GPU. Meshing and simulation run on the CPU.
 
-The [benchmark report](BENCHMARKS.md) covers native calls and the Node interface. The [ram replay](docs/physics.md#replaying-the-archived-ram) uses recorded forces. The native library has no compressible gas solver.
+The [benchmark report](BENCHMARKS.md) covers native calls and the Node interface. The [ram replay](docs/physics.md#replaying-the-archived-ram) applies a recorded force history.

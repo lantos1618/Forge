@@ -1,4 +1,5 @@
 #import <Cocoa/Cocoa.h>
+#import <QuartzCore/QuartzCore.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import "ModelSession.h"
 #import "AssemblyTree.h"
@@ -7,6 +8,7 @@
 #import "Viewport.h"
 #import "SourceEditor.h"
 #import "Interaction.h"
+#import "WaveStudy.h"
 #include <cmath>
 
 // The window only knows the worker schema. Every part, control and optional
@@ -16,6 +18,8 @@ constexpr CGFloat width=1280, height=814, minWidth=920, minHeight=590;
 constexpr CGFloat sidebar=276, pad=18, header=68, footer=36, panel=40, inset=16;
 constexpr CGFloat parameterRow=54, titleRow=39, toolbarWidth=604, poseWidth=188, liveWidth=558;
 constexpr CGFloat fieldWidth=76, spacing=8, actionSize=28, radius=9;
+constexpr CGFloat stressLabelWidth=320, stressButtonWidth=94, legendWidth=75;
+constexpr unsigned stressBlue=0x205be8, stressCyan=0x00c9d8, stressYellow=0xffdc40, stressRed=0xef3835;
 constexpr double precision=1000, unbounded=1e12;
 
 constexpr auto sideColor=0x1d222b, background=0x151921, widget=0x252b35;
@@ -23,13 +27,21 @@ constexpr auto stroke=0x363d49, active=0x304865, accent=0x82c5ff;
 constexpr auto text=0xf0f3f7, muted=0xa5b2c4, resolved=0x64d8c2, error=0xffaa8f;
 NSString *const name=@"Forge", *const title=@"Forge   /   %@", *const demo=@"ts/examples/lever.ts";
 NSString *const enclosure=@"ts/examples/enclosure.ts", *const leverTitle=@"Lever", *const enclosureTitle=@"Enclosure";
+NSString *const flexure=@"ts/examples/flexure.ts", *const flexureTitle=@"Flexure", *const bending=@"Bend stress";
+NSString *const pneumatic=@"ts/examples/pneumatic.ts", *const pneumaticTitle=@"Air piston";
+NSString *const heated=@"ts/examples/power-stroke.ts", *const heatedTitle=@"Power stroke (heat input)";
+NSString *const waveTitle=@"Reactive wave benchmark…";
 NSString *const code=@"Code", *const editSource=@"Edit model source   ⌘E";
 NSString *const drag=@"Drag a part", *const resetPose=@"Reset mechanism   R", *const mechanism=@"mechanism";
+NSString *const heat=@"Wire stress", *const zeroStress=@"0", *const yieldLabel=@"Yield";
+NSString *const heatTip=@"Colour each coil by estimated von Mises stress from zero to material yield. R clears peak stress.";
+NSString *const bendTip=@"Colour each flexure segment by estimated bending stress relative to material yield. R clears peak stress.";
+NSString *const discrete=@"count", *const integerTip=@"Enter a whole number between %g and %g";
 NSString *const load=@"Resolving geometry…", *const opening=@"Open TypeScript model…", *const refresh=@"Reload from disk";
 NSString *const trust=@"Open a trusted TypeScript model. Forge executes this file with Node.js.";
 NSString *const ts=@"ts", *const reset=@"Reset dimensions", *const home=@"Fit visible parts   ⌘0";
 NSString *const grid=@"Toggle grid   G", *const edges=@"Toggle feature edges   E", *const reveal=@"Show all parts";
-NSString *const assembly=@"Assembly", *const dimensions=@"Dimensions";
+NSString *const assembly=@"Assembly", *const dimensions=@"Parameters";
 NSString *const empty=@"No editable dimensions", *const millimetres=@"mm", *const separator=@"  /  ";
 NSString *const status=@"%lu solids    ·    %.3f g", *const detail=@"%@    ·    %.3f g    ·    %.2f × %.2f × %.2f mm";
 NSString *const motion=@"%.3f mm    ·    %.3f m/s    ·    Spring %.2f N    ·    Stop %.2f N    ·    Peak %.2f N";
@@ -139,9 +151,13 @@ NSString *readable(NSString *key) {
     NSButton *_tools;
     NSMutableArray<NSSlider *> *_sliders;
     NSMutableArray<NSTextField *> *_fields;
+    NSMutableDictionary<NSNumber *,NSSegmentedControl *> *_choices;
+    NSView *_wirePanel;
+    NSButton *_heat;
     NSView *_poseControls;
     MotionBar *_timeline;
     Interaction *_interaction;
+    WaveStudy *_wave;
     NSMutableSet<SourceEditor *> *_editors;
     NSButton *_edgeButton, *_gridButton;
 
@@ -161,12 +177,15 @@ NSString *readable(NSString *key) {
     [document addItemWithTitle:code action:@selector(editSource:) keyEquivalent:edgeKey].target=self;
     [document addItemWithTitle:refresh action:@selector(reload:) keyEquivalent:reloadKey].target=self;
     [document addItem:NSMenuItem.separatorItem];
-    for (NSString *path in @[demo,enclosure]) {
-        auto example=[document addItemWithTitle:[path isEqual:demo]?leverTitle:enclosureTitle
+    NSDictionary *examples=@{demo:leverTitle,flexure:flexureTitle,enclosure:enclosureTitle,
+        pneumatic:pneumaticTitle,heated:heatedTitle};
+    for (NSString *path in @[demo,flexure,pneumatic,heated,enclosure]) {
+        auto example=[document addItemWithTitle:examples[path]
                                          action:@selector(example:) keyEquivalent:emptyString];
         example.target=self;
         example.representedObject=path;
     }
+    [document addItemWithTitle:waveTitle action:@selector(showWave:) keyEquivalent:emptyString].target=self;
     [document addItem:NSMenuItem.separatorItem];
     [document addItemWithTitle:home action:@selector(fit:) keyEquivalent:zeroKey].target=self;
     [document addItemWithTitle:ui::close action:@selector(performClose:) keyEquivalent:closeKey];
@@ -289,6 +308,34 @@ NSString *readable(NSString *key) {
     readout.font=[NSFont monospacedDigitSystemFontOfSize:12 weight:NSFontWeightMedium];
     readout.alignment=NSTextAlignmentCenter;
     _interaction=[[Interaction alloc] initWithViewport:_view readout:readout];
+    _wirePanel=palette(canvas,liveWidth,NO);
+    [_wirePanel setFrameOrigin:NSMakePoint(_wirePanel.frame.origin.x,inset+panel+spacing)];
+    _wirePanel.hidden=YES;
+    _heat=button(_wirePanel,nil,heat,NSMakeRect(5,5,stressButtonWidth,30),self,@selector(toggleWireStress:));
+    _heat.toolTip=heatTip;
+    _view.showStress=YES;
+    highlight(_heat,_view.showStress);
+    auto stresses=label(_wirePanel,emptyString,NSMakeRect(stressButtonWidth+spacing,11,stressLabelWidth,18),12,text);
+    stresses.font=readout.font;
+    stresses.alignment=NSTextAlignmentCenter;
+    _interaction.wireReadout=stresses;
+    auto gasPanel=palette(canvas,liveWidth,NO);
+    gasPanel.hidden=YES;
+    auto gas=label(gasPanel,emptyString,NSMakeRect(spacing,11,liveWidth-2*spacing,18),12,text);
+    gas.font=readout.font;
+    gas.alignment=NSTextAlignmentCenter;
+    _interaction.gasReadout=gas;
+    auto legend=[CAGradientLayer layer];
+    const CGFloat left=stressButtonWidth+spacing+stressLabelWidth;
+    legend.frame=NSMakeRect(left+14,17,legendWidth,6);
+    legend.cornerRadius=3;
+    legend.startPoint=CGPointMake(0,0.5);
+    legend.endPoint=CGPointMake(1,0.5);
+    legend.colors=@[(id)color(stressBlue).CGColor,(id)color(stressCyan).CGColor,
+                    (id)color(stressYellow).CGColor,(id)color(stressRed).CGColor];
+    [_wirePanel.layer addSublayer:legend];
+    label(_wirePanel,zeroStress,NSMakeRect(left,11,13,17),11,muted);
+    label(_wirePanel,yieldLabel,NSMakeRect(left+legendWidth+19,11,38,17),11,muted);
     button(live,resetIcon,resetPose,NSMakeRect(liveWidth-actionSize-7,6,actionSize,actionSize),_interaction,@selector(reset:));
     _timeline=[[MotionBar alloc] initInCanvas:canvas];
     __weak Workspace *owner=self;
@@ -296,6 +343,10 @@ NSString *readable(NSString *key) {
     _timeline.seek=^(NSDictionary *sample) { [owner displaySample:sample]; };
 }
 
+- (void)toggleWireStress:(NSButton *)sender {
+    _view.showStress=!_view.showStress;
+    ui::highlight(sender,_view.showStress);
+}
 - (void)displaySample:(NSDictionary *)sample {
     NSArray *axis=_scene[field::motion][field::axis];
     const simd_float3 guide={[axis[0] floatValue],[axis[1] floatValue],[axis[2] floatValue]};
@@ -340,6 +391,10 @@ NSString *readable(NSString *key) {
     _solved=sender.tag!=0;
     [_session update:@{} reset:NO solved:_solved];
 }
+- (void)showWave:(id)sender {
+    if (!_wave) _wave=[[WaveStudy alloc] init];
+    [_wave showWindow:sender];
+}
 - (void)example:(NSMenuItem *)item {
     _modelPath=[NSBundle.mainBundle.bundleURL.URLByDeletingLastPathComponent URLByAppendingPathComponent:item.representedObject].path;
     [self reload:nil];
@@ -383,6 +438,7 @@ NSString *readable(NSString *key) {
 - (void)reload:(id)sender {
     if (!_window.isVisible) [_window orderFront:nil];
     [_interaction load:nil];
+    _wirePanel.hidden=YES;
     [_session stop];
     [_timeline load:nil];
     _tools.enabled=NO;
@@ -424,7 +480,20 @@ NSString *readable(NSString *key) {
     _solved=scene[field::motion]!=nil;
     [_view load:scene fit:changed];
     [_interaction load:scene[ui::mechanism]];
-    if (_first) [self orient:_cameras[static_cast<NSInteger>(viewer::View::Iso)]];
+    _wirePanel.hidden=!_interaction.active || !_interaction.hasStress;
+    NSView *gasPanel=_interaction.gasReadout.superview;
+    const CGFloat row=_wirePanel.hidden?1:2;
+    [gasPanel setFrameOrigin:NSMakePoint(gasPanel.frame.origin.x,ui::inset+row*(ui::panel+ui::spacing))];
+    const auto bottom=gasPanel.hidden ? (_wirePanel.hidden ? ui::inset+ui::panel : NSMaxY(_wirePanel.frame))
+                                      : NSMaxY(gasPanel.frame);
+    _view.fitInsets=NSEdgeInsetsMake(ui::inset+ui::panel,0,bottom,0);
+    const BOOL hasCoils=[scene[ui::mechanism][field::coils] count]>0;
+    _heat.title=hasCoils?ui::heat:ui::bending;
+    _heat.toolTip=hasCoils?ui::heatTip:ui::bendTip;
+    if (_first) {
+        const auto initialView=gasPanel.hidden ? viewer::View::Iso : viewer::View::Front;
+        [self orient:_cameras[static_cast<NSInteger>(initialView)]];
+    }
     if (changed) [self buildSidebar];
     _first=NO;
     _tools.enabled=[scene[field::tools] count]>0;
@@ -437,6 +506,7 @@ NSString *readable(NSString *key) {
 - (void)buildSidebar {
     using namespace ui;
     _sliders=[NSMutableArray array]; _fields=[NSMutableArray array];
+    _choices=[NSMutableDictionary dictionary];
     NSArray *solids=_scene[field::parts], *controls=_scene[field::controls];
     _assembly=[[AssemblyTree alloc] initWithWidth:sidebar parts:solids];
     _tree=[[Sidebar alloc] initWithFrame:NSMakeRect(0,0,sidebar,0)];
@@ -466,6 +536,8 @@ NSString *readable(NSString *key) {
     for (NSDictionary *spec in controls) {
         const NSInteger i=_fields.count;
         NSString *key=spec[field::key];
+        NSArray *choices=spec[field::options];
+        const BOOL integer=[spec[field::unit] isEqual:discrete];
         const auto low=[spec[field::min] doubleValue], high=[spec[field::max] doubleValue];
         auto name=label(_parameters,readable(key),NSMakeRect(pad,y+3,131,19),12,text,NSFontWeightMedium);
         name.toolTip=key;
@@ -474,15 +546,26 @@ NSString *readable(NSString *key) {
         entry.alignment=NSTextAlignmentRight;
         entry.font=[NSFont monospacedDigitSystemFontOfSize:12 weight:NSFontWeightMedium];
         entry.bezelStyle=NSTextFieldRoundedBezel;
-        entry.toolTip=[NSString stringWithFormat:numeric,low,high];
+        entry.toolTip=[NSString stringWithFormat:integer?integerTip:numeric,low,high];
         entry.accessibilityLabel=key;
         [_parameters addSubview:entry]; [_fields addObject:entry];
-        label(_parameters,millimetres,NSMakeRect(233,y+4,29,18),11,muted);
+        if (!integer && !choices.count) label(_parameters,millimetres,NSMakeRect(233,y+4,29,18),11,muted);
         BOOL ranged=low<high && std::max(std::abs(low),std::abs(high))<unbounded;
         auto slider=[NSSlider sliderWithValue:ranged?[spec[field::value] doubleValue]:0
               minValue:ranged?low:0 maxValue:ranged?high:1 target:self action:@selector(slide:)];
         slider.frame=NSMakeRect(pad-2,y+24,sidebar-2*pad+4,20);
-        slider.hidden=!ranged;
+        slider.hidden=!ranged || choices.count;
+        if (choices.count) {
+            entry.hidden=YES;
+            auto choice=[NSSegmentedControl segmentedControlWithLabels:choices trackingMode:NSSegmentSwitchTrackingSelectOne
+                target:self action:@selector(choose:)];
+            choice.tag=i;
+            choice.frame=NSMakeRect(pad,y+23,sidebar-2*pad,25);
+            choice.segmentDistribution=NSSegmentDistributionFillEqually;
+            choice.accessibilityLabel=key;
+            [_parameters addSubview:choice];
+            _choices[@(i)]=choice;
+        }
         slider.continuous=YES; slider.tag=i;
         slider.controlSize=NSControlSizeSmall;
         slider.trackFillColor=color(accent);
@@ -507,13 +590,15 @@ NSString *readable(NSString *key) {
         NSNumber *value=control[field::value];
         if (!entry.currentEditor) entry.stringValue=value.stringValue;
         _sliders[entry.tag].doubleValue=value.doubleValue;
+        _choices[@(entry.tag)].selectedSegment=value.integerValue;
     }
 }
 - (void)reset:(id)sender { [_session update:@{} reset:YES solved:_solved]; }
 - (void)setDimension:(NSInteger)index value:(double)value {
     NSDictionary *spec=_scene[field::controls][index];
     NSString *key=spec[field::key];
-    if (!std::isfinite(value) || value<[spec[field::min] doubleValue] || value>[spec[field::max] doubleValue]) {
+    if (!std::isfinite(value) || value<[spec[field::min] doubleValue] || value>[spec[field::max] doubleValue] ||
+        ([spec[field::unit] isEqual:ui::discrete] && value!=std::round(value))) {
         [self displayError:ui::invalid];
         [self syncControls];
         return;
@@ -529,8 +614,12 @@ NSString *readable(NSString *key) {
     if (valid) [self setDimension:entry.tag value:value];
     else { [self syncControls]; [self displayError:ui::invalid]; }
 }
+- (void)choose:(NSSegmentedControl *)sender {
+    [self setDimension:sender.tag value:sender.selectedSegment];
+}
 - (void)slide:(NSSlider *)slider {
     auto value=std::round(slider.doubleValue*ui::precision)/ui::precision;
+    if ([_scene[field::controls][slider.tag][field::unit] isEqual:ui::discrete]) value=std::round(value);
     [self setDimension:slider.tag value:std::clamp(value,slider.minValue,slider.maxValue)];
 }
 - (void)pick:(NSInteger)index {

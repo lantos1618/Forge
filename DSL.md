@@ -6,7 +6,7 @@ Import the API from [`ts/src/index.ts`](ts/src/index.ts). The [getting started g
 
 1. Declare a control schema with `b.inputs`. A model function takes `Infer<typeof controls>` and returns an assembly.
 2. Pass the same model function to each study and to `createEngine({ controls, model, physics, stress, mechanism })`. Choose at most one of `physics` for a recorded study and `mechanism` for interactive contact. Named stress studies are optional.
-3. Use `engine.set(patch)` to change one or more dimensions in millimetres. The engine validates the complete patch before applying it. Read the current values from `engine.settings`.
+3. Use `engine.set(patch)` to change dimensions, counts or selections. The engine validates the complete patch before applying it. Read the current values from `engine.settings`.
 4. Call `engine.resolve()` or run a study to evaluate the design. Builders return new objects, so a profile can be reused across parts.
 
 ## Geometry and materials
@@ -16,6 +16,8 @@ Define a material with `b.material({ density, youngsModulus, poissonsRatio, yiel
 | Operation | Meaning |
 | --- | --- |
 | `b.inputs({ key: b.mm(value).range(min, max) })` | Declare millimetre controls. The default must lie within the inclusive range. |
+| `b.count(value).range(min,max)` | Integer control with inclusive bounds. |
+| `b.choice(labels, initialIndex?)` | Distinct nonempty labels. The value is a zero-based index, initially zero unless supplied. |
 | `b.rect(w,h)`, `b.circle(r)`, `b.poly(points)` | Create a centred rectangle, a centred disk or a closed polygon in XY. |
 | `.round(r)`, `.add(b)`, `.cut(b)`, `.intersect(b)` | Round a plain rectangle before placement or combine profiles before extrusion. |
 | `.at(x,y)`, `.flipX()`, `.flipY()` | Translate or reflect one profile. |
@@ -37,7 +39,7 @@ Define a material with `b.material({ density, youngsModulus, poissonsRatio, yiel
 
 ## Interactive contact
 
-Set `mechanism: (parts, settings) => ({ joints, gravity, coils })` in `createEngine`. All three fields are optional. Use `mechanism: () => ({})` for free bodies. Leave the assembly's separate `.joints()` map empty in this mode.
+Set `mechanism: (parts, settings) => ({ joints, gravity, coils, timeScale })` in `createEngine`. All four fields are optional. Use `mechanism: () => ({})` for free bodies. Leave the assembly's separate `.joints()` map empty in this mode.
 
 Each root part is one rigid body. Nested parts move together. `Mate.fix` grounds a root. Other geometric mates establish the initial pose. A free root can translate and rotate in all three dimensions. The live solver uses the solids and their materials to compute mass, centre of mass and inertia.
 
@@ -50,11 +52,35 @@ Forge finds contacts automatically between solids on different bodies whenever a
 | Field or builder | Definition |
 | --- | --- |
 | `b.joint.fixed(a, b)` | Keep the initial relative pose. |
-| `b.joint.hinge(a, b, { axis, pivot, limits, damping })` | Rotate around a 3D axis through a world point `[x, y, z]` in mm. Use `u.deg` or `u.rad` within ±π radians. Optional rotary damping uses `u.NmsPerRad`. |
-| `b.joint.slide(a, b, { axis, limits, damping, spring })` | Translate along a 3D axis. Supply limits in mm and optional damping in `u.NsPerM`. |
+| `b.joint.hinge(a, b, { axis, pivot, limits, damping, flexure })` | Rotate around a 3D axis through a world point `[x, y, z]` in mm. Use `u.deg` or `u.rad` within ±π radians. Optional rotary damping uses `u.NmsPerRad`. |
+| `b.joint.slide(a, b, { axis, limits, damping, spring, chamber })` | Translate along a 3D axis. Supply limits in mm and optional damping in `u.NsPerM`. |
 | `spring: { rate, freeLength }` | Optional slide spring. Use `u.NPerM` and the unloaded slide coordinate in `u.mm`. Signed force in N is `rate * (freeLength - position)` in SI. |
 | `gravity` | World acceleration vector, default zero. Use `Axis.NegZ.scale(u.mPerS2(9.81))` for downward gravity along Z. |
-| `coils` | Optional display array of `{ a, b, start, end, radius }`. Initial world endpoints in mm follow their respective bodies. Radius is in mm. The coil contributes no mass, collision geometry or force and is omitted from exports. |
+| `coils` | Map unique names to mounted compression springs. Names must be distinct from root part names. |
+| `timeScale` | Viewer speed as a fraction of wall time in (0, 1]. Default 1. Explicit solver steps and agent actions always use simulation time. |
+
+### Compression springs
+
+Use `b.coil(material, { wireDiameter, meanDiameter, turns, freeLength, method })` followed by `.between(a, start, b, end)`. Both seats are initial world XYZ points in mm, attached to their respective root bodies. All three coil dimensions are in mm. Measure the mean diameter at the wire centreline. Use 1–128 whole turns. Free length must exceed the estimated solid height `(turns + 1) * wireDiameter`. The initial span must be at least that height.
+
+| Method | Elastic response |
+| --- | --- |
+| `"beam"` (default) | Integrates the 3D helix compliance under aligned, rotation-constrained ends. Includes torsion, bending, axial stretch and transverse shear. |
+| `"quick"` | Close-coiled rate from shear modulus and geometry, with a Wahl correction for inner-wire shear stress. |
+
+The solver places half the wire mass at each seat and applies equal and opposite axial forces at the seats. A short initial span gives preload. A gap beyond free length gives zero force. A distance constraint limits compression at solid height. The optional slide spring acts in parallel.
+
+Both methods use a linear axial response. Wire stress is an elastic estimate. The material yield value sets the colour scale. The uniform-pitch mesh does not resolve buckling, yielding, contact between turns or contact with other solids.
+
+### Flexure hinges
+
+Pass `flexure: b.flexure(material, {width, thickness, length})` to a live hinge. All dimensions are in mm. Width runs along the hinge axis. Length is the interval represented by this hinge. The rectangular bending section gives a restoring stiffness of `E I / L` about zero rotation, with `I = width * thickness³ / 12` in SI. A chain of hinges approximates a bending strip. Individual rigid segments keep their original shapes.
+
+### Closed chambers
+
+Pass `chamber: b.chamber({bore, initialLength, pressure, backPressure, gamma, temperature, heatJ, heatDuration})` to a live slide. The circular bore diameter and gas length at zero travel are in mm. Use absolute pressures in `u.Pa` or `u.bar`, initial temperature in kelvin and heat capacity ratio `gamma > 1`. Optional nonnegative `heatJ` is an energy in joules. A positive value requires a positive `heatDuration` in `u.ms` or `u.s`.
+
+Positive travel expands the chamber. The lower limit must leave a positive gas length. The solver recomputes volume from actual slide position, updates gas energy for volume work and any prescribed heat, and applies the pressure difference times bore area along the slide. Back pressure stays constant. The chamber assumes a perfect seal, uniform ideal gas and constant specific heats. It does not infer a pressure boundary from the mesh or resolve ports, chemical kinetics or spatial flow.
 
 ### Interactive state
 
@@ -65,28 +91,38 @@ Read `engine.mechanism` again after editing a dimension. Rebuilding starts the n
 | `grab(rootName, [x, y, z])` | Apply a bounded, damped pointer force at a current world point in mm on a movable root. |
 | `drag([x, y, z])` | Move the target in world mm. The solver determines the body's response. |
 | `step(u.ms(dt))` | Advance a positive interval of at most 10 seconds in substeps no longer than 0.25 ms and return the resulting state. |
+| `wireStress(name)` | Current samples with fractional position along the helix and inner and outer von Mises estimates in Pa. |
+| `description.coils` | Wire geometry in mm, mass in kg, stiffness `rate` in N/m and stress coefficients in Pa/m. |
 | `release()` | Remove the pointer force. Continue stepping for free motion. |
 | `state()`, `reset()` | Read the state without advancing or restore the design pose and zero velocities. |
 
 - `bodies[name]` maps design-world points to current-world points using quaternion `rotation` in [w, x, y, z] order, then `translation` in metres. `velocity` is centre-of-mass velocity in m/s and `angularVelocity` is in rad/s.
-- `joints[name]` reports `position` and `speed` in radians and rad/s for hinges or metres and m/s for slides. `springForce` is the signed elastic force in N.
+- `joints[name]` reports `position` and `speed` in radians and rad/s for hinges or metres and m/s for slides. `springForce` is signed in N and includes mounted coils projected onto the shared slide. Flexure joints expose `springTorque` in N·m and absolute outer-fibre `stress` and `peakStress` in Pa. Gas slides expose `pressure` in Pa, `temperature` in K, `volume` in m³, signed `gasForce` in N and cumulative `heatAdded` in J.
+- `coils[name]` reports `span` and `compression` in metres, elastic `force` in N, current `stress` and running `peakStress` in Pa, and `bound` at solid height. Peaks include intermediate solver steps and clear on reset.
 - `contacts` records the first encounter per solid pair during the last step, including brief impacts. Each entry gives assembly paths `a` and `b`, a world `point` in metres, a unit `normal` from A to B and signed penetration `depth` in metres. Small negative depths within 2 µm count as touching.
 
 The desktop and [agent protocol](ts/AGENTS_API.md) use the same native solver. The current world supports up to 128 root bodies. Interactive solids remain rigid.
 
 ## Units and results
 
-Sketch coordinates, solid placement, slide limits and settings use **plain millimetres**. Material properties, loads, times, spring free lengths and solver outputs use **SI**. The constructors in [Units.ts](ts/src/Units.ts) convert once. Compare a displacement with `u.mm(0.25)` or divide by `u.mm(1)` for display. TypeScript checks branded quantities at function boundaries. Ordinary JavaScript arithmetic returns numbers.
+Sketch coordinates, solid placement, slide limits and coil dimensions use **plain millimetres**. Material properties, loads, times, ideal slide spring coordinates and solver outputs use **SI**. Counts and choices are integers. The constructors in [Units.ts](ts/src/Units.ts) convert once. Compare a displacement with `u.mm(0.25)` or divide by `u.mm(1)` for display. TypeScript checks branded quantities at function boundaries. Ordinary JavaScript arithmetic returns numbers.
 
 - `engine.resolve()` returns mass in kg, the typed part graph, body translations in metres, rotations as [w, x, y, z], residual and geometric degrees of freedom before applying dynamics joints.
 - `engine.controls` exposes input definitions and bounds. `engine.joints` returns the named connections for the current assembly. `engine.hasPhysics` indicates a recorded motion study. Check `engine.mechanism` for interactive contact.
-- `engine.mesh()` produces a caller-owned snapshot per solid. Each `MeshPart` carries its assembly path as an array of keys, colour, mass in kg and two flat Float32 arrays of XYZ points in world metres. `triangles` groups three vertices per face and `edges` groups two per feature segment.
+- `engine.mesh()` produces a caller-owned design-pose snapshot per solid and mounted coil. Each `MeshPart` carries its assembly path as an array of keys, colour, mass in kg and two flat Float32 arrays of XYZ points in world metres. `triangles` groups three vertices per face and `edges` groups two per feature segment.
 - `engine.physics.run()` returns the final position and velocity, spring and stop forces, release time, step count and peak reaction. `until` runs at outer step boundaries. A recording must span a whole number of outer steps. Constant loads execute in native batches with the original substeps. A rigid stop's force depends on substep size.
 - `engine.physics.trace(maxSamples?)` records a fresh run with time in seconds, position in metres, velocity in m/s, spring force, stop force and running peak reaction in N. It retains the initial and final states. The integer sample budget defaults to 2,048 and accepts 2 through 8,192. The recording stride only affects which outer steps are retained. A short impact can occur between samples.
 - `engine.stress[name].solve()` returns peak element stress in Pa, maximum displacement in metres, yield margin, solver diagnostics and a copy of the nodal stress field. `resolution` counts cells along X. Stress is a separate static calculation.
 - `engine.optimize(spec)` evaluates fresh trial scenes without changing the active controls. Apply the returned candidate with `engine.set(best.settings)`. No feasible candidate in the budget raises an error.
 
 Changing a control invalidates the current scene. Unchanged settings reuse the cached assembly and study results. A peak-load study runs its physics dependency automatically. The Promise API executes the current native work on the calling thread.
+
+## One-dimensional wave benchmark
+
+Import `waveBenchmark` from the main entry point. Call `waveBenchmark({cells, reactive})` independently of a model. Choose 200, 400 (default) or 800 cells and a Boolean reaction switch (default on). The solver uses fixed dimensionless initial data. It starts with a moving front.
+
+- `xMin` and `xMax` bound a uniform grid. Each frame in `frames` holds `time`, measured front position `front` and cell-centred `Float64Array` fields `pressure` and `reacted` in increasing x order.
+- `mass` and `energy` each contain `initial`, `final` and `netInflow`. Subtract the initial value and net inflow from the final value to check the balance.
 
 ## Model entry point and plugins
 
@@ -105,4 +141,4 @@ Return a string for a readout. Supply a file extension without a leading dot and
 
 Source-feature IDs survive parameter changes at the same assembly path. They do not identify persistent surfaces after arbitrary 3D booleans. The native bridge accepts up to 128 bodies, 1,024 mates, 1,024 joints, 96 profile levels and 8,192 expanded edges per scene. It rejects unsupported nested connections and cut profiles in bar studies.
 
-Use [C++](cpp) for custom tetrahedral meshes and tagged loads. Surface tessellation supports rendering and export. General 3D booleans, automatic tetrahedral meshing of arbitrary solids, self-collision, gas flow and nonlinear rubber mechanics are outside this API.
+Use [C++](cpp) for custom tetrahedral meshes and tagged loads. Surface tessellation supports rendering and export. General 3D booleans, automatic tetrahedral meshing of arbitrary solids, self-collision, spatial gas flow through CAD assemblies and nonlinear rubber mechanics are outside this API.

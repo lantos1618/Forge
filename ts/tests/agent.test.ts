@@ -47,6 +47,18 @@ function start(t: TestContext, ...args: string[]) {
   return { send, next, finish, input, closed }
 }
 
+test("agents compare independent reactive and inert wave histories", DEADLINE, async t=>{
+  const {send,input,next,finish}=start(t,"--jobs","1")
+  send({id:0,op:"wave",cells:200})
+  send({id:1,op:"wave",cells:200,reactive:false})
+  input.end()
+  const on=await next(), off=await next()
+  assert.ok(on.ok && off.ok)
+  assert.deepEqual(on.result.frames[0], off.result.frames[0])
+  assert.ok(on.result.frames.at(-1).front>off.result.frames.at(-1).front)
+  await finish()
+})
+
 test("agent streams before EOF, resets inputs and recovers from invalid and oversized rows", DEADLINE, async t => {
   const { input, send, next, finish } = start(t, "--jobs", "1")
   send({ id: "a", op: "resolve", values: { width: 120 } })
@@ -117,6 +129,8 @@ test("agent samples native lever contact and spring return, independently for ea
   input.end()
   const description = (await next()).result
   assert.equal(description.hasMechanism, true)
+  assert.equal(description.mechanism.coils[0].name,"returnSpring")
+  assert.equal(description.mechanism.coils[0].method,"beam")
   assert.deepEqual(description.mechanism.bodies, [
     {name:"frame",fixed:true}, {name:"carriage",fixed:false}, {name:"lever",fixed:false},
   ])
@@ -136,6 +150,8 @@ test("agent samples native lever contact and spring return, independently for ea
   assert.equal(held.time, HOLD_MS/1_000)
   assert.ok(held.joints.pivot.position < 0 && held.joints.guide.position > 0)
   assert.ok(held.joints.guide.springForce < 0)
+  assert.ok(held.coils.returnSpring.stress>0)
+  assert.ok(samples.at(-1).coils.returnSpring.peakStress>=held.coils.returnSpring.stress)
   assert.ok(held.bodies.carriage.translation[0] > 0)
   assert.equal(held.bodies.lever.rotation.length, 4)
   assert.ok(samples.some((sample: MechanismState) => sample.contacts.some(({a,b}) =>

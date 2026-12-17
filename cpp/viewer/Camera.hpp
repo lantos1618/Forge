@@ -51,12 +51,13 @@ public:
         height_ = std::max(1.f, height);
     }
 
-    void fit(simd_float3 min, simd_float3 max) {
+    void fit(simd_float3 min, simd_float3 max, float top=0, float bottom=0) {
         target_ = depthCenter_ = (min + max) * 0.5f;
         const auto span = simd_abs(max - min);
         const float x = simd_dot(simd_abs(right_), span) / width_;
-        const float y = simd_dot(simd_abs(up_), span) / height_;
+        const float y = simd_dot(simd_abs(up_), span) / std::max(1.f,height_-top-bottom);
         scale_ = std::clamp(fitMargin * std::max(x, y), minScale, maxScale);
+        pan(0,(top-bottom)*0.5f);
         // Keep the full bounding sphere in depth for every orbit. Panning or
         // zooming to a detail must never move a clipping plane through it.
         depthRadius_ = std::max(minDepthRadius, simd_length(span));

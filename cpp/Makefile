@@ -3,7 +3,7 @@ BUILD ?= build
 CXXFLAGS ?= -O3
 COMMON := -std=c++20 -Wall -Wextra -Wpedantic -fPIC -MMD -MP -Iinclude
 CORE := geom assembly resolver_lm physics_xpbd mechanism fea_tet4 optimize scene_ir ffi
-SUITES := geom assembly resolver physics mechanism fea optimize ffi
+SUITES := geom assembly resolver physics mechanism coil wave fea optimize ffi
 OBJECTS := $(addprefix $(BUILD)/,$(addsuffix .o,$(CORE)))
 TESTS := $(addprefix $(BUILD)/,$(addsuffix _test,$(SUITES)))
 REPLAY := tests/data/light-ram-0.19.0.csv
@@ -69,7 +69,7 @@ ifeq ($(shell uname),Darwin)
 APP := ../Forge.app
 CONTENTS := $(APP)/Contents
 NODE ?= $(shell command -v node)
-VIEWER_OBJECTS := $(addprefix $(BUILD)/viewer_,App.o Viewport.o ModelSession.o AssemblyTree.o MotionBar.o SourceEditor.o Interaction.o)
+VIEWER_OBJECTS := $(addprefix $(BUILD)/viewer_,App.o Viewport.o ModelSession.o AssemblyTree.o MotionBar.o SourceEditor.o Interaction.o WaveStudy.o)
 VIEWER_LIBS := -framework Cocoa -framework Metal -framework MetalKit -framework QuartzCore -framework UniformTypeIdentifiers
 VIEWER_FLAGS := -std=c++20 -Wall -Wextra -fobjc-arc -MMD -MP -Iinclude
 

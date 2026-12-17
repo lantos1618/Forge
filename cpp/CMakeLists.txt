@@ -41,7 +41,7 @@ target_link_libraries(benchmark PRIVATE cad)
 
 include(CTest)
 if(BUILD_TESTING)
-    foreach(suite geom assembly resolver physics mechanism fea optimize ffi)
+    foreach(suite geom assembly resolver physics mechanism coil wave fea optimize ffi)
         add_executable(${suite}_test tests/${suite}_test.cpp)
         target_link_libraries(${suite}_test PRIVATE cad)
         if(suite STREQUAL "physics")

@@ -38,12 +38,23 @@ Forge opens the [lever](ts/examples/lever.ts). Press **2** for the top view and 
 
 Try setting `leverLift` to **6 mm** and dragging again. The pin passes over the carriage. Press **1** to inspect it in 3D. You can also grab the carriage directly or orbit to drag in another plane. See [how contact works](docs/motion.md).
 
+**Wire stress** toggles the estimated von Mises stress colours. **Spring Model** switches between a 3D beam calculation and a close-coiled formula. At 10 mm of compression the default beam model predicts 2.29 N and about 353 MPa. Change the wire diameter and repeat at the same travel to see what changed.
+
+| File menu | What to try |
+| --- | --- |
+| [Flexure](ts/examples/flexure.ts) | Press **2** and pull the orange tip. Turn on **Bend stress** to find the most loaded section. |
+| [Air piston](ts/examples/pneumatic.ts) | Press **3** and **R** to watch a sealed charge expand against a steel coil. Compare 1 and 2.5 bar absolute. |
+| [Power stroke (heat input)](ts/examples/power-stroke.ts) | Keep the initial pressure at ambient. Compare zero heat with the 4 J pulse. The chamber uses prescribed heat release. |
+| [Reactive wave benchmark](docs/motion.md#reactive-wave-benchmark) | Scrub the computed 1D pressure and reaction curves. Switch off reactions to compare fronts. |
+
+The [motion guide](docs/motion.md) explains the assumptions. The coil model estimates elastic stresses. Neither piston study models gas exchange or chemical kinetics. The dimensionless wave study runs independently of the CAD assembly.
+
 Choose **Code** (⌘E) to edit the open model. **Save As…** (⇧⌘S) creates a new `.ts` file in the same folder so relative imports work. **Save & Reload** (⌘S) writes your changes and runs the model. If you prefer an external editor, save there and press ⌘R in Forge. Open only trusted files with ⌘O. Models run with Node permissions.
 
 - Drag the background to orbit, Shift-drag to pan and scroll to zoom. Use **F** to frame a selection, **⌘0** to fit visible parts and **1–4** for preset views.
 - Choose **File → Enclosure** for the sliding cover study. Expand **cover** in the tree to inspect the plate and handle. Change a dimension with its slider or enter a value in mm.
 - Choose **Motion** to solve the enclosure slide. Jump to the peak with the lightning bolt, step with ← and → or replay with Space. Try **0.01×** to see the first few milliseconds. **File → Lever** returns to the interactive model.
-- **Tools** exports all CAD solids in their current pose as a 3MF, including hidden parts. The spring is a force element and its display coil is omitted. Select one solid for a separate 3MF, a binary STL or a horizontal DXF/SVG section. Arrange the parts in a slicer for printing. The sections are contours for CAM, without tool compensation or machine commands.
+- **Tools** exports all CAD solids in their current pose as a 3MF, including hidden parts. A mounted coil exports as a separate round-wire part with the current seat spacing. Select one solid for a separate 3MF, a binary STL or a horizontal DXF/SVG section. Arrange the parts in a slicer for printing. The sections are contours for CAM, without tool compensation or machine commands.
 
 ### Stream design studies
 

@@ -26,8 +26,31 @@ export interface Scene {
   step(dt: Seconds, substeps: number, ticks: number, force: Newtons, ...gravity: Vec3<Acceleration>): Motion
   stress(body: number, child: number, force: Newtons, resolution: number): Omit<StressResult, "passed" | "force">
 }
+export interface WaveFrame {
+  readonly time:number
+  readonly front:number
+  readonly pressure:Float64Array
+  readonly reacted:Float64Array
+}
+interface Budget {
+  readonly initial:number
+  readonly final:number
+  readonly netInflow:number
+}
+export interface WaveHistory {
+  readonly mass:Budget
+  readonly energy:Budget
+  readonly xMin:number
+  readonly xMax:number
+  readonly frames:readonly WaveFrame[]
+}
 interface Bindings {
+  waveBenchmark(cells:200|400|800, reactive:boolean): WaveHistory
   Mechanism: new (scene: Uint8Array, settings: Float64Array) => {
+    coilProperties(index:number): {
+      rate:number; mass:Kilograms; solidHeight:number; peakStressPerMetre:number
+      inner:Float64Array; outer:Float64Array
+    }
     grab(body:number, x:number, y:number, z:number): void
     drag(x:number, y:number, z:number): void
     step(seconds: Seconds): NativeState

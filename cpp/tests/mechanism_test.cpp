@@ -1,8 +1,10 @@
 #include "cad/mechanism.hpp"
+#include "cad/chamber.hpp"
 
 #include <cmath>
 #include <iostream>
 #include <limits>
+#include <numbers>
 #include <source_location>
 #include <stdexcept>
 
@@ -16,8 +18,16 @@ constexpr double settle=0.30, distanceTolerance=30e-6, velocityTolerance=1e-3, a
 constexpr double nanValue=std::numeric_limits<double>::quiet_NaN();
 constexpr auto mismatch="Unexpected 3D mechanism result";
 constexpr auto badInput="Accepted invalid mechanism input";
-constexpr auto passed="Mechanism passed: 3D contact, cutouts, free fall, momentum, oblique hinge and slide, spring return";
+constexpr auto passed="Mechanism passed: 3D contact, cutouts, free fall, momentum, oblique hinge and slide, spring return, closed gas";
 constexpr Vec3 gravity{0,0,-9.81};
+constexpr chamber::Spec air{
+    .bore=0.020, .initialLength=0.040, .pressure=200000, .backPressure=100000,
+    .gamma=1.4, .temperature=300
+};
+constexpr double pistonArea=std::numbers::pi*air.bore*air.bore/4;
+constexpr double firstVolume=pistonArea*air.initialLength;
+constexpr double pulseEnergy=2, pulseTime=0.125;
+constexpr double gasTolerance=1e-11, derivativeStep=1e-7, derivativeTolerance=1e-6;
 
 void check(bool condition, std::source_location where=std::source_location::current()) {
     if (condition) return;
@@ -41,6 +51,102 @@ BodyId ground(AssemblyBuilder& builder) {
     const auto base=builder.add(cube(-100_mm));
     builder.constrain(Mate::fix(base));
     return base;
+}
+
+void adiabaticChamber() {
+    chamber::Gas gas{air};
+    near(gas.volume,firstVolume,gasTolerance);
+    near(gas.force,pistonArea*(air.pressure-air.backPressure),gasTolerance);
+    near(gas.stiffness,air.gamma*air.pressure*pistonArea/air.initialLength,gasTolerance);
+    gas.advance(-derivativeStep,0);
+    const double compressed=gas.force;
+    gas.advance(derivativeStep,0);
+    near((compressed-gas.force)/(2*derivativeStep),air.gamma*air.pressure*pistonArea/air.initialLength,derivativeTolerance);
+
+    // The change in internal energy accounts for work on both the piston
+    // and the backing gas. Integrate the actual force along the stroke.
+    constexpr int steps=2048;
+    constexpr double increment=air.initialLength/steps, workTolerance=1e-6;
+    gas.advance(0,0);
+    double work=0;
+    for (int i=1;i<=steps;++i) {
+        const auto oldForce=gas.force;
+        gas.advance(i*increment,pulseTime/steps);
+        work+=increment*(oldForce+gas.force)/2;
+    }
+    near(gas.volume,2*firstVolume,gasTolerance);
+    near(gas.pressure/air.pressure,std::pow(2.,-air.gamma),gasTolerance);
+    near(gas.temperature/air.temperature,std::pow(2.,1-air.gamma),gasTolerance);
+    check(gas.force<0 && gas.stiffness>0);
+    const double gasWork=(air.pressure*firstVolume-gas.pressure*gas.volume)/(air.gamma-1);
+    near(work+air.backPressure*(gas.volume-firstVolume),gasWork,workTolerance);
+    gas.advance(-air.initialLength/2,pulseTime);
+    near(gas.pressure/air.pressure,std::pow(2.,air.gamma),gasTolerance);
+    gas.advance(0,pulseTime);
+    near(gas.pressure,air.pressure,gasTolerance);
+    near(gas.temperature,air.temperature,gasTolerance);
+    check(gas.heatAdded==0);
+}
+
+void heatedChamber() {
+    auto spec=air;
+    spec.heatJ=pulseEnergy;
+    spec.heatDuration=pulseTime;
+    chamber::Gas fixed{spec};
+    fixed.advance(0,pulseTime/2);
+    near(fixed.heatAdded,pulseEnergy/2,gasTolerance);
+    fixed.advance(0,pulseTime);
+    fixed.advance(0,pulseTime);
+    near(fixed.heatAdded,pulseEnergy,gasTolerance);
+    near((fixed.pressure-spec.pressure)*firstVolume/(spec.gamma-1),pulseEnergy,gasTolerance);
+    near(fixed.temperature/spec.temperature,fixed.pressure/spec.pressure,gasTolerance);
+
+    // Crossing the end of the pulse in a single call splits the interval
+    // into heated and adiabatic segments at the corresponding piston pose.
+    chamber::Gas whole{spec}, split{spec};
+    whole.advance(spec.initialLength,2*pulseTime);
+    split.advance(spec.initialLength/2,pulseTime);
+    split.advance(spec.initialLength,pulseTime);
+    near(whole.pressure/split.pressure,1,gasTolerance);
+
+    // For gamma=3/2, linear expansion V/V0=1+u, the exact weighted
+    // heat fraction is the integral of 6u(1-u) sqrt(1+u) on [0,1].
+    spec.gamma=1.5;
+    constexpr double integral=(88-32*std::numbers::sqrt2)/35;
+    constexpr int coarse=32, fine=2*coarse;
+    constexpr double expectedRatio=4, ratioTolerance=0.02;
+    auto error=[&](int intervals) {
+        chamber::Gas gas{spec};
+        for (int i=1;i<=intervals;++i)
+            gas.advance(spec.initialLength*i/intervals,pulseTime/intervals);
+        const double weighted=(gas.pressure*gas.volume*std::numbers::sqrt2-spec.pressure*firstVolume)/(spec.gamma-1);
+        return std::abs(weighted/pulseEnergy-integral);
+    };
+    near(error(coarse)/error(fine),expectedRatio,ratioTolerance);
+}
+
+void invalidChamber() {
+    using chamber::Spec;
+    for (auto field:{&Spec::bore,&Spec::initialLength,&Spec::pressure,&Spec::backPressure,
+                     &Spec::gamma,&Spec::temperature,&Spec::heatJ,&Spec::heatDuration}) {
+        auto bad=air;
+        bad.*field=nanValue;
+        rejects([&] { (void)chamber::Gas{bad}; });
+        bad.*field=-1;
+        rejects([&] { (void)chamber::Gas{bad}; });
+    }
+    auto bad=air;
+    bad.gamma=1;
+    rejects([&] { (void)chamber::Gas{bad}; });
+    bad=air;
+    bad.heatJ=pulseEnergy;
+    rejects([&] { (void)chamber::Gas{bad}; });
+    chamber::Gas gas{air};
+    rejects([&] { gas.advance(-air.initialLength,pulseTime); });
+    rejects([&] { gas.advance(nanValue,pulseTime); });
+    rejects([&] { gas.advance(0,nanValue); });
+    rejects([&] { gas.advance(0,-pulseTime); });
+    near(gas.pressure,air.pressure,gasTolerance);
 }
 
 void cutout() {
@@ -175,6 +281,9 @@ void obliqueHinge() {
 } // namespace
 
 int main() {
+    adiabaticChamber();
+    heatedChamber();
+    invalidChamber();
     cutout();
     clearance(0_mm);
     clearance(24_mm);

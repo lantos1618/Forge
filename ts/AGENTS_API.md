@@ -27,11 +27,12 @@ For npm, use `npm run --silent agent -- --jobs 2` so npm's command banner stays 
 
 ## Protocol
 
-The input requires an `id` (string or safe integer) and an `op`. Give each job a distinct ID. Optional `values` maps control names to numbers in millimetres. Repeat a patch on every job that needs it. The CLI never applies an earlier job's settings to a later job.
+The input requires an `id` (string or safe integer) and an `op`. Give each job a distinct ID. Optional `values` maps control names to numbers. Check `describe` for each control’s `unit`. Dimensions use mm, counts are whole numbers and choices are zero-based indices into `options`. Repeat a patch on every job that needs it. The CLI never applies an earlier job's settings to a later job.
 
 | Operation | Request options | Successful result |
 | --- | --- | --- |
-| `describe` or `schema` | | Control names, bounds and values, available operations, `hasPhysics` for guided motion, `hasMechanism` for 3D rigid bodies, stress study names, tools and indexed parts with assembly paths. Live models also return `mechanism.bodies` with each root's name and fixed flag, plus `mechanism.joints` with each joint's name, kind and endpoint names `a` and `b`. |
+| `wave` | Optional `cells` (200, 400 or 800), `reactive` (Boolean) | Standalone dimensionless [1D wave study](../docs/motion.md#reactive-wave-benchmark). Returns domain bounds, mass and energy balances, and `frames` of `time`, `front`, `peakPressure` and `meanReacted`. Omit model settings. Use the TypeScript `waveBenchmark` function for full fields. |
+| `describe` or `schema` | | Control names, bounds and values, available operations, `hasPhysics` for guided motion, `hasMechanism` for 3D rigid bodies, stress study names, tools and indexed parts with assembly paths. Live models also return `mechanism.bodies` with each root's name and fixed flag, plus `mechanism.joints` with each joint's name, kind and endpoint names `a` and `b`. `mechanism.coils` gives the method, rate in N/m, mass in kg, peak stress per metre of compression and yield strength in Pa. |
 | `resolve` | | Total `mass` in kg, geometric degrees of freedom, residual and named bodies. Each body has a mass in kg, translation in metres and a quaternion ordered w, x, y, z. |
 | `physics` | | Guided motion summary. Position is in metres, velocity in m/s, forces in N and times in s. |
 | `trace` | Optional `maxSamples`, integer 2–8192, default 2048 | Motion summary plus `samples`. Each sample includes `time`, position, velocity, spring and stop forces, and running peak reaction in SI units. |
@@ -71,15 +72,27 @@ Each job starts at rest. Send 1–128 actions with one key each.
 
 Only `ms` advances the solver. Alternate `drag` and `ms` to follow a path. Samples include the initial state, every 5 ms within each time action and its exact endpoint. A job with only `ms` actions lets bodies move freely under the model's loads.
 
-Each sample contains `time` in seconds and three collections.
+Each sample contains `time` in seconds and four collections.
 
 | Field | Interpretation |
 | --- | --- |
 | `bodies` | Keyed by root name. Rotate each design-world vertex by `rotation` (quaternion w, x, y, z), then add `translation` in metres. The vectors `velocity` and `angularVelocity` give centre-of-mass speed and spin in m/s and rad/s. |
-| `joints` | Keyed by joint name. `position` and `speed` use metres and m/s for slides, radians and rad/s for hinges. `springForce` is signed in N along the slide. Free bodies need no joints. |
+| `joints` | Keyed by joint name. `position` and `speed` use metres and m/s for slides, radians and rad/s for hinges. `springForce` is signed in N along the slide. Flexures report `springTorque` in N·m and `stress` and `peakStress` in Pa. Gas slides report `pressure` in absolute Pa, `temperature` in K, `volume` in m³, `gasForce` in N and `heatAdded` in J. Free bodies need no joints. |
+| `coils` | Keyed by name. `span` and `compression` in metres, elastic `force` in N, current `stress` and running `peakStress` in Pa, and `bound` at solid height. |
 | `contacts` | An array of detected solid pairs. Each item has path arrays `a` and `b`, a world `point` in metres, a unit `normal` from A to B and a signed penetration `depth` in metres. Small negative depths can result from the solver’s contact tolerance. |
 
 For job `contact`, look for paths `["lever","pin"]` and `["carriage"]` in either order. Compare `joints.guide.position` and `joints.guide.springForce` at 0.6 s and 0.9 s to see the return after release. In job `miss`, the lever turns freely and the carriage stays at its starting position.
+
+### Compare pressure and motion
+
+Run `node agent.ts --model examples/pneumatic.ts --jobs 2`. With the default charge choices, index zero selects 1 bar absolute and index three selects 2.5 bar absolute.
+
+```jsonl
+{"id":"balanced","op":"mechanism","values":{"chargeBarAbs":0},"actions":[{"ms":200}]}
+{"id":"charged","op":"mechanism","values":{"chargeBarAbs":3},"actions":[{"ms":200}]}
+```
+
+Compare `joints.stroke.gasForce` with `coils.returnSpring.force` at rest. The initial atmospheric charge has no net gas force. The higher charge reaches an equilibrium near 16.44 mm. Playback speed has no effect on these samples.
 
 ## Save binary output
 

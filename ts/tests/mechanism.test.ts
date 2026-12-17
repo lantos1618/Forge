@@ -7,7 +7,13 @@ import { session } from "../viewer.ts"
 const START = [0,90,30] as const
 const PULL = [60,70,30] as const
 const LIFT_BELOW_TOP = 4, LIFT_ABOVE_TOP = 6
-const MISS = 36, LIMIT = 12, FULL = 30, RATE = 220, SPRING_LENGTH = 58
+const MISS = 36, LIMIT = 12, FULL = 30, SPRING_LENGTH = 58
+const RETURN_SPRING = "returnSpring", BEAM = "beam", QUICK = "quick"
+const QUICK_OPTION = 1, MATERIAL_G = 200e9/(2*(1+0.3))
+const TORSIONAL_FACTOR = 8, DIAMETER_POWER = 4
+const PLATE_GAP=20, PLATE_DEPTH=5, PLATE_SIZE=20, FREE_SPAN=22, PLATE_LIMITS=[-18,20] as const
+const COMPRESS_Z=-30, LIFT_Z=40, SETTLE=u.ms(250)
+const COIL_WIRE=0.7, COIL_TURNS=10, COIL_MEAN=8, GUIDE_DAMPING=u.NsPerM(3)
 const HELD = u.ms(600), RETURN = u.ms(500), SAMPLE = u.ms(30)
 const DISTANCE_TOLERANCE = u.mm(0.02)
 const TOOL = "check-pose", ASSEMBLY_EXPORT = "3mf"
@@ -37,7 +43,18 @@ test("the solver locates contact between the pin and carriage and the spring bac
   const compressed = held(live)
   const guide = compressed.joints.guide
   assert.ok(guide.position > u.mm(FULL-1) && guide.position < u.mm(FULL))
-  near(guide.springForce,-RATE*guide.position)
+  near(guide.springForce,-coil.rate*guide.position)
+  const wire=compressed.coils.returnSpring
+  near(wire.force,-guide.springForce)
+  near(wire.compression,guide.position)
+  near(wire.span+wire.compression,u.mm(SPRING_LENGTH))
+  assert.equal(coil.method, BEAM)
+  assert.ok(wire.stress>u.MPa(900) && wire.stress<coil.yieldStrength)
+  const field=live.wireStress(RETURN_SPRING)
+  assert.equal(field[0].fraction,0)
+  assert.equal(field.at(-1)?.fraction,1)
+  assert.equal(Math.max(...field.flatMap(({inner,outer})=>[inner,outer])),wire.stress)
+  assert.ok(new Set(field.map(s=>s.inner)).size>1)
   near(compressed.bodies.carriage.translation[0],guide.position)
   const contact = compressed.contacts.find(({a,b}) => [a.join("/"),b.join("/")].includes(PIN))
   assert.ok(contact && [contact.a[0],contact.b[0]].includes(SLIDER))
@@ -50,8 +67,59 @@ test("the solver locates contact between the pin and carriage and the spring bac
   near(free.joints.guide.position, 0)
   assert.equal(free.contacts.length, 0)
   near(free.joints.guide.springForce, 0, 0.005)
+  assert.ok(free.coils.returnSpring.stress<u.MPa(0.1))
+  assert.ok(free.coils.returnSpring.peakStress>=wire.stress)
   live.reset()
   near(live.state().joints.pivot.position, 0)
+  assert.equal(live.state().coils.returnSpring.peakStress,0)
+})
+
+test("changing the wire and calculation method rebuilds the native spring", () => {
+  const engine=createLever()
+  const expected=(d:number,D:number,n:number)=>MATERIAL_G*u.mm(d)**DIAMETER_POWER/(TORSIONAL_FACTOR*u.mm(D)**3*n)
+  engine.set({springModel:QUICK_OPTION})
+  const [wire]=engine.mechanism!.description.coils
+  assert.equal(wire.method,QUICK)
+  near(wire.rate,expected(wire.wireDiameter,wire.meanDiameter,wire.turns))
+  engine.set({wireDiameter:1, turns:12, meanDiameter:9})
+  const [thicker]=engine.mechanism!.description.coils
+  near(thicker.rate,expected(1,9,12))
+  assert.ok(thicker.rate>wire.rate && thicker.mass>wire.mass)
+  const compressed=held(engine.mechanism!)
+  assert.ok(compressed.joints.guide.position<u.mm(FULL-1))
+  near(compressed.coils.returnSpring.force,thicker.rate*compressed.coils.returnSpring.compression)
+  assert.throws(()=>engine.set({springModel:0.5}),RangeError)
+  assert.throws(()=>engine.set({turns:7.5}),RangeError)
+  assert.throws(()=>b.coil(ALLOY,{wireDiameter:2,meanDiameter:10,turns:10,freeLength:20}),RangeError)
+})
+
+test("an independent vertical coil preloads the plate, stops at solid height and lifts off", () => {
+  const block=()=>b.rect(PLATE_SIZE,PLATE_SIZE).extrude(PLATE_DEPTH).material(ALLOY)
+  const model=()=>b.assembly({wall:block().on(-PLATE_DEPTH),plate:block().on(PLATE_GAP)})
+    .resolve(p=>[Mate.fix(p.wall)])
+  const spring=b.coil(ALLOY,{wireDiameter:COIL_WIRE,meanDiameter:COIL_MEAN,turns:COIL_TURNS,freeLength:FREE_SPAN})
+  const engine=createEngine({controls:b.inputs({}),model,mechanism:({wall,plate})=>({
+    joints:{z:b.joint.slide(wall,plate,{axis:Axis.Z,limits:PLATE_LIMITS,damping:GUIDE_DAMPING})},
+    coils:{compression:spring.between(plate,[0,0,PLATE_GAP],wall,[0,0,0])},
+  })})
+  const live=engine.mechanism!
+  const [description]=live.description.coils
+  const initial=live.state().coils.compression
+  near(initial.force,description.rate*u.mm(FREE_SPAN-PLATE_GAP))
+  live.grab("plate",[0,0,PLATE_GAP+PLATE_DEPTH])
+  live.drag([0,0,COMPRESS_Z])
+  const bound=live.step(SETTLE)
+  assert.equal(bound.coils.compression.bound,true)
+  near(bound.coils.compression.span,u.mm((COIL_TURNS+1)*COIL_WIRE))
+  assert.ok(bound.joints.z.position>u.mm(PLATE_LIMITS[0]))
+  assert.ok(bound.joints.z.springForce>initial.force)
+  live.drag([0,0,LIFT_Z])
+  const lifted=live.step(SETTLE).coils.compression
+  assert.ok(lifted.span>u.mm(FREE_SPAN))
+  assert.equal(lifted.force,0)
+  assert.equal(lifted.stress,0)
+  assert.equal(lifted.bound,false)
+  assert.ok(lifted.peakStress>=bound.coils.compression.stress)
 })
 
 test("lifting the lever in Z clears the carriage without changing the XY sweep", () => {
@@ -83,7 +151,7 @@ test("changing clearance and stroke alters contact and the physical stop", () =>
   engine.set({ clearance:3, stroke:LIMIT })
   const atStop = held(engine.mechanism!)
   near(atStop.joints.guide.position, u.mm(LIMIT))
-  near(atStop.joints.guide.springForce, -RATE*u.mm(LIMIT), 0.01)
+  near(atStop.joints.guide.springForce, -engine.mechanism!.description.coils[0].rate*u.mm(LIMIT), 0.01)
   assert.throws(() => engine.mechanism!.step(u.ms(0)), /duration/)
   const {frame,lever} = engine.resolve().parts
   assert.throws(() => b.joint.hinge(frame, lever, {axis:Axis.Z,pivot:START,limits:[u.deg(1),u.deg(2)]}), RangeError)
