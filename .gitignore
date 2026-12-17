@@ -1,10 +1,5 @@
 .DS_Store
-*.app/
 *.dSYM/
-*.xcuserstate
-.build/
-.swiftpm/
-DerivedData/
 build/
 cmake-build-*/
 node_modules/

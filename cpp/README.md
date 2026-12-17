@@ -65,4 +65,4 @@ Create one `EngineHandle` per active scene and thread. Load a versioned binary s
 
 Call `cad_resolve_constraints` before inspecting poses. Use `cad_slide_begin`, `cad_slide_load`, `cad_physics_step` and `cad_slide_read` for a guided body. For an axial study use `cad_define_bar`, `cad_stress_solve` and `cad_stress_read`. The borrowed `cad_stress_field` pointer expires on redefinition, another solve of that study, scene reload or destruction. Call `cad_engine_destroy` when done.
 
-The [benchmark report](BENCHMARKS.md) separates native timings, Node calls and the macOS gas solver. The native library has no renderer or compressible gas solver.
+The [benchmark report](BENCHMARKS.md) covers native calls and the Node interface. The [ram replay](docs/physics.md#replaying-the-archived-ram) uses recorded forces. The native library has no renderer or compressible gas solver.

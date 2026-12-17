@@ -1,0 +1,74 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1100" height="444" viewBox="0 0 1100 444" role="img" aria-labelledby="title description">
+  <title id="title">Enclosure frame and stop coupon study</title>
+  <desc id="description">The 80 by 50 mm frame has a 60 by 30 mm cutout and four 4 mm mounting holes. Applying the cover's 807.06 N peak reaction to a separate 24 by 8 mm coupon reduced its required thickness in the model from 4 to 0.914 mm. The coupon mass fell from 2.074 to 0.474 g at a target safety factor of 2.5.</desc>
+  <defs>
+    <pattern id="grid" width="25" height="25" x="80" y="115" patternUnits="userSpaceOnUse">
+      <path d="M25 0H0V25" fill="none" stroke="#1c3443" stroke-width="1"/>
+    </pattern>
+    <linearGradient id="alloy" x1="0" y1="0" x2="0.5" y2="1">
+      <stop stop-color="#e0edf5"/>
+      <stop offset="1" stop-color="#93adc2"/>
+    </linearGradient>
+    <path id="profile" fill-rule="evenodd" d="M80 115h400v250H80z M130 165h300v150H130z
+      M95 140a10 10 0 1 0 20 0a10 10 0 1 0 -20 0
+      M445 140a10 10 0 1 0 20 0a10 10 0 1 0 -20 0
+      M95 340a10 10 0 1 0 20 0a10 10 0 1 0 -20 0
+      M445 340a10 10 0 1 0 20 0a10 10 0 1 0 -20 0"/>
+    <g id="cross" stroke="#34566e">
+      <path d="M-17 0H17M0 -17V17"/>
+    </g>
+    <style>
+      text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Arial, sans-serif; fill: #f3f8fc; font-size: 20px; font-variant-numeric: tabular-nums }
+      .label { fill: #8ea8bd; font-size: 15px; font-weight: 650; letter-spacing: 2px }
+      .dimension { fill: #67e7cf; font-size: 18px; font-weight: 600; text-anchor: middle }
+      .sub { fill: #b0c5d6; font-size: 18px }
+      .main { font-size: 34px; font-weight: 650 }
+      .result { fill: #67e7cf; font-weight: 650 }
+    </style>
+  </defs>
+  <rect width="1100" height="444" rx="16" fill="#0d1926"/>
+  <rect x="1" y="1" width="558" height="442" rx="15" fill="url(#grid)"/>
+  <path d="M560 24V420" stroke="#284253"/>
+  <text class="label" x="36" y="42">FRAME PROFILE</text>
+  <text class="sub" x="524" y="42" text-anchor="end">6061 aluminium</text>
+
+  <!-- Front face at 5 px/mm. The mounting centres span 70 x 40 mm. -->
+  <path d="M80 365h400v9H80z" fill="#526f88"/>
+  <path d="M130 165h300v9H130z" fill="#526f88"/>
+  <use xlink:href="#profile" fill="url(#alloy)" stroke="#d7e8f3" stroke-width="1.2"/>
+  <g fill="#142b3b">
+    <circle cx="105" cy="140" r="10"/><circle cx="455" cy="140" r="10"/>
+    <circle cx="105" cy="340" r="10"/><circle cx="455" cy="340" r="10"/>
+  </g>
+  <use xlink:href="#cross" x="105" y="140"/><use xlink:href="#cross" x="455" y="140"/>
+  <use xlink:href="#cross" x="105" y="340"/><use xlink:href="#cross" x="455" y="340"/>
+  <g fill="none" stroke="#67e7cf" stroke-width="1.25">
+    <path d="M80 106V74M480 106V74M80 85H237M323 85H480M73 115H38M73 365H38M48 115V197M48 283V365"/>
+    <path d="M80 85l10 -4v8zM480 85l-10 -4v8zM48 115l-4 10h8zM48 365l-4 -10h8z" fill="#67e7cf"/>
+  </g>
+  <text class="dimension" x="280" y="91">80 mm</text>
+  <text class="dimension" transform="translate(54 240) rotate(-90)">50 mm</text>
+  <text x="280" y="238" text-anchor="middle" font-weight="600">60 × 30 mm</text>
+  <text class="sub" x="280" y="264" text-anchor="middle">opening</text>
+  <text class="sub" x="280" y="412" text-anchor="middle">4 × Ø4 mm holes  ·  3 mm thick  ·  17.413 g</text>
+
+  <!-- The coupon is a separate study under the measured peak slide reaction. -->
+  <g transform="translate(600 0)">
+    <text class="label" y="42">STOP COUPON</text>
+    <text class="sub" x="460" y="42" text-anchor="end">24 × 8 mm</text>
+    <text class="main" y="102">77.2% less mass</text>
+    <text class="sub" y="136">807.06 N peak slide load  ·  88 evaluations</text>
+    <text y="192">Initial</text>
+    <text x="460" y="192" text-anchor="end" font-weight="600">2.074 g</text>
+    <rect y="207" width="460" height="14" rx="3" fill="#91a9bf"/>
+    <text y="259">Optimized</text>
+    <text class="result" x="460" y="259" text-anchor="end">0.474 g</text>
+    <rect y="274" width="460" height="14" rx="3" fill="#23394b"/>
+    <rect y="274" width="105.09" height="14" rx="3" fill="#67e7cf"/>
+    <path d="M0 322H460" stroke="#284253"/>
+    <text class="sub" y="360">Thickness</text>
+    <text x="460" y="360" text-anchor="end">4.000 → 0.914 mm</text>
+    <text class="sub" y="402">Safety factor</text>
+    <text x="460" y="402" text-anchor="end">10.94 → 2.50</text>
+  </g>
+</svg>

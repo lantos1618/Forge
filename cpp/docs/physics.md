@@ -64,9 +64,9 @@ requires a contact model and an appropriate load distribution.
 
 ## Replaying the archived ram
 
-Run the physics test binary with [the force trace](../../Handoff/light-ram-0.19.0.csv)
-as its first argument. The [original run settings](../../PERFORMANCE.md)
-use a 4,429 mg moving mass and a 10 N/m spring. The test uses 0.35 N·s/m
+Both Make and CTest pass [the force trace](../tests/data/light-ram-0.19.0.csv)
+to the physics test. The original run used a 4,429 mg moving mass
+and a 10 N/m spring. The test uses 0.35 N·s/m
 damping. It initializes travel and velocity once, at the first row with a
 recorded gas force. It interpolates the applied gas force linearly between
 samples, taking each midpoint over 16 nominal ticks of 112 ns each.
