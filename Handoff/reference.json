@@ -1,0 +1,8053 @@
+{
+  "cases" : {
+    "Car" : {
+      "run" : {
+        "commands" : [
+
+        ],
+        "samples" : [
+          {
+            "step" : 0,
+            "values" : {
+              "datum/0/Wheel mass (g)" : 79.374301888354623,
+              "datum/1/Inertia (kg·m²)" : 5.1655307400780787e-05,
+              "datum/2/Chassis Y (mm)" : 102,
+              "time_s" : 0
+            }
+          },
+          {
+            "step" : 128,
+            "values" : {
+              "datum/0/Wheel mass (g)" : 79.374301888354623,
+              "datum/1/Inertia (kg·m²)" : 5.1655307400780787e-05,
+              "datum/2/Chassis Y (mm)" : 65,
+              "time_s" : 0.128
+            }
+          },
+          {
+            "step" : 512,
+            "values" : {
+              "datum/0/Wheel mass (g)" : 79.374301888354623,
+              "datum/1/Inertia (kg·m²)" : 5.1655307400780787e-05,
+              "datum/2/Chassis Y (mm)" : 65,
+              "time_s" : 0.51200000000000001
+            }
+          },
+          {
+            "step" : 1024,
+            "values" : {
+              "datum/0/Wheel mass (g)" : 79.374301888354623,
+              "datum/1/Inertia (kg·m²)" : 5.1655307400780787e-05,
+              "datum/2/Chassis Y (mm)" : 65,
+              "time_s" : 1.024
+            }
+          },
+          {
+            "step" : 2048,
+            "values" : {
+              "datum/0/Wheel mass (g)" : 79.374301888354623,
+              "datum/1/Inertia (kg·m²)" : 5.1655307400780787e-05,
+              "datum/2/Chassis Y (mm)" : 65,
+              "time_s" : 2.048
+            }
+          },
+          {
+            "step" : 4096,
+            "values" : {
+              "datum/0/Wheel mass (g)" : 79.374301888354623,
+              "datum/1/Inertia (kg·m²)" : 5.1655307400780787e-05,
+              "datum/2/Chassis Y (mm)" : 65,
+              "time_s" : 4.0960000000000001
+            }
+          }
+        ],
+        "schema" : "valvelab.run.v1"
+      },
+      "scene" : {
+        "bodies" : [
+
+        ],
+        "drive" : {
+          "experiment" : {
+            "kind" : "physical",
+            "scene" : {
+              "bodies" : [
+                {
+                  "ax" : 0,
+                  "ay" : 0,
+                  "bounce" : 0,
+                  "density" : 2300,
+                  "depth" : 100,
+                  "drag" : false,
+                  "fixed" : true,
+                  "h" : 20,
+                  "id" : "Ground",
+                  "inner" : 0,
+                  "material" : "Concrete",
+                  "mu" : 0.52000000000000002,
+                  "parent" : -1,
+                  "power" : 0,
+                  "shape" : "rect",
+                  "staticMu" : 0.65000000000000002,
+                  "w" : 620,
+                  "x" : 0,
+                  "y" : -10
+                },
+                {
+                  "ax" : 0,
+                  "ay" : 0,
+                  "bounce" : 0,
+                  "density" : 2700,
+                  "depth" : 20,
+                  "drag" : true,
+                  "fixed" : false,
+                  "h" : 40,
+                  "id" : "Chassis",
+                  "inner" : 0,
+                  "material" : "Aluminium",
+                  "mu" : 0.36000000000000004,
+                  "parent" : -1,
+                  "power" : 0,
+                  "shape" : "rect",
+                  "staticMu" : 0.45000000000000001,
+                  "w" : 240,
+                  "x" : 0,
+                  "y" : 102
+                },
+                {
+                  "ax" : 90,
+                  "ay" : -30,
+                  "bounce" : 0,
+                  "density" : 1100,
+                  "depth" : 20,
+                  "drag" : false,
+                  "fixed" : false,
+                  "h" : 70,
+                  "hole" : {
+                    "h" : 17.5,
+                    "shape" : "circle",
+                    "w" : 17.5
+                  },
+                  "id" : "Front",
+                  "inner" : 0,
+                  "material" : "Rubber",
+                  "mu" : 0.69999999999999996,
+                  "parent" : 1,
+                  "power" : 0,
+                  "shape" : "circle",
+                  "staticMu" : 0.90000000000000002,
+                  "w" : 70,
+                  "x" : 0,
+                  "y" : 0
+                },
+                {
+                  "ax" : -90,
+                  "ay" : -30,
+                  "bounce" : 0,
+                  "density" : 1100,
+                  "depth" : 20,
+                  "drag" : false,
+                  "fixed" : false,
+                  "h" : 70,
+                  "hole" : {
+                    "h" : 17.5,
+                    "shape" : "circle",
+                    "w" : 17.5
+                  },
+                  "id" : "Rear",
+                  "inner" : 0,
+                  "material" : "Rubber",
+                  "mu" : 0.69999999999999996,
+                  "parent" : 1,
+                  "power" : 0,
+                  "shape" : "circle",
+                  "staticMu" : 0.90000000000000002,
+                  "w" : 70,
+                  "x" : 0,
+                  "y" : 0
+                }
+              ],
+              "contact" : true,
+              "gravity" : 9.8100000000000005,
+              "mechanics" : true,
+              "pressure" : 1.01325,
+              "temperature" : 298.14999999999998
+            }
+          },
+          "initial" : 0,
+          "kind" : "manual"
+        },
+        "gas" : {
+          "gamma" : 1.3999999999999999,
+          "R_N2" : 296.80000000000001,
+          "R_O2" : 259.83999999999997
+        },
+        "grid" : {
+          "controls_every" : 16,
+          "depth_m" : 0.01,
+          "dt_s" : 0.001,
+          "dx_m" : 0.00025000000000000001,
+          "nx" : 256,
+          "ny" : 112,
+          "region_rle" : [
+            [
+              -1,
+              28672
+            ]
+          ],
+          "x_face_rle" : [
+            [
+              0,
+              28672
+            ]
+          ]
+        },
+        "ports" : [
+
+        ],
+        "regions" : [
+
+        ],
+        "schema" : "valvelab.scene.v1",
+        "trigger_s" : 0
+      }
+    },
+    "QEV" : {
+      "run" : {
+        "commands" : [
+          {
+            "after_step" : 0,
+            "manual" : 1
+          }
+        ],
+        "samples" : [
+          {
+            "step" : 0,
+            "values" : {
+              "datum/Around" : 1.01325,
+              "datum/AroundFlow" : 0,
+              "datum/bond_N/Cylinder.Ram" : 0,
+              "datum/bond_N/QEV.LowerLip" : 0,
+              "datum/bond_N/QEV.Middle" : 0,
+              "datum/bond_N/QEV.PadCentre" : 0,
+              "datum/bond_N/QEV.Piston" : 0,
+              "datum/bond_N/QEV.Shoulder" : 0,
+              "datum/bond_N/QEV.TopLip" : 0,
+              "datum/bond_N/Valve.Sleeve" : 0,
+              "datum/deflection_um/Cylinder.Ram" : 0,
+              "datum/deflection_um/QEV.LowerLip" : 0,
+              "datum/deflection_um/QEV.Middle" : 0,
+              "datum/deflection_um/QEV.PadCentre" : 0,
+              "datum/deflection_um/QEV.Piston" : 0,
+              "datum/deflection_um/QEV.Shoulder" : 0,
+              "datum/deflection_um/QEV.TopLip" : 0,
+              "datum/deflection_um/Valve.Sleeve" : 0,
+              "datum/Delivery" : 0,
+              "datum/Exhaust" : 0,
+              "datum/gas_N/Cylinder.Ram" : 0,
+              "datum/gas_N/QEV.LowerLip" : 0,
+              "datum/gas_N/QEV.Middle" : 0,
+              "datum/gas_N/QEV.PadCentre" : 0,
+              "datum/gas_N/QEV.Piston" : 0,
+              "datum/gas_N/QEV.Shoulder" : 0,
+              "datum/gas_N/QEV.TopLip" : 0,
+              "datum/gas_N/Valve.Sleeve" : 0,
+              "datum/generator_active" : 0,
+              "datum/helium_kg" : 0,
+              "datum/injected_kg" : 0,
+              "datum/lip_deg/QEV.LowerLip" : 0,
+              "datum/lip_deg/QEV.TopLip" : 0,
+              "datum/lip_inward_mm/QEV.LowerLip" : 0,
+              "datum/lip_inward_mm/QEV.TopLip" : 0,
+              "datum/lip_torque_Nm/QEV.LowerLip" : 0,
+              "datum/lip_torque_Nm/QEV.TopLip" : 0,
+              "datum/Lower" : 1.01325,
+              "datum/LowerFlex" : 0,
+              "datum/LowerFlow" : 0,
+              "datum/PadShear" : 0,
+              "datum/Refill" : 0,
+              "datum/servo_target" : 0,
+              "datum/speed_m_s/Cylinder.Ram" : 0,
+              "datum/speed_m_s/QEV.LowerLip" : 0,
+              "datum/speed_m_s/QEV.Middle" : 0,
+              "datum/speed_m_s/QEV.PadCentre" : 0,
+              "datum/speed_m_s/QEV.Piston" : 0,
+              "datum/speed_m_s/QEV.Shoulder" : 0,
+              "datum/speed_m_s/QEV.TopLip" : 0,
+              "datum/speed_m_s/Valve.Sleeve" : 0,
+              "datum/TopFlex" : 0,
+              "datum/travel_mm/Cylinder.Ram" : 0,
+              "datum/travel_mm/QEV.LowerLip" : 0,
+              "datum/travel_mm/QEV.Middle" : 0,
+              "datum/travel_mm/QEV.PadCentre" : 0,
+              "datum/travel_mm/QEV.Piston" : 0,
+              "datum/travel_mm/QEV.Shoulder" : 0,
+              "datum/travel_mm/QEV.TopLip" : 0,
+              "datum/travel_mm/Valve.Sleeve" : 0,
+              "datum/Upper" : 1.01325,
+              "datum/UpperFlow" : 0,
+              "datum/work_J/Cylinder.Ram" : 0,
+              "datum/work_J/QEV.LowerLip" : 0,
+              "datum/work_J/QEV.Middle" : 0,
+              "datum/work_J/QEV.PadCentre" : 0,
+              "datum/work_J/QEV.Piston" : 0,
+              "datum/work_J/QEV.Shoulder" : 0,
+              "datum/work_J/QEV.TopLip" : 0,
+              "datum/work_J/Valve.Sleeve" : 0,
+              "energy_J" : 28304.531119359999,
+              "inventory_kg/Cylinder.Barrel" : 3.0065710449218748e-06,
+              "inventory_kg/OtherGas" : 0.0021469039648437495,
+              "inventory_kg/QEV.Pilot" : 1.0977338314056397e-07,
+              "inventory_kg/Tank.Supply" : 0.13413681875,
+              "mass_kg" : 0.1362868443017578,
+              "oxygen_kg" : 0.031345972542572022,
+              "peak_mach" : 0,
+              "pressure_Pa/Cylinder.Barrel" : 101325.00202839756,
+              "pressure_Pa/OtherGas" : 101325.00050861867,
+              "pressure_Pa/QEV.Pilot" : 101325,
+              "pressure_Pa/Tank.Supply" : 10000000.209066903,
+              "tagged_kg" : 0.13413681875,
+              "time_s" : 0
+            }
+          },
+          {
+            "step" : 128,
+            "values" : {
+              "datum/Around" : 1.01325,
+              "datum/AroundFlow" : 0,
+              "datum/bond_N/Cylinder.Ram" : 0,
+              "datum/bond_N/QEV.LowerLip" : -0,
+              "datum/bond_N/QEV.Middle" : 0,
+              "datum/bond_N/QEV.PadCentre" : 0,
+              "datum/bond_N/QEV.Piston" : 0,
+              "datum/bond_N/QEV.Shoulder" : 0,
+              "datum/bond_N/QEV.TopLip" : -0,
+              "datum/bond_N/Valve.Sleeve" : 0,
+              "datum/deflection_um/Cylinder.Ram" : 0,
+              "datum/deflection_um/QEV.LowerLip" : 0,
+              "datum/deflection_um/QEV.Middle" : 0,
+              "datum/deflection_um/QEV.PadCentre" : 0,
+              "datum/deflection_um/QEV.Piston" : 0,
+              "datum/deflection_um/QEV.Shoulder" : 0,
+              "datum/deflection_um/QEV.TopLip" : 0,
+              "datum/deflection_um/Valve.Sleeve" : 0,
+              "datum/Delivery" : 0,
+              "datum/Exhaust" : 0,
+              "datum/gas_N/Cylinder.Ram" : 8.8817841970012523e-15,
+              "datum/gas_N/QEV.LowerLip" : 0,
+              "datum/gas_N/QEV.Middle" : 0,
+              "datum/gas_N/QEV.PadCentre" : 0,
+              "datum/gas_N/QEV.Piston" : 0,
+              "datum/gas_N/QEV.Shoulder" : 0,
+              "datum/gas_N/QEV.TopLip" : 0,
+              "datum/gas_N/Valve.Sleeve" : -5.7352570703124925,
+              "datum/generator_active" : 0,
+              "datum/helium_kg" : 0,
+              "datum/injected_kg" : 0,
+              "datum/lip_deg/QEV.LowerLip" : 0,
+              "datum/lip_deg/QEV.TopLip" : 0,
+              "datum/lip_inward_mm/QEV.LowerLip" : 0,
+              "datum/lip_inward_mm/QEV.TopLip" : 0,
+              "datum/lip_torque_Nm/QEV.LowerLip" : 0,
+              "datum/lip_torque_Nm/QEV.TopLip" : 0,
+              "datum/Lower" : 1.01325,
+              "datum/LowerFlex" : 0,
+              "datum/LowerFlow" : 0,
+              "datum/PadShear" : 0,
+              "datum/Refill" : 0,
+              "datum/servo_target" : 1,
+              "datum/speed_m_s/Cylinder.Ram" : 0,
+              "datum/speed_m_s/QEV.LowerLip" : 0,
+              "datum/speed_m_s/QEV.Middle" : 0,
+              "datum/speed_m_s/QEV.PadCentre" : 0,
+              "datum/speed_m_s/QEV.Piston" : 0,
+              "datum/speed_m_s/QEV.Shoulder" : 0,
+              "datum/speed_m_s/QEV.TopLip" : 0,
+              "datum/speed_m_s/Valve.Sleeve" : 1.2610244221309066,
+              "datum/TopFlex" : 0,
+              "datum/travel_mm/Cylinder.Ram" : -0,
+              "datum/travel_mm/QEV.LowerLip" : 0,
+              "datum/travel_mm/QEV.Middle" : 0,
+              "datum/travel_mm/QEV.PadCentre" : 0,
+              "datum/travel_mm/QEV.Piston" : 0,
+              "datum/travel_mm/QEV.Shoulder" : 0,
+              "datum/travel_mm/QEV.TopLip" : 0,
+              "datum/travel_mm/Valve.Sleeve" : 0.0091316193100439719,
+              "datum/Upper" : 1.01325,
+              "datum/UpperFlow" : 0,
+              "datum/work_J/Cylinder.Ram" : 0,
+              "datum/work_J/QEV.LowerLip" : 0,
+              "datum/work_J/QEV.Middle" : 0,
+              "datum/work_J/QEV.PadCentre" : 0,
+              "datum/work_J/QEV.Piston" : 0,
+              "datum/work_J/QEV.Shoulder" : 0,
+              "datum/work_J/QEV.TopLip" : 0,
+              "datum/work_J/Valve.Sleeve" : -5.20539959919217e-05,
+              "energy_J" : 28304.53123968,
+              "inventory_kg/Cylinder.Barrel" : 3.0065710449218748e-06,
+              "inventory_kg/OtherGas" : 0.0021527022119140621,
+              "inventory_kg/QEV.Pilot" : 1.0977338314056397e-07,
+              "inventory_kg/Tank.Supply" : 0.13413101999999999,
+              "mass_kg" : 0.13628684439941408,
+              "oxygen_kg" : 0.031345972437591553,
+              "peak_mach" : 1.9824099540710449,
+              "pressure_Pa/Cylinder.Barrel" : 101325.00202839756,
+              "pressure_Pa/OtherGas" : 101531.04579872858,
+              "pressure_Pa/QEV.Pilot" : 101325,
+              "pressure_Pa/Tank.Supply" : 9999484.1291000657,
+              "tagged_kg" : 0.13413681859677065,
+              "time_s" : 1.4336e-05
+            }
+          },
+          {
+            "step" : 512,
+            "values" : {
+              "datum/Around" : 1.01325,
+              "datum/AroundFlow" : 0,
+              "datum/bond_N/Cylinder.Ram" : 0,
+              "datum/bond_N/QEV.LowerLip" : -0,
+              "datum/bond_N/QEV.Middle" : 0,
+              "datum/bond_N/QEV.PadCentre" : 0,
+              "datum/bond_N/QEV.Piston" : 0,
+              "datum/bond_N/QEV.Shoulder" : 0,
+              "datum/bond_N/QEV.TopLip" : -0,
+              "datum/bond_N/Valve.Sleeve" : 0,
+              "datum/deflection_um/Cylinder.Ram" : 0,
+              "datum/deflection_um/QEV.LowerLip" : 0,
+              "datum/deflection_um/QEV.Middle" : -5.7768421053021513e-08,
+              "datum/deflection_um/QEV.PadCentre" : -8.5827368418218881e-08,
+              "datum/deflection_um/QEV.Piston" : 0,
+              "datum/deflection_um/QEV.Shoulder" : 0,
+              "datum/deflection_um/QEV.TopLip" : 0,
+              "datum/deflection_um/Valve.Sleeve" : 0,
+              "datum/Delivery" : -0.00013401695527136327,
+              "datum/Exhaust" : 0,
+              "datum/gas_N/Cylinder.Ram" : 8.8817841970012523e-15,
+              "datum/gas_N/QEV.LowerLip" : 0,
+              "datum/gas_N/QEV.Middle" : -3.2213596545815903e-07,
+              "datum/gas_N/QEV.PadCentre" : -2.6691265708755907e-07,
+              "datum/gas_N/QEV.Piston" : 0,
+              "datum/gas_N/QEV.Shoulder" : 0,
+              "datum/gas_N/QEV.TopLip" : 0,
+              "datum/gas_N/Valve.Sleeve" : -5.8080674609374974,
+              "datum/generator_active" : 0,
+              "datum/helium_kg" : 0,
+              "datum/injected_kg" : 0,
+              "datum/lip_deg/QEV.LowerLip" : 0,
+              "datum/lip_deg/QEV.TopLip" : 0,
+              "datum/lip_inward_mm/QEV.LowerLip" : 0,
+              "datum/lip_inward_mm/QEV.TopLip" : 0,
+              "datum/lip_torque_Nm/QEV.LowerLip" : 0,
+              "datum/lip_torque_Nm/QEV.TopLip" : 0,
+              "datum/Lower" : 1.01325,
+              "datum/LowerFlex" : 0,
+              "datum/LowerFlow" : 0,
+              "datum/PadShear" : -8.5827368418218881e-08,
+              "datum/Refill" : 0,
+              "datum/servo_target" : 1,
+              "datum/speed_m_s/Cylinder.Ram" : 0,
+              "datum/speed_m_s/QEV.LowerLip" : 0,
+              "datum/speed_m_s/QEV.Middle" : -6.4473684210961514e-08,
+              "datum/speed_m_s/QEV.PadCentre" : -1.6026315789200936e-07,
+              "datum/speed_m_s/QEV.Piston" : 0,
+              "datum/speed_m_s/QEV.Shoulder" : 0,
+              "datum/speed_m_s/QEV.TopLip" : 0,
+              "datum/speed_m_s/Valve.Sleeve" : 4.6265068354063885,
+              "datum/TopFlex" : 0,
+              "datum/travel_mm/Cylinder.Ram" : -0,
+              "datum/travel_mm/QEV.LowerLip" : 0,
+              "datum/travel_mm/QEV.Middle" : -5.7768421053021512e-11,
+              "datum/travel_mm/QEV.PadCentre" : -1.4359578947124039e-10,
+              "datum/travel_mm/QEV.Piston" : 0,
+              "datum/travel_mm/QEV.Shoulder" : 0,
+              "datum/travel_mm/QEV.TopLip" : 0,
+              "datum/travel_mm/Valve.Sleeve" : 0.13781332982387862,
+              "datum/Upper" : 1.01325,
+              "datum/UpperFlow" : 0,
+              "datum/work_J/Cylinder.Ram" : 0,
+              "datum/work_J/QEV.LowerLip" : 0,
+              "datum/work_J/QEV.Middle" : 1.8609286088908526e-20,
+              "datum/work_J/QEV.PadCentre" : 3.8327533714354512e-20,
+              "datum/work_J/QEV.Piston" : 0,
+              "datum/work_J/QEV.Shoulder" : 0,
+              "datum/work_J/QEV.TopLip" : 0,
+              "datum/work_J/Valve.Sleeve" : -0.00079878693890452,
+              "energy_J" : 28304.531919360001,
+              "inventory_kg/Cylinder.Barrel" : 3.0065710449218748e-06,
+              "inventory_kg/OtherGas" : 0.0021684387353515626,
+              "inventory_kg/QEV.Pilot" : 1.0977338314056397e-07,
+              "inventory_kg/Tank.Supply" : 0.13411528624999999,
+              "mass_kg" : 0.13628684504394531,
+              "oxygen_kg" : 0.031345972826995853,
+              "peak_mach" : 2.244511604309082,
+              "pressure_Pa/Cylinder.Barrel" : 101325.00202839756,
+              "pressure_Pa/OtherGas" : 102077.49445006395,
+              "pressure_Pa/QEV.Pilot" : 101324.98263888889,
+              "pressure_Pa/Tank.Supply" : 9997925.2294281609,
+              "tagged_kg" : 0.1341368203968811,
+              "time_s" : 5.7343999999999998e-05
+            }
+          },
+          {
+            "step" : 1024,
+            "values" : {
+              "datum/Around" : 1.01325,
+              "datum/AroundFlow" : 0,
+              "datum/bond_N/Cylinder.Ram" : 0,
+              "datum/bond_N/QEV.LowerLip" : 0.00076771750083626245,
+              "datum/bond_N/QEV.Middle" : 0.00013922948572419374,
+              "datum/bond_N/QEV.PadCentre" : 6.4011359238448905e-05,
+              "datum/bond_N/QEV.Piston" : -0.00037780452780193663,
+              "datum/bond_N/QEV.Shoulder" : 0.00017456368283929398,
+              "datum/bond_N/QEV.TopLip" : 0.0007669873259814608,
+              "datum/bond_N/Valve.Sleeve" : 0,
+              "datum/deflection_um/Cylinder.Ram" : 0,
+              "datum/deflection_um/QEV.LowerLip" : 0,
+              "datum/deflection_um/QEV.Middle" : -0.0018831761869636979,
+              "datum/deflection_um/QEV.PadCentre" : -0.00076265119879194779,
+              "datum/deflection_um/QEV.Piston" : 0,
+              "datum/deflection_um/QEV.Shoulder" : -0.0036772941064761636,
+              "datum/deflection_um/QEV.TopLip" : 0,
+              "datum/deflection_um/Valve.Sleeve" : 0,
+              "datum/Delivery" : 0.0024797463044524191,
+              "datum/Exhaust" : -1.5062791644901919e-05,
+              "datum/gas_N/Cylinder.Ram" : 8.8817841970012523e-15,
+              "datum/gas_N/QEV.LowerLip" : -0.00076771750083626245,
+              "datum/gas_N/QEV.Middle" : -0.00024697704277265586,
+              "datum/gas_N/QEV.PadCentre" : -0.0001001045182558169,
+              "datum/gas_N/QEV.Piston" : -0.00278728604305023,
+              "datum/gas_N/QEV.Shoulder" : -0.00033167425799507377,
+              "datum/gas_N/QEV.TopLip" : -0.0007669873259814608,
+              "datum/gas_N/Valve.Sleeve" : -11.44918578124998,
+              "datum/generator_active" : 0,
+              "datum/helium_kg" : 0,
+              "datum/injected_kg" : 0,
+              "datum/lip_deg/QEV.LowerLip" : -1.6646842523478304e-05,
+              "datum/lip_deg/QEV.TopLip" : -1.6619548099980107e-05,
+              "datum/lip_inward_mm/QEV.LowerLip" : 0,
+              "datum/lip_inward_mm/QEV.TopLip" : 0,
+              "datum/lip_torque_Nm/QEV.LowerLip" : -1.162385446877405e-06,
+              "datum/lip_torque_Nm/QEV.TopLip" : -1.1612380292462814e-06,
+              "datum/Lower" : 1.01325,
+              "datum/LowerFlex" : 0,
+              "datum/LowerFlow" : 0,
+              "datum/PadShear" : -0.00076265119879194779,
+              "datum/Refill" : 0,
+              "datum/servo_target" : 1,
+              "datum/speed_m_s/Cylinder.Ram" : 0,
+              "datum/speed_m_s/QEV.LowerLip" : 0,
+              "datum/speed_m_s/QEV.Middle" : -0.00038474151708617148,
+              "datum/speed_m_s/QEV.PadCentre" : -0.00042404926854526265,
+              "datum/speed_m_s/QEV.Piston" : 0,
+              "datum/speed_m_s/QEV.Shoulder" : -0.00027466481729512859,
+              "datum/speed_m_s/QEV.TopLip" : 0,
+              "datum/speed_m_s/Valve.Sleeve" : 8.4831319557638007,
+              "datum/TopFlex" : 0,
+              "datum/travel_mm/Cylinder.Ram" : -0,
+              "datum/travel_mm/QEV.LowerLip" : -0,
+              "datum/travel_mm/QEV.Middle" : -5.5604702934398618e-06,
+              "datum/travel_mm/QEV.PadCentre" : -6.3231214922318093e-06,
+              "datum/travel_mm/QEV.Piston" : -0,
+              "datum/travel_mm/QEV.Shoulder" : -3.6772941064761637e-06,
+              "datum/travel_mm/QEV.TopLip" : -0,
+              "datum/travel_mm/Valve.Sleeve" : 0.52580571814035804,
+              "datum/Upper" : 1.01325,
+              "datum/UpperFlow" : 0,
+              "datum/work_J/Cylinder.Ram" : 0,
+              "datum/work_J/QEV.LowerLip" : 2.0136518708560031e-13,
+              "datum/work_J/QEV.Middle" : 1.1403558709775879e-12,
+              "datum/work_J/QEV.PadCentre" : 5.4999335934139961e-13,
+              "datum/work_J/QEV.Piston" : 0,
+              "datum/work_J/QEV.Shoulder" : 9.063001329038965e-13,
+              "datum/work_J/QEV.TopLip" : 2.0110006512298291e-13,
+              "datum/work_J/Valve.Sleeve" : -0.0025981634873142733,
+              "energy_J" : 28304.532657920001,
+              "inventory_kg/Cylinder.Barrel" : 3.0065710449218748e-06,
+              "inventory_kg/OtherGas" : 0.0021889610351562504,
+              "inventory_kg/QEV.Pilot" : 1.0975911140441895e-07,
+              "inventory_kg/Tank.Supply" : 0.134094765,
+              "mass_kg" : 0.13628684508300781,
+              "oxygen_kg" : 0.031345973784027099,
+              "peak_mach" : 2.2690703868865967,
+              "pressure_Pa/Cylinder.Barrel" : 101325.00202839756,
+              "pressure_Pa/OtherGas" : 103132.23011618173,
+              "pressure_Pa/QEV.Pilot" : 101306.6077217584,
+              "pressure_Pa/Tank.Supply" : 9995804.3024989255,
+              "tagged_kg" : 0.13413682165435789,
+              "time_s" : 0.000114688
+            }
+          },
+          {
+            "step" : 2048,
+            "values" : {
+              "datum/Around" : 1.0132844794921876,
+              "datum/AroundFlow" : -5.1874511817004534e-05,
+              "datum/bond_N/Cylinder.Ram" : 0,
+              "datum/bond_N/QEV.LowerLip" : 0.0054068834422924539,
+              "datum/bond_N/QEV.Middle" : 0.0024507493066634237,
+              "datum/bond_N/QEV.PadCentre" : 0.0011530117558713067,
+              "datum/bond_N/QEV.Piston" : -0.0054697617791605573,
+              "datum/bond_N/QEV.Shoulder" : 0.0018660007166258269,
+              "datum/bond_N/QEV.TopLip" : 0.0054589467502328404,
+              "datum/bond_N/Valve.Sleeve" : 0,
+              "datum/deflection_um/Cylinder.Ram" : 0,
+              "datum/deflection_um/QEV.LowerLip" : 0,
+              "datum/deflection_um/QEV.Middle" : -0.039796687770446738,
+              "datum/deflection_um/QEV.PadCentre" : -0.013070992092137435,
+              "datum/deflection_um/QEV.Piston" : 0,
+              "datum/deflection_um/QEV.Shoulder" : -0.082775606220017395,
+              "datum/deflection_um/QEV.TopLip" : 0,
+              "datum/deflection_um/Valve.Sleeve" : 0,
+              "datum/Delivery" : 0.0068663334846496577,
+              "datum/Exhaust" : -0.014483318421989678,
+              "datum/gas_N/Cylinder.Ram" : 8.8817841970012523e-15,
+              "datum/gas_N/QEV.LowerLip" : -0.0054068834422924539,
+              "datum/gas_N/QEV.Middle" : -0.0026713968624871853,
+              "datum/gas_N/QEV.PadCentre" : -0.0011725841181445262,
+              "datum/gas_N/QEV.Piston" : -0.021410674905183669,
+              "datum/gas_N/QEV.Shoulder" : -0.003286148867116756,
+              "datum/gas_N/QEV.TopLip" : -0.0054589467502328404,
+              "datum/gas_N/Valve.Sleeve" : -5.4460873437499231,
+              "datum/generator_active" : 0,
+              "datum/helium_kg" : 0,
+              "datum/injected_kg" : 0,
+              "datum/lip_deg/QEV.LowerLip" : 0.0022213279331125256,
+              "datum/lip_deg/QEV.TopLip" : 0.002218368756304157,
+              "datum/lip_inward_mm/QEV.LowerLip" : 0,
+              "datum/lip_inward_mm/QEV.TopLip" : 0,
+              "datum/lip_torque_Nm/QEV.LowerLip" : -7.7631438936578805e-06,
+              "datum/lip_torque_Nm/QEV.TopLip" : -7.8530995950218396e-06,
+              "datum/Lower" : 1.0132778720703124,
+              "datum/LowerFlex" : 0,
+              "datum/LowerFlow" : 0,
+              "datum/PadShear" : -0.013070992092137435,
+              "datum/Refill" : 0,
+              "datum/servo_target" : 1,
+              "datum/speed_m_s/Cylinder.Ram" : 0,
+              "datum/speed_m_s/QEV.LowerLip" : 0.0093593015334162283,
+              "datum/speed_m_s/QEV.Middle" : 0.0046000035979584051,
+              "datum/speed_m_s/QEV.PadCentre" : 0.0039168337409949119,
+              "datum/speed_m_s/QEV.Piston" : 0.0093593015334162283,
+              "datum/speed_m_s/QEV.Shoulder" : 0.0061769013976461706,
+              "datum/speed_m_s/QEV.TopLip" : 0.0093593015334162283,
+              "datum/speed_m_s/Valve.Sleeve" : 14.569670161190555,
+              "datum/TopFlex" : 0,
+              "datum/travel_mm/Cylinder.Ram" : -0,
+              "datum/travel_mm/QEV.LowerLip" : 0.00039252282926007019,
+              "datum/travel_mm/QEV.Middle" : 0.00026995053526960607,
+              "datum/travel_mm/QEV.PadCentre" : 0.00025687954317746867,
+              "datum/travel_mm/QEV.Piston" : 0.00039252282926007019,
+              "datum/travel_mm/QEV.Shoulder" : 0.00030974722304005282,
+              "datum/travel_mm/QEV.TopLip" : 0.00039252282926007019,
+              "datum/travel_mm/Valve.Sleeve" : 1.9075978222203598,
+              "datum/Upper" : 1.0132887568359374,
+              "datum/UpperFlow" : 0,
+              "datum/work_J/Cylinder.Ram" : 0,
+              "datum/work_J/QEV.LowerLip" : 3.5206272079916955e-09,
+              "datum/work_J/QEV.Middle" : -1.2639409546889072e-10,
+              "datum/work_J/QEV.PadCentre" : -5.64463801401886e-11,
+              "datum/work_J/QEV.Piston" : 1.9699714316375715e-09,
+              "datum/work_J/QEV.Shoulder" : -6.4170055298592888e-11,
+              "datum/work_J/QEV.TopLip" : 3.5103443788196325e-09,
+              "datum/work_J/Valve.Sleeve" : -0.005323973830187961,
+              "energy_J" : 28304.509568000001,
+              "inventory_kg/Cylinder.Barrel" : 3.0065710449218748e-06,
+              "inventory_kg/OtherGas" : 0.002229876754150391,
+              "inventory_kg/QEV.Pilot" : 1.0969944953918458e-07,
+              "inventory_kg/Tank.Supply" : 0.13405385250000001,
+              "mass_kg" : 0.13628684481079101,
+              "oxygen_kg" : 0.031345973800964357,
+              "peak_mach" : 1.6184531450271606,
+              "pressure_Pa/Cylinder.Barrel" : 101325.06693711967,
+              "pressure_Pa/OtherGas" : 105995.48899124807,
+              "pressure_Pa/QEV.Pilot" : 101165.36888537905,
+              "pressure_Pa/Tank.Supply" : 9991530.0282322802,
+              "tagged_kg" : 0.1341368241949463,
+              "time_s" : 0.00022937599999999999
+            }
+          },
+          {
+            "step" : 4096,
+            "values" : {
+              "datum/Around" : 2.4965304277343749,
+              "datum/AroundFlow" : -0.73478908538818366,
+              "datum/bond_N/Cylinder.Ram" : 0,
+              "datum/bond_N/QEV.LowerLip" : -111.98491565316182,
+              "datum/bond_N/QEV.Middle" : -10.367255756846319,
+              "datum/bond_N/QEV.PadCentre" : 0,
+              "datum/bond_N/QEV.Piston" : 36.622464622941607,
+              "datum/bond_N/QEV.Shoulder" : -26.255208866095284,
+              "datum/bond_N/QEV.TopLip" : -110.65269817714177,
+              "datum/bond_N/Valve.Sleeve" : 0,
+              "datum/deflection_um/Cylinder.Ram" : 0,
+              "datum/deflection_um/QEV.LowerLip" : 0,
+              "datum/deflection_um/QEV.Middle" : 275.00000000000006,
+              "datum/deflection_um/QEV.PadCentre" : 0,
+              "datum/deflection_um/QEV.Piston" : 0,
+              "datum/deflection_um/QEV.Shoulder" : 224.99999999999994,
+              "datum/deflection_um/QEV.TopLip" : 0,
+              "datum/deflection_um/Valve.Sleeve" : 0,
+              "datum/Delivery" : 146.88026855468749,
+              "datum/Exhaust" : 2.2521833515167238,
+              "datum/gas_N/Cylinder.Ram" : 0.067808836588193699,
+              "datum/gas_N/QEV.LowerLip" : 111.98491565316182,
+              "datum/gas_N/QEV.Middle" : 25.240720299290551,
+              "datum/gas_N/QEV.PadCentre" : 10.156923665115343,
+              "datum/gas_N/QEV.Piston" : 385.4204189840035,
+              "datum/gas_N/QEV.Shoulder" : 26.255208866095295,
+              "datum/gas_N/QEV.TopLip" : 110.65269817714177,
+              "datum/gas_N/Valve.Sleeve" : -15.223227968749995,
+              "datum/generator_active" : 0,
+              "datum/helium_kg" : 0,
+              "datum/injected_kg" : 0,
+              "datum/lip_deg/QEV.LowerLip" : 22.834119761488697,
+              "datum/lip_deg/QEV.TopLip" : 22.503380899365293,
+              "datum/lip_inward_mm/QEV.LowerLip" : 0.54062760379702013,
+              "datum/lip_inward_mm/QEV.TopLip" : 0.5251491720412389,
+              "datum/lip_torque_Nm/QEV.LowerLip" : 0.1480750213631836,
+              "datum/lip_torque_Nm/QEV.TopLip" : 0.14709738089172961,
+              "datum/Lower" : 2.1774573515625,
+              "datum/LowerFlex" : 0.54062760379702013,
+              "datum/LowerFlow" : 13.245866699218752,
+              "datum/PadShear" : 0,
+              "datum/Refill" : 0,
+              "datum/servo_target" : 1,
+              "datum/speed_m_s/Cylinder.Ram" : 2.8013991789338485e-06,
+              "datum/speed_m_s/QEV.LowerLip" : 0,
+              "datum/speed_m_s/QEV.Middle" : 0,
+              "datum/speed_m_s/QEV.PadCentre" : 0,
+              "datum/speed_m_s/QEV.Piston" : 0,
+              "datum/speed_m_s/QEV.Shoulder" : 0,
+              "datum/speed_m_s/QEV.TopLip" : 0,
+              "datum/speed_m_s/Valve.Sleeve" : 9.6942196106388998,
+              "datum/TopFlex" : 0.5251491720412389,
+              "datum/travel_mm/Cylinder.Ram" : 3.958226312165758e-09,
+              "datum/travel_mm/QEV.LowerLip" : 2,
+              "datum/travel_mm/QEV.Middle" : 2.5,
+              "datum/travel_mm/QEV.PadCentre" : 2.5,
+              "datum/travel_mm/QEV.Piston" : 2,
+              "datum/travel_mm/QEV.Shoulder" : 2.2250000000000001,
+              "datum/travel_mm/QEV.TopLip" : 2,
+              "datum/travel_mm/Valve.Sleeve" : 5.4208152984374554,
+              "datum/Upper" : 2.596039525390625,
+              "datum/UpperFlow" : 12.892721328735352,
+              "datum/work_J/Cylinder.Ram" : 2.5643039551668555e-13,
+              "datum/work_J/QEV.LowerLip" : 0.22255623413655212,
+              "datum/work_J/QEV.Middle" : 0.040511893859856374,
+              "datum/work_J/QEV.PadCentre" : 0.018615905562714738,
+              "datum/work_J/QEV.Piston" : 0.1832034875650142,
+              "datum/work_J/QEV.Shoulder" : 0.035773780700387309,
+              "datum/work_J/QEV.TopLip" : 0.21725678192467909,
+              "datum/work_J/Valve.Sleeve" : -0.043583655893184678,
+              "energy_J" : 28303.69858176,
+              "inventory_kg/Cylinder.Barrel" : 3.0885751342773442e-06,
+              "inventory_kg/OtherGas" : 0.0023105544317626957,
+              "inventory_kg/QEV.Pilot" : 1.2250077819824219e-06,
+              "inventory_kg/Tank.Supply" : 0.13397195249999999,
+              "mass_kg" : 0.13628682042785645,
+              "oxygen_kg" : 0.031345971562805178,
+              "peak_mach" : 1.6445270776748657,
+              "pressure_Pa/Cylinder.Barrel" : 105269.97160243407,
+              "pressure_Pa/OtherGas" : 111448.14589698157,
+              "pressure_Pa/QEV.Pilot" : 2043182.25,
+              "pressure_Pa/Tank.Supply" : 9982941.3401460163,
+              "tagged_kg" : 0.13413678415727615,
+              "time_s" : 0.00045875199999999999
+            }
+          },
+          {
+            "step" : 8192,
+            "values" : {
+              "datum/Around" : 25.646971046874999,
+              "datum/AroundFlow" : -24.362243789672853,
+              "datum/bond_N/Cylinder.Ram" : 0,
+              "datum/bond_N/QEV.LowerLip" : -109.91311374589681,
+              "datum/bond_N/QEV.Middle" : -10.367255756846319,
+              "datum/bond_N/QEV.PadCentre" : 0,
+              "datum/bond_N/QEV.Piston" : 80.60770174248556,
+              "datum/bond_N/QEV.Shoulder" : -70.240445985639241,
+              "datum/bond_N/QEV.TopLip" : -105.25873780815266,
+              "datum/bond_N/Valve.Sleeve" : 0,
+              "datum/deflection_um/Cylinder.Ram" : 0,
+              "datum/deflection_um/QEV.LowerLip" : 0,
+              "datum/deflection_um/QEV.Middle" : 275.00000000000006,
+              "datum/deflection_um/QEV.PadCentre" : 0,
+              "datum/deflection_um/QEV.Piston" : 0,
+              "datum/deflection_um/QEV.Shoulder" : 224.99999999999994,
+              "datum/deflection_um/QEV.TopLip" : 0,
+              "datum/deflection_um/Valve.Sleeve" : 0,
+              "datum/Delivery" : 130.219052734375,
+              "datum/Exhaust" : 0.030727289775386451,
+              "datum/gas_N/Cylinder.Ram" : 223.65554684969425,
+              "datum/gas_N/QEV.LowerLip" : 109.91311374589681,
+              "datum/gas_N/QEV.Middle" : 45.006289332431265,
+              "datum/gas_N/QEV.PadCentre" : 15.78596384709032,
+              "datum/gas_N/QEV.Piston" : 571.93740206163602,
+              "datum/gas_N/QEV.Shoulder" : 70.240445985639226,
+              "datum/gas_N/QEV.TopLip" : 105.25873780815266,
+              "datum/gas_N/Valve.Sleeve" : -2.56056749999982,
+              "datum/generator_active" : 0,
+              "datum/helium_kg" : 0,
+              "datum/injected_kg" : 0,
+              "datum/lip_deg/QEV.LowerLip" : 30.954316248006915,
+              "datum/lip_deg/QEV.TopLip" : 30.078503985647632,
+              "datum/lip_inward_mm/QEV.LowerLip" : 0.80774006379101593,
+              "datum/lip_inward_mm/QEV.TopLip" : 0.77243649053890806,
+              "datum/lip_torque_Nm/QEV.LowerLip" : 0.13611287405082151,
+              "datum/lip_torque_Nm/QEV.TopLip" : 0.13296350556271525,
+              "datum/Lower" : 23.475504046875002,
+              "datum/LowerFlex" : 0.80774006379101593,
+              "datum/LowerFlow" : 47.91792846679688,
+              "datum/PadShear" : 0,
+              "datum/Refill" : 0,
+              "datum/servo_target" : 1,
+              "datum/speed_m_s/Cylinder.Ram" : 1.878267267418009,
+              "datum/speed_m_s/QEV.LowerLip" : 0,
+              "datum/speed_m_s/QEV.Middle" : 0,
+              "datum/speed_m_s/QEV.PadCentre" : 0,
+              "datum/speed_m_s/QEV.Piston" : 0,
+              "datum/speed_m_s/QEV.Shoulder" : 0,
+              "datum/speed_m_s/QEV.TopLip" : 0,
+              "datum/speed_m_s/Valve.Sleeve" : 3.0251081845677054e-13,
+              "datum/TopFlex" : 0.77243649053890806,
+              "datum/travel_mm/Cylinder.Ram" : 0.26252750225226279,
+              "datum/travel_mm/QEV.LowerLip" : 2,
+              "datum/travel_mm/QEV.Middle" : 2.5,
+              "datum/travel_mm/QEV.PadCentre" : 2.5,
+              "datum/travel_mm/QEV.Piston" : 2,
+              "datum/travel_mm/QEV.Shoulder" : 2.2250000000000001,
+              "datum/travel_mm/QEV.TopLip" : 2,
+              "datum/travel_mm/Valve.Sleeve" : 5.9999999999999964,
+              "datum/Upper" : 26.770716843750002,
+              "datum/UpperFlow" : 44.586589965820309,
+              "datum/work_J/Cylinder.Ram" : 0.044215953361452592,
+              "datum/work_J/QEV.LowerLip" : 0.24491429357320324,
+              "datum/work_J/QEV.Middle" : 0.040511893859856374,
+              "datum/work_J/QEV.PadCentre" : 0.018615905562714738,
+              "datum/work_J/QEV.Piston" : 0.1832034875650142,
+              "datum/work_J/QEV.Shoulder" : 0.035773780700387309,
+              "datum/work_J/QEV.TopLip" : 0.23866315665294791,
+              "datum/work_J/Valve.Sleeve" : -0.046825038321473125,
+              "energy_J" : 28303.417271040002,
+              "inventory_kg/Cylinder.Barrel" : 1.8632980346679687e-05,
+              "inventory_kg/OtherGas" : 0.0023990620141601565,
+              "inventory_kg/QEV.Pilot" : 4.6074092102050788e-06,
+              "inventory_kg/Tank.Supply" : 0.13386397625000002,
+              "mass_kg" : 0.13628628392822265,
+              "oxygen_kg" : 0.031345854021911625,
+              "peak_mach" : 0.98260557651519775,
+              "pressure_Pa/Cylinder.Barrel" : 1869055.1478748482,
+              "pressure_Pa/OtherGas" : 116046.47770787971,
+              "pressure_Pa/QEV.Pilot" : 4626799.166666667,
+              "pressure_Pa/Tank.Supply" : 9971588.242516594,
+              "tagged_kg" : 0.13413676847900391,
+              "time_s" : 0.00091750399999999998
+            }
+          },
+          {
+            "step" : 12288,
+            "values" : {
+              "datum/Around" : 40.416735906250004,
+              "datum/AroundFlow" : -28.588385833740237,
+              "datum/bond_N/Cylinder.Ram" : 0,
+              "datum/bond_N/QEV.LowerLip" : -100.29517586893814,
+              "datum/bond_N/QEV.Middle" : -10.367255756846319,
+              "datum/bond_N/QEV.PadCentre" : 0,
+              "datum/bond_N/QEV.Piston" : 100.15038658543818,
+              "datum/bond_N/QEV.Shoulder" : -89.783130828591865,
+              "datum/bond_N/QEV.TopLip" : -94.196181697252257,
+              "datum/bond_N/Valve.Sleeve" : 0,
+              "datum/deflection_um/Cylinder.Ram" : 0,
+              "datum/deflection_um/QEV.LowerLip" : 0,
+              "datum/deflection_um/QEV.Middle" : 275.00000000000006,
+              "datum/deflection_um/QEV.PadCentre" : 0,
+              "datum/deflection_um/QEV.Piston" : 0,
+              "datum/deflection_um/QEV.Shoulder" : 224.99999999999994,
+              "datum/deflection_um/QEV.TopLip" : 0,
+              "datum/deflection_um/Valve.Sleeve" : 0,
+              "datum/Delivery" : 114.59829589843751,
+              "datum/Exhaust" : -0.035286590419709683,
+              "datum/gas_N/Cylinder.Ram" : 419.36994031587619,
+              "datum/gas_N/QEV.LowerLip" : 100.29517586893814,
+              "datum/gas_N/QEV.Middle" : 56.040241898764521,
+              "datum/gas_N/QEV.PadCentre" : 19.260537256248142,
+              "datum/gas_N/QEV.Piston" : 642.70791397108246,
+              "datum/gas_N/QEV.Shoulder" : 89.783130828591851,
+              "datum/gas_N/QEV.TopLip" : 94.196181697252257,
+              "datum/gas_N/Valve.Sleeve" : -1.8147743749998426,
+              "datum/generator_active" : 0,
+              "datum/helium_kg" : 0,
+              "datum/injected_kg" : 0,
+              "datum/lip_deg/QEV.LowerLip" : 28.636022365248813,
+              "datum/lip_deg/QEV.TopLip" : 27.579062910262607,
+              "datum/lip_inward_mm/QEV.LowerLip" : 0.72047113357224646,
+              "datum/lip_inward_mm/QEV.TopLip" : 0.68650295363509883,
+              "datum/lip_torque_Nm/QEV.LowerLip" : 0.12690578983841913,
+              "datum/lip_torque_Nm/QEV.TopLip" : 0.12129958582901609,
+              "datum/Lower" : 38.318695218750001,
+              "datum/LowerFlex" : 0.72047113357224646,
+              "datum/LowerFlow" : 51.145703124999997,
+              "datum/PadShear" : 0,
+              "datum/Refill" : 0,
+              "datum/servo_target" : 1,
+              "datum/speed_m_s/Cylinder.Ram" : 7.926282293003287,
+              "datum/speed_m_s/QEV.LowerLip" : 0,
+              "datum/speed_m_s/QEV.Middle" : 0,
+              "datum/speed_m_s/QEV.PadCentre" : 0,
+              "datum/speed_m_s/QEV.Piston" : 0,
+              "datum/speed_m_s/QEV.Shoulder" : 0,
+              "datum/speed_m_s/QEV.TopLip" : 0,
+              "datum/speed_m_s/Valve.Sleeve" : 1.8150679943426728e-13,
+              "datum/TopFlex" : 0.68650295363509883,
+              "datum/travel_mm/Cylinder.Ram" : 2.3759236205069962,
+              "datum/travel_mm/QEV.LowerLip" : 2,
+              "datum/travel_mm/QEV.Middle" : 2.5,
+              "datum/travel_mm/QEV.PadCentre" : 2.5,
+              "datum/travel_mm/QEV.Piston" : 2,
+              "datum/travel_mm/QEV.Shoulder" : 2.2250000000000001,
+              "datum/travel_mm/QEV.TopLip" : 2,
+              "datum/travel_mm/Valve.Sleeve" : 5.9999999999999973,
+              "datum/Upper" : 41.561274500000003,
+              "datum/UpperFlow" : 44.71173095703125,
+              "datum/work_J/Cylinder.Ram" : 0.78966335108772401,
+              "datum/work_J/QEV.LowerLip" : 0.23986577040680324,
+              "datum/work_J/QEV.Middle" : 0.040511893859856374,
+              "datum/work_J/QEV.PadCentre" : 0.018615905562714738,
+              "datum/work_J/QEV.Piston" : 0.1832034875650142,
+              "datum/work_J/QEV.Shoulder" : 0.035773780700387309,
+              "datum/work_J/QEV.TopLip" : 0.23338235201658067,
+              "datum/work_J/Valve.Sleeve" : -0.046825038321473125,
+              "energy_J" : 28302.745662720001,
+              "inventory_kg/Cylinder.Barrel" : 4.2228743896484373e-05,
+              "inventory_kg/OtherGas" : 0.0024673965039062498,
+              "inventory_kg/QEV.Pilot" : 6.5510113525390629e-06,
+              "inventory_kg/Tank.Supply" : 0.13377026749999998,
+              "mass_kg" : 0.13628644528320313,
+              "oxygen_kg" : 0.031345893258056638,
+              "peak_mach" : 0.62152451276779175,
+              "pressure_Pa/Cylinder.Barrel" : 3416676.5796078793,
+              "pressure_Pa/OtherGas" : 119376.34598613461,
+              "pressure_Pa/QEV.Pilot" : 5859247.5,
+              "pressure_Pa/Tank.Supply" : 9961789.6336191911,
+              "tagged_kg" : 0.1341367662475586,
+              "time_s" : 0.001376256
+            }
+          }
+        ],
+        "schema" : "valvelab.run.v1"
+      },
+      "scene" : {
+        "drive" : {
+          "initial" : 0,
+          "kind" : "manual",
+          "sponge_m" : 0.012
+        },
+        "gas" : {
+          "Cv_R_diatomic" : 2.5,
+          "Cv_R_He" : 1.5,
+          "R_He" : 2077.0999999999999,
+          "R_N2" : 296.80000000000001,
+          "R_O2" : 259.83999999999997
+        },
+        "generator" : {
+          "active" : false,
+          "rate_g_s" : 30,
+          "region" : "Tank.Supply",
+          "target_bar" : 100
+        },
+        "grid" : {
+          "annulus" : {
+            "axis" : 164,
+            "inner" : 12,
+            "mirror" : 2,
+            "positive_z_layers" : 22,
+            "radial" : 10,
+            "rows" : 44,
+            "solid_rle" : [
+              [
+                0,
+                80
+              ],
+              [
+                1,
+                192
+              ],
+              [
+                0,
+                160
+              ],
+              [
+                1,
+                192
+              ],
+              [
+                0,
+                160
+              ],
+              [
+                1,
+                192
+              ],
+              [
+                0,
+                168
+              ],
+              [
+                1,
+                176
+              ],
+              [
+                0,
+                88
+              ],
+              [
+                1,
+                8
+              ],
+              [
+                0,
+                80
+              ],
+              [
+                1,
+                176
+              ],
+              [
+                0,
+                80
+              ],
+              [
+                1,
+                16
+              ],
+              [
+                0,
+                88
+              ],
+              [
+                1,
+                160
+              ],
+              [
+                0,
+                88
+              ],
+              [
+                1,
+                16
+              ],
+              [
+                0,
+                88
+              ],
+              [
+                1,
+                160
+              ],
+              [
+                0,
+                88
+              ],
+              [
+                1,
+                24
+              ],
+              [
+                0,
+                88
+              ],
+              [
+                1,
+                144
+              ],
+              [
+                0,
+                88
+              ],
+              [
+                1,
+                32
+              ],
+              [
+                0,
+                96
+              ],
+              [
+                1,
+                128
+              ],
+              [
+                0,
+                96
+              ],
+              [
+                1,
+                32
+              ],
+              [
+                0,
+                104
+              ],
+              [
+                1,
+                112
+              ],
+              [
+                0,
+                104
+              ],
+              [
+                1,
+                40
+              ],
+              [
+                0,
+                112
+              ],
+              [
+                1,
+                80
+              ],
+              [
+                0,
+                112
+              ],
+              [
+                1,
+                56
+              ],
+              [
+                0,
+                288
+              ],
+              [
+                1,
+                64
+              ],
+              [
+                0,
+                288
+              ],
+              [
+                1,
+                72
+              ],
+              [
+                0,
+                272
+              ],
+              [
+                1,
+                88
+              ],
+              [
+                0,
+                256
+              ],
+              [
+                1,
+                104
+              ],
+              [
+                0,
+                240
+              ],
+              [
+                1,
+                120
+              ],
+              [
+                0,
+                224
+              ],
+              [
+                1,
+                136
+              ],
+              [
+                0,
+                208
+              ],
+              [
+                1,
+                160
+              ],
+              [
+                0,
+                176
+              ],
+              [
+                1,
+                192
+              ],
+              [
+                0,
+                144
+              ],
+              [
+                1,
+                224
+              ],
+              [
+                0,
+                112
+              ],
+              [
+                1,
+                472
+              ]
+            ],
+            "whole" : false,
+            "width" : 8,
+            "x" : 276
+          },
+          "controls_every" : 16,
+          "depth_m" : 0.01,
+          "dt_s" : 1.12e-07,
+          "dx_m" : 0.00050000000000000001,
+          "free_air_lod" : 4,
+          "nx" : 1408,
+          "ny" : 560,
+          "region_rle" : [
+            [
+              0,
+              197380
+            ],
+            [
+              -1,
+              34
+            ],
+            [
+              0,
+              1374
+            ],
+            [
+              -1,
+              34
+            ],
+            [
+              0,
+              1374
+            ],
+            [
+              -1,
+              12
+            ],
+            [
+              0,
+              12
+            ],
+            [
+              -1,
+              10
+            ],
+            [
+              0,
+              1374
+            ],
+            [
+              -1,
+              12
+            ],
+            [
+              0,
+              12
+            ],
+            [
+              -1,
+              10
+            ],
+            [
+              0,
+              1374
+            ],
+            [
+              -1,
+              12
+            ],
+            [
+              0,
+              12
+            ],
+            [
+              -1,
+              10
+            ],
+            [
+              0,
+              1374
+            ],
+            [
+              -1,
+              12
+            ],
+            [
+              0,
+              12
+            ],
+            [
+              -1,
+              10
+            ],
+            [
+              0,
+              1374
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              22
+            ],
+            [
+              -1,
+              10
+            ],
+            [
+              0,
+              1374
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              22
+            ],
+            [
+              -1,
+              10
+            ],
+            [
+              0,
+              1374
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              22
+            ],
+            [
+              -1,
+              10
+            ],
+            [
+              0,
+              1374
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              22
+            ],
+            [
+              -1,
+              10
+            ],
+            [
+              0,
+              1374
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              22
+            ],
+            [
+              -1,
+              30
+            ],
+            [
+              0,
+              1354
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              22
+            ],
+            [
+              -1,
+              30
+            ],
+            [
+              0,
+              1354
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              2,
+              2
+            ],
+            [
+              0,
+              5
+            ],
+            [
+              -1,
+              45
+            ],
+            [
+              0,
+              1354
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              2,
+              2
+            ],
+            [
+              0,
+              1404
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              2,
+              2
+            ],
+            [
+              0,
+              1404
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              2,
+              2
+            ],
+            [
+              0,
+              1320
+            ],
+            [
+              -1,
+              28
+            ],
+            [
+              0,
+              4
+            ],
+            [
+              -1,
+              8
+            ],
+            [
+              0,
+              4
+            ],
+            [
+              -1,
+              42
+            ],
+            [
+              2,
+              2
+            ],
+            [
+              0,
+              1320
+            ],
+            [
+              -1,
+              28
+            ],
+            [
+              0,
+              4
+            ],
+            [
+              -1,
+              8
+            ],
+            [
+              0,
+              4
+            ],
+            [
+              -1,
+              42
+            ],
+            [
+              2,
+              2
+            ],
+            [
+              0,
+              1320
+            ],
+            [
+              -1,
+              28
+            ],
+            [
+              0,
+              4
+            ],
+            [
+              -1,
+              8
+            ],
+            [
+              0,
+              4
+            ],
+            [
+              -1,
+              42
+            ],
+            [
+              2,
+              2
+            ],
+            [
+              0,
+              1320
+            ],
+            [
+              -1,
+              28
+            ],
+            [
+              0,
+              4
+            ],
+            [
+              -1,
+              8
+            ],
+            [
+              0,
+              4
+            ],
+            [
+              -1,
+              42
+            ],
+            [
+              2,
+              2
+            ],
+            [
+              0,
+              1320
+            ],
+            [
+              -1,
+              28
+            ],
+            [
+              0,
+              4
+            ],
+            [
+              -1,
+              8
+            ],
+            [
+              0,
+              4
+            ],
+            [
+              -1,
+              42
+            ],
+            [
+              2,
+              2
+            ],
+            [
+              0,
+              1320
+            ],
+            [
+              -1,
+              4
+            ],
+            [
+              0,
+              30
+            ],
+            [
+              -1,
+              4
+            ],
+            [
+              0,
+              48
+            ],
+            [
+              2,
+              2
+            ],
+            [
+              0,
+              1320
+            ],
+            [
+              -1,
+              4
+            ],
+            [
+              0,
+              30
+            ],
+            [
+              -1,
+              4
+            ],
+            [
+              0,
+              48
+            ],
+            [
+              2,
+              2
+            ],
+            [
+              0,
+              1320
+            ],
+            [
+              -1,
+              4
+            ],
+            [
+              0,
+              30
+            ],
+            [
+              -1,
+              4
+            ],
+            [
+              0,
+              48
+            ],
+            [
+              2,
+              2
+            ],
+            [
+              0,
+              1320
+            ],
+            [
+              -1,
+              4
+            ],
+            [
+              0,
+              30
+            ],
+            [
+              -1,
+              4
+            ],
+            [
+              0,
+              48
+            ],
+            [
+              2,
+              2
+            ],
+            [
+              0,
+              1320
+            ],
+            [
+              -1,
+              4
+            ],
+            [
+              0,
+              30
+            ],
+            [
+              -1,
+              4
+            ],
+            [
+              0,
+              48
+            ],
+            [
+              2,
+              2
+            ],
+            [
+              0,
+              1320
+            ],
+            [
+              -1,
+              4
+            ],
+            [
+              0,
+              30
+            ],
+            [
+              -1,
+              4
+            ],
+            [
+              0,
+              48
+            ],
+            [
+              2,
+              2
+            ],
+            [
+              0,
+              1320
+            ],
+            [
+              -1,
+              4
+            ],
+            [
+              0,
+              6
+            ],
+            [
+              -1,
+              18
+            ],
+            [
+              0,
+              4
+            ],
+            [
+              -1,
+              8
+            ],
+            [
+              0,
+              4
+            ],
+            [
+              -1,
+              42
+            ],
+            [
+              2,
+              2
+            ],
+            [
+              0,
+              1320
+            ],
+            [
+              -1,
+              4
+            ],
+            [
+              0,
+              6
+            ],
+            [
+              -1,
+              18
+            ],
+            [
+              0,
+              4
+            ],
+            [
+              -1,
+              8
+            ],
+            [
+              0,
+              4
+            ],
+            [
+              -1,
+              42
+            ],
+            [
+              2,
+              2
+            ],
+            [
+              0,
+              1320
+            ],
+            [
+              -1,
+              4
+            ],
+            [
+              0,
+              6
+            ],
+            [
+              -1,
+              18
+            ],
+            [
+              0,
+              4
+            ],
+            [
+              -1,
+              8
+            ],
+            [
+              0,
+              4
+            ],
+            [
+              -1,
+              42
+            ],
+            [
+              2,
+              2
+            ],
+            [
+              0,
+              1320
+            ],
+            [
+              -1,
+              4
+            ],
+            [
+              0,
+              6
+            ],
+            [
+              -1,
+              18
+            ],
+            [
+              0,
+              4
+            ],
+            [
+              -1,
+              8
+            ],
+            [
+              0,
+              4
+            ],
+            [
+              -1,
+              42
+            ],
+            [
+              2,
+              2
+            ],
+            [
+              0,
+              1320
+            ],
+            [
+              -1,
+              4
+            ],
+            [
+              0,
+              6
+            ],
+            [
+              -1,
+              18
+            ],
+            [
+              0,
+              4
+            ],
+            [
+              -1,
+              8
+            ],
+            [
+              0,
+              4
+            ],
+            [
+              -1,
+              42
+            ],
+            [
+              2,
+              2
+            ],
+            [
+              0,
+              1322
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              6
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              72
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              2,
+              2
+            ],
+            [
+              0,
+              1322
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              6
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              72
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              2,
+              2
+            ],
+            [
+              0,
+              1322
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              6
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              72
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              2,
+              2
+            ],
+            [
+              0,
+              1322
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              6
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              72
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              2,
+              2
+            ],
+            [
+              0,
+              5
+            ],
+            [
+              -1,
+              45
+            ],
+            [
+              0,
+              1272
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              6
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              72
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              22
+            ],
+            [
+              -1,
+              30
+            ],
+            [
+              0,
+              1272
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              6
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              72
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              22
+            ],
+            [
+              -1,
+              30
+            ],
+            [
+              0,
+              1272
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              6
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              72
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              22
+            ],
+            [
+              -1,
+              10
+            ],
+            [
+              0,
+              1292
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              6
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              72
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              22
+            ],
+            [
+              -1,
+              10
+            ],
+            [
+              0,
+              1292
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              6
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              72
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              22
+            ],
+            [
+              -1,
+              10
+            ],
+            [
+              0,
+              1292
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              6
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              72
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              22
+            ],
+            [
+              -1,
+              10
+            ],
+            [
+              0,
+              1292
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              6
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              72
+            ],
+            [
+              -1,
+              12
+            ],
+            [
+              0,
+              12
+            ],
+            [
+              -1,
+              10
+            ],
+            [
+              0,
+              1292
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              6
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              72
+            ],
+            [
+              -1,
+              12
+            ],
+            [
+              0,
+              12
+            ],
+            [
+              -1,
+              10
+            ],
+            [
+              0,
+              1292
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              6
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              72
+            ],
+            [
+              -1,
+              12
+            ],
+            [
+              0,
+              12
+            ],
+            [
+              -1,
+              10
+            ],
+            [
+              0,
+              1292
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              6
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              72
+            ],
+            [
+              -1,
+              12
+            ],
+            [
+              0,
+              12
+            ],
+            [
+              -1,
+              10
+            ],
+            [
+              0,
+              1292
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              6
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              72
+            ],
+            [
+              -1,
+              12
+            ],
+            [
+              0,
+              10
+            ],
+            [
+              -1,
+              12
+            ],
+            [
+              0,
+              1292
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              6
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              72
+            ],
+            [
+              -1,
+              12
+            ],
+            [
+              0,
+              10
+            ],
+            [
+              -1,
+              12
+            ],
+            [
+              0,
+              1292
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              6
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              83
+            ],
+            [
+              -1,
+              1
+            ],
+            [
+              0,
+              10
+            ],
+            [
+              -1,
+              1
+            ],
+            [
+              0,
+              1303
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              6
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              83
+            ],
+            [
+              -1,
+              1
+            ],
+            [
+              0,
+              10
+            ],
+            [
+              -1,
+              1
+            ],
+            [
+              0,
+              1303
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              6
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              72
+            ],
+            [
+              -1,
+              12
+            ],
+            [
+              0,
+              10
+            ],
+            [
+              -1,
+              334
+            ],
+            [
+              0,
+              6
+            ],
+            [
+              -1,
+              12
+            ],
+            [
+              0,
+              952
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              6
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              72
+            ],
+            [
+              -1,
+              12
+            ],
+            [
+              0,
+              10
+            ],
+            [
+              -1,
+              334
+            ],
+            [
+              0,
+              6
+            ],
+            [
+              -1,
+              12
+            ],
+            [
+              0,
+              952
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              6
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              72
+            ],
+            [
+              -1,
+              12
+            ],
+            [
+              0,
+              10
+            ],
+            [
+              -1,
+              334
+            ],
+            [
+              0,
+              6
+            ],
+            [
+              -1,
+              12
+            ],
+            [
+              0,
+              952
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              6
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              72
+            ],
+            [
+              -1,
+              12
+            ],
+            [
+              0,
+              10
+            ],
+            [
+              -1,
+              334
+            ],
+            [
+              0,
+              6
+            ],
+            [
+              -1,
+              12
+            ],
+            [
+              0,
+              952
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              6
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              72
+            ],
+            [
+              -1,
+              12
+            ],
+            [
+              0,
+              10
+            ],
+            [
+              -1,
+              334
+            ],
+            [
+              0,
+              6
+            ],
+            [
+              -1,
+              12
+            ],
+            [
+              0,
+              952
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              6
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              72
+            ],
+            [
+              -1,
+              12
+            ],
+            [
+              0,
+              10
+            ],
+            [
+              -1,
+              334
+            ],
+            [
+              0,
+              6
+            ],
+            [
+              -1,
+              12
+            ],
+            [
+              0,
+              952
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              6
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              72
+            ],
+            [
+              -1,
+              12
+            ],
+            [
+              0,
+              10
+            ],
+            [
+              -1,
+              334
+            ],
+            [
+              0,
+              6
+            ],
+            [
+              -1,
+              12
+            ],
+            [
+              0,
+              952
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              6
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              72
+            ],
+            [
+              -1,
+              4
+            ],
+            [
+              3,
+              7
+            ],
+            [
+              -1,
+              1
+            ],
+            [
+              3,
+              10
+            ],
+            [
+              -1,
+              1
+            ],
+            [
+              3,
+              19
+            ],
+            [
+              0,
+              324
+            ],
+            [
+              -1,
+              8
+            ],
+            [
+              0,
+              952
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              6
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              72
+            ],
+            [
+              -1,
+              4
+            ],
+            [
+              3,
+              38
+            ],
+            [
+              0,
+              324
+            ],
+            [
+              -1,
+              8
+            ],
+            [
+              0,
+              952
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              6
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              72
+            ],
+            [
+              -1,
+              4
+            ],
+            [
+              3,
+              38
+            ],
+            [
+              0,
+              324
+            ],
+            [
+              -1,
+              8
+            ],
+            [
+              0,
+              952
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              6
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              72
+            ],
+            [
+              -1,
+              4
+            ],
+            [
+              3,
+              38
+            ],
+            [
+              0,
+              324
+            ],
+            [
+              -1,
+              8
+            ],
+            [
+              0,
+              952
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              6
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              72
+            ],
+            [
+              -1,
+              4
+            ],
+            [
+              3,
+              38
+            ],
+            [
+              0,
+              324
+            ],
+            [
+              -1,
+              8
+            ],
+            [
+              0,
+              952
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              6
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              72
+            ],
+            [
+              -1,
+              4
+            ],
+            [
+              3,
+              38
+            ],
+            [
+              0,
+              324
+            ],
+            [
+              -1,
+              8
+            ],
+            [
+              0,
+              952
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              6
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              72
+            ],
+            [
+              -1,
+              4
+            ],
+            [
+              3,
+              38
+            ],
+            [
+              0,
+              324
+            ],
+            [
+              -1,
+              8
+            ],
+            [
+              0,
+              952
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              6
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              72
+            ],
+            [
+              -1,
+              4
+            ],
+            [
+              3,
+              38
+            ],
+            [
+              0,
+              324
+            ],
+            [
+              -1,
+              8
+            ],
+            [
+              0,
+              952
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              6
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              72
+            ],
+            [
+              -1,
+              4
+            ],
+            [
+              3,
+              38
+            ],
+            [
+              0,
+              324
+            ],
+            [
+              -1,
+              8
+            ],
+            [
+              0,
+              952
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              6
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              72
+            ],
+            [
+              -1,
+              4
+            ],
+            [
+              3,
+              38
+            ],
+            [
+              0,
+              1284
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              6
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              72
+            ],
+            [
+              -1,
+              4
+            ],
+            [
+              3,
+              38
+            ],
+            [
+              0,
+              1284
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              6
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              72
+            ],
+            [
+              -1,
+              4
+            ],
+            [
+              3,
+              38
+            ],
+            [
+              0,
+              1284
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              6
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              72
+            ],
+            [
+              -1,
+              4
+            ],
+            [
+              3,
+              38
+            ],
+            [
+              0,
+              1284
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              6
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              72
+            ],
+            [
+              -1,
+              4
+            ],
+            [
+              3,
+              38
+            ],
+            [
+              0,
+              1284
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              6
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              72
+            ],
+            [
+              -1,
+              4
+            ],
+            [
+              3,
+              38
+            ],
+            [
+              0,
+              1284
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              6
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              72
+            ],
+            [
+              -1,
+              4
+            ],
+            [
+              3,
+              38
+            ],
+            [
+              0,
+              1284
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              6
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              72
+            ],
+            [
+              -1,
+              4
+            ],
+            [
+              3,
+              38
+            ],
+            [
+              0,
+              1284
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              6
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              72
+            ],
+            [
+              -1,
+              4
+            ],
+            [
+              3,
+              38
+            ],
+            [
+              0,
+              324
+            ],
+            [
+              -1,
+              8
+            ],
+            [
+              0,
+              952
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              6
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              72
+            ],
+            [
+              -1,
+              4
+            ],
+            [
+              3,
+              38
+            ],
+            [
+              0,
+              324
+            ],
+            [
+              -1,
+              8
+            ],
+            [
+              0,
+              952
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              6
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              72
+            ],
+            [
+              -1,
+              4
+            ],
+            [
+              3,
+              38
+            ],
+            [
+              0,
+              324
+            ],
+            [
+              -1,
+              8
+            ],
+            [
+              0,
+              952
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              6
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              72
+            ],
+            [
+              -1,
+              4
+            ],
+            [
+              3,
+              38
+            ],
+            [
+              0,
+              324
+            ],
+            [
+              -1,
+              8
+            ],
+            [
+              0,
+              952
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              6
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              72
+            ],
+            [
+              -1,
+              4
+            ],
+            [
+              3,
+              38
+            ],
+            [
+              0,
+              324
+            ],
+            [
+              -1,
+              8
+            ],
+            [
+              0,
+              952
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              6
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              72
+            ],
+            [
+              -1,
+              4
+            ],
+            [
+              3,
+              38
+            ],
+            [
+              0,
+              324
+            ],
+            [
+              -1,
+              8
+            ],
+            [
+              0,
+              952
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              6
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              72
+            ],
+            [
+              -1,
+              4
+            ],
+            [
+              3,
+              38
+            ],
+            [
+              0,
+              324
+            ],
+            [
+              -1,
+              8
+            ],
+            [
+              0,
+              952
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              6
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              72
+            ],
+            [
+              -1,
+              4
+            ],
+            [
+              3,
+              38
+            ],
+            [
+              0,
+              324
+            ],
+            [
+              -1,
+              8
+            ],
+            [
+              0,
+              952
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              6
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              72
+            ],
+            [
+              -1,
+              4
+            ],
+            [
+              3,
+              38
+            ],
+            [
+              0,
+              324
+            ],
+            [
+              -1,
+              8
+            ],
+            [
+              0,
+              952
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              6
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              72
+            ],
+            [
+              -1,
+              356
+            ],
+            [
+              0,
+              6
+            ],
+            [
+              -1,
+              12
+            ],
+            [
+              0,
+              952
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              6
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              72
+            ],
+            [
+              -1,
+              356
+            ],
+            [
+              0,
+              6
+            ],
+            [
+              -1,
+              12
+            ],
+            [
+              0,
+              952
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              6
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              72
+            ],
+            [
+              -1,
+              356
+            ],
+            [
+              0,
+              6
+            ],
+            [
+              -1,
+              12
+            ],
+            [
+              0,
+              952
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              6
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              72
+            ],
+            [
+              -1,
+              356
+            ],
+            [
+              0,
+              6
+            ],
+            [
+              -1,
+              12
+            ],
+            [
+              0,
+              952
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              6
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              72
+            ],
+            [
+              -1,
+              356
+            ],
+            [
+              0,
+              6
+            ],
+            [
+              -1,
+              12
+            ],
+            [
+              0,
+              952
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              6
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              72
+            ],
+            [
+              -1,
+              356
+            ],
+            [
+              0,
+              6
+            ],
+            [
+              -1,
+              12
+            ],
+            [
+              0,
+              952
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              6
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              72
+            ],
+            [
+              -1,
+              356
+            ],
+            [
+              0,
+              6
+            ],
+            [
+              -1,
+              12
+            ],
+            [
+              0,
+              952
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              6
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              1398
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              6
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              1398
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              6
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              1398
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              6
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              1398
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              6
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              1398
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              6
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              1398
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              6
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              1398
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              6
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              1398
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              6
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              1398
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              6
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              1398
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              6
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              1398
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              6
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              1398
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              6
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              1398
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              6
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              1398
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              6
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              1398
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              6
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              1398
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              6
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              1398
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              6
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              1398
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              6
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              1398
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              6
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              1398
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              6
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              1398
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              6
+            ],
+            [
+              -1,
+              2
+            ],
+            [
+              0,
+              1378
+            ],
+            [
+              -1,
+              22
+            ],
+            [
+              0,
+              6
+            ],
+            [
+              -1,
+              222
+            ],
+            [
+              0,
+              1151
+            ],
+            [
+              -1,
+              29
+            ],
+            [
+              0,
+              6
+            ],
+            [
+              -1,
+              229
+            ],
+            [
+              0,
+              1139
+            ],
+            [
+              -1,
+              34
+            ],
+            [
+              0,
+              6
+            ],
+            [
+              -1,
+              234
+            ],
+            [
+              0,
+              1130
+            ],
+            [
+              -1,
+              38
+            ],
+            [
+              0,
+              6
+            ],
+            [
+              -1,
+              238
+            ],
+            [
+              0,
+              1123
+            ],
+            [
+              -1,
+              41
+            ],
+            [
+              0,
+              6
+            ],
+            [
+              -1,
+              241
+            ],
+            [
+              0,
+              1117
+            ],
+            [
+              -1,
+              44
+            ],
+            [
+              0,
+              6
+            ],
+            [
+              -1,
+              244
+            ],
+            [
+              0,
+              1111
+            ],
+            [
+              -1,
+              26
+            ],
+            [
+              1,
+              249
+            ],
+            [
+              -1,
+              25
+            ],
+            [
+              0,
+              1106
+            ],
+            [
+              -1,
+              21
+            ],
+            [
+              1,
+              263
+            ],
+            [
+              -1,
+              21
+            ],
+            [
+              0,
+              1101
+            ],
+            [
+              -1,
+              18
+            ],
+            [
+              1,
+              272
+            ],
+            [
+              -1,
+              19
+            ],
+            [
+              0,
+              1096
+            ],
+            [
+              -1,
+              17
+            ],
+            [
+              1,
+              280
+            ],
+            [
+              -1,
+              17
+            ],
+            [
+              0,
+              1092
+            ],
+            [
+              -1,
+              16
+            ],
+            [
+              1,
+              286
+            ],
+            [
+              -1,
+              16
+            ],
+            [
+              0,
+              1088
+            ],
+            [
+              -1,
+              15
+            ],
+            [
+              1,
+              292
+            ],
+            [
+              -1,
+              15
+            ],
+            [
+              0,
+              1085
+            ],
+            [
+              -1,
+              13
+            ],
+            [
+              1,
+              298
+            ],
+            [
+              -1,
+              14
+            ],
+            [
+              0,
+              1081
+            ],
+            [
+              -1,
+              13
+            ],
+            [
+              1,
+              302
+            ],
+            [
+              -1,
+              13
+            ],
+            [
+              0,
+              1078
+            ],
+            [
+              -1,
+              13
+            ],
+            [
+              1,
+              307
+            ],
+            [
+              -1,
+              12
+            ],
+            [
+              0,
+              1075
+            ],
+            [
+              -1,
+              12
+            ],
+            [
+              1,
+              311
+            ],
+            [
+              -1,
+              12
+            ],
+            [
+              0,
+              1071
+            ],
+            [
+              -1,
+              12
+            ],
+            [
+              1,
+              315
+            ],
+            [
+              -1,
+              11
+            ],
+            [
+              0,
+              1069
+            ],
+            [
+              -1,
+              11
+            ],
+            [
+              1,
+              318
+            ],
+            [
+              -1,
+              12
+            ],
+            [
+              0,
+              1065
+            ],
+            [
+              -1,
+              11
+            ],
+            [
+              1,
+              322
+            ],
+            [
+              -1,
+              11
+            ],
+            [
+              0,
+              1063
+            ],
+            [
+              -1,
+              11
+            ],
+            [
+              1,
+              325
+            ],
+            [
+              -1,
+              10
+            ],
+            [
+              0,
+              1061
+            ],
+            [
+              -1,
+              10
+            ],
+            [
+              1,
+              328
+            ],
+            [
+              -1,
+              11
+            ],
+            [
+              0,
+              1057
+            ],
+            [
+              -1,
+              11
+            ],
+            [
+              1,
+              331
+            ],
+            [
+              -1,
+              10
+            ],
+            [
+              0,
+              1055
+            ],
+            [
+              -1,
+              10
+            ],
+            [
+              1,
+              334
+            ],
+            [
+              -1,
+              10
+            ],
+            [
+              0,
+              1053
+            ],
+            [
+              -1,
+              10
+            ],
+            [
+              1,
+              337
+            ],
+            [
+              -1,
+              9
+            ],
+            [
+              0,
+              1051
+            ],
+            [
+              -1,
+              9
+            ],
+            [
+              1,
+              340
+            ],
+            [
+              -1,
+              9
+            ],
+            [
+              0,
+              1049
+            ],
+            [
+              -1,
+              9
+            ],
+            [
+              1,
+              342
+            ],
+            [
+              -1,
+              9
+            ],
+            [
+              0,
+              1047
+            ],
+            [
+              -1,
+              9
+            ],
+            [
+              1,
+              345
+            ],
+            [
+              -1,
+              9
+            ],
+            [
+              0,
+              1044
+            ],
+            [
+              -1,
+              9
+            ],
+            [
+              1,
+              347
+            ],
+            [
+              -1,
+              9
+            ],
+            [
+              0,
+              1042
+            ],
+            [
+              -1,
+              8
+            ],
+            [
+              1,
+              350
+            ],
+            [
+              -1,
+              9
+            ],
+            [
+              0,
+              1040
+            ],
+            [
+              -1,
+              8
+            ],
+            [
+              1,
+              352
+            ],
+            [
+              -1,
+              9
+            ],
+            [
+              0,
+              1038
+            ],
+            [
+              -1,
+              8
+            ],
+            [
+              1,
+              354
+            ],
+            [
+              -1,
+              9
+            ],
+            [
+              0,
+              1036
+            ],
+            [
+              -1,
+              8
+            ],
+            [
+              1,
+              356
+            ],
+            [
+              -1,
+              8
+            ],
+            [
+              0,
+              1035
+            ],
+            [
+              -1,
+              8
+            ],
+            [
+              1,
+              358
+            ],
+            [
+              -1,
+              8
+            ],
+            [
+              0,
+              1033
+            ],
+            [
+              -1,
+              8
+            ],
+            [
+              1,
+              360
+            ],
+            [
+              -1,
+              8
+            ],
+            [
+              0,
+              1031
+            ],
+            [
+              -1,
+              8
+            ],
+            [
+              1,
+              362
+            ],
+            [
+              -1,
+              8
+            ],
+            [
+              0,
+              1029
+            ],
+            [
+              -1,
+              8
+            ],
+            [
+              1,
+              364
+            ],
+            [
+              -1,
+              8
+            ],
+            [
+              0,
+              1028
+            ],
+            [
+              -1,
+              7
+            ],
+            [
+              1,
+              366
+            ],
+            [
+              -1,
+              8
+            ],
+            [
+              0,
+              1026
+            ],
+            [
+              -1,
+              8
+            ],
+            [
+              1,
+              367
+            ],
+            [
+              -1,
+              7
+            ],
+            [
+              0,
+              1025
+            ],
+            [
+              -1,
+              8
+            ],
+            [
+              1,
+              369
+            ],
+            [
+              -1,
+              7
+            ],
+            [
+              0,
+              1023
+            ],
+            [
+              -1,
+              8
+            ],
+            [
+              1,
+              370
+            ],
+            [
+              -1,
+              8
+            ],
+            [
+              0,
+              1022
+            ],
+            [
+              -1,
+              7
+            ],
+            [
+              1,
+              372
+            ],
+            [
+              -1,
+              8
+            ],
+            [
+              0,
+              1020
+            ],
+            [
+              -1,
+              7
+            ],
+            [
+              1,
+              374
+            ],
+            [
+              -1,
+              7
+            ],
+            [
+              0,
+              1019
+            ],
+            [
+              -1,
+              8
+            ],
+            [
+              1,
+              375
+            ],
+            [
+              -1,
+              7
+            ],
+            [
+              0,
+              1018
+            ],
+            [
+              -1,
+              7
+            ],
+            [
+              1,
+              376
+            ],
+            [
+              -1,
+              8
+            ],
+            [
+              0,
+              1016
+            ],
+            [
+              -1,
+              7
+            ],
+            [
+              1,
+              378
+            ],
+            [
+              -1,
+              7
+            ],
+            [
+              0,
+              1015
+            ],
+            [
+              -1,
+              8
+            ],
+            [
+              1,
+              379
+            ],
+            [
+              -1,
+              7
+            ],
+            [
+              0,
+              1014
+            ],
+            [
+              -1,
+              7
+            ],
+            [
+              1,
+              380
+            ],
+            [
+              -1,
+              8
+            ],
+            [
+              0,
+              1012
+            ],
+            [
+              -1,
+              7
+            ],
+            [
+              1,
+              382
+            ],
+            [
+              -1,
+              7
+            ],
+            [
+              0,
+              1012
+            ],
+            [
+              -1,
+              7
+            ],
+            [
+              1,
+              383
+            ],
+            [
+              -1,
+              7
+            ],
+            [
+              0,
+              1010
+            ],
+            [
+              -1,
+              7
+            ],
+            [
+              1,
+              384
+            ],
+            [
+              -1,
+              7
+            ],
+            [
+              0,
+              1009
+            ],
+            [
+              -1,
+              7
+            ],
+            [
+              1,
+              386
+            ],
+            [
+              -1,
+              7
+            ],
+            [
+              0,
+              1008
+            ],
+            [
+              -1,
+              7
+            ],
+            [
+              1,
+              387
+            ],
+            [
+              -1,
+              6
+            ],
+            [
+              0,
+              1007
+            ],
+            [
+              -1,
+              7
+            ],
+            [
+              1,
+              388
+            ],
+            [
+              -1,
+              7
+            ],
+            [
+              0,
+              1006
+            ],
+            [
+              -1,
+              7
+            ],
+            [
+              1,
+              389
+            ],
+            [
+              -1,
+              6
+            ],
+            [
+              0,
+              1005
+            ],
+            [
+              -1,
+              7
+            ],
+            [
+              1,
+              390
+            ],
+            [
+              -1,
+              7
+            ],
+            [
+              0,
+              1004
+            ],
+            [
+              -1,
+              7
+            ],
+            [
+              1,
+              391
+            ],
+            [
+              -1,
+              6
+            ],
+            [
+              0,
+              1004
+            ],
+            [
+              -1,
+              6
+            ],
+            [
+              1,
+              392
+            ],
+            [
+              -1,
+              7
+            ],
+            [
+              0,
+              1002
+            ],
+            [
+              -1,
+              7
+            ],
+            [
+              1,
+              393
+            ],
+            [
+              -1,
+              6
+            ],
+            [
+              0,
+              1002
+            ],
+            [
+              -1,
+              6
+            ],
+            [
+              1,
+              394
+            ],
+            [
+              -1,
+              7
+            ],
+            [
+              0,
+              1000
+            ],
+            [
+              -1,
+              7
+            ],
+            [
+              1,
+              395
+            ],
+            [
+              -1,
+              6
+            ],
+            [
+              0,
+              1000
+            ],
+            [
+              -1,
+              6
+            ],
+            [
+              1,
+              396
+            ],
+            [
+              -1,
+              7
+            ],
+            [
+              0,
+              998
+            ],
+            [
+              -1,
+              7
+            ],
+            [
+              1,
+              396
+            ],
+            [
+              -1,
+              7
+            ],
+            [
+              0,
+              998
+            ],
+            [
+              -1,
+              6
+            ],
+            [
+              1,
+              398
+            ],
+            [
+              -1,
+              6
+            ],
+            [
+              0,
+              998
+            ],
+            [
+              -1,
+              6
+            ],
+            [
+              1,
+              398
+            ],
+            [
+              -1,
+              7
+            ],
+            [
+              0,
+              996
+            ],
+            [
+              -1,
+              7
+            ],
+            [
+              1,
+              399
+            ],
+            [
+              -1,
+              6
+            ],
+            [
+              0,
+              996
+            ],
+            [
+              -1,
+              6
+            ],
+            [
+              1,
+              400
+            ],
+            [
+              -1,
+              6
+            ],
+            [
+              0,
+              996
+            ],
+            [
+              -1,
+              6
+            ],
+            [
+              1,
+              400
+            ],
+            [
+              -1,
+              7
+            ],
+            [
+              0,
+              994
+            ],
+            [
+              -1,
+              7
+            ],
+            [
+              1,
+              401
+            ],
+            [
+              -1,
+              6
+            ],
+            [
+              0,
+              994
+            ],
+            [
+              -1,
+              6
+            ],
+            [
+              1,
+              402
+            ],
+            [
+              -1,
+              6
+            ],
+            [
+              0,
+              994
+            ],
+            [
+              -1,
+              6
+            ],
+            [
+              1,
+              402
+            ],
+            [
+              -1,
+              7
+            ],
+            [
+              0,
+              992
+            ],
+            [
+              -1,
+              7
+            ],
+            [
+              1,
+              403
+            ],
+            [
+              -1,
+              6
+            ],
+            [
+              0,
+              992
+            ],
+            [
+              -1,
+              6
+            ],
+            [
+              1,
+              404
+            ],
+            [
+              -1,
+              6
+            ],
+            [
+              0,
+              992
+            ],
+            [
+              -1,
+              6
+            ],
+            [
+              1,
+              404
+            ],
+            [
+              -1,
+              6
+            ],
+            [
+              0,
+              992
+            ],
+            [
+              -1,
+              6
+            ],
+            [
+              1,
+              404
+            ],
+            [
+              -1,
+              7
+            ],
+            [
+              0,
+              990
+            ],
+            [
+              -1,
+              7
+            ],
+            [
+              1,
+              405
+            ],
+            [
+              -1,
+              6
+            ],
+            [
+              0,
+              990
+            ],
+            [
+              -1,
+              6
+            ],
+            [
+              1,
+              406
+            ],
+            [
+              -1,
+              6
+            ],
+            [
+              0,
+              990
+            ],
+            [
+              -1,
+              6
+            ],
+            [
+              1,
+              406
+            ],
+            [
+              -1,
+              6
+            ],
+            [
+              0,
+              990
+            ],
+            [
+              -1,
+              6
+            ],
+            [
+              1,
+              406
+            ],
+            [
+              -1,
+              7
+            ],
+            [
+              0,
+              989
+            ],
+            [
+              -1,
+              6
+            ],
+            [
+              1,
+              407
+            ],
+            [
+              -1,
+              6
+            ],
+            [
+              0,
+              988
+            ],
+            [
+              -1,
+              7
+            ],
+            [
+              1,
+              407
+            ],
+            [
+              -1,
+              6
+            ],
+            [
+              0,
+              988
+            ],
+            [
+              -1,
+              6
+            ],
+            [
+              1,
+              408
+            ],
+            [
+              -1,
+              6
+            ],
+            [
+              0,
+              988
+            ],
+            [
+              -1,
+              6
+            ],
+            [
+              1,
+              408
+            ],
+            [
+              -1,
+              6
+            ],
+            [
+              0,
+              988
+            ],
+            [
+              -1,
+              6
+            ],
+            [
+              1,
+              408
+            ],
+            [
+              -1,
+              6
+            ],
+            [
+              0,
+              988
+            ],
+            [
+              -1,
+              6
+            ],
+            [
+              1,
+              408
+            ],
+            [
+              -1,
+              7
+            ],
+            [
+              0,
+              987
+            ],
+            [
+              -1,
+              6
+            ],
+            [
+              1,
+              409
+            ],
+            [
+              -1,
+              6
+            ],
+            [
+              0,
+              987
+            ],
+            [
+              -1,
+              6
+            ],
+            [
+              1,
+              409
+            ],
+            [
+              -1,
+              6
+            ],
+            [
+              0,
+              986
+            ],
+            [
+              -1,
+              7
+            ],
+            [
+              1,
+              409
+            ],
+            [
+              -1,
+              6
+            ],
+            [
+              0,
+              986
+            ],
+            [
+              -1,
+              6
+            ],
+            [
+              1,
+              410
+            ],
+            [
+              -1,
+              6
+            ],
+            [
+              0,
+              986
+            ],
+            [
+              -1,
+              6
+            ],
+            [
+              1,
+              410
+            ],
+            [
+              -1,
+              6
+            ],
+            [
+              0,
+              986
+            ],
+            [
+              -1,
+              6
+            ],
+            [
+              1,
+              410
+            ],
+            [
+              -1,
+              6
+            ],
+            [
+              0,
+              986
+            ],
+            [
+              -1,
+              6
+            ],
+            [
+              1,
+              410
+            ],
+            [
+              -1,
+              6
+            ],
+            [
+              0,
+              986
+            ],
+            [
+              -1,
+              6
+            ],
+            [
+              1,
+              410
+            ],
+            [
+              -1,
+              6
+            ],
+            [
+              0,
+              986
+            ],
+            [
+              -1,
+              6
+            ],
+            [
+              1,
+              410
+            ],
+            [
+              -1,
+              6
+            ],
+            [
+              0,
+              986
+            ],
+            [
+              -1,
+              6
+            ],
+            [
+              1,
+              410
+            ],
+            [
+              -1,
+              6
+            ],
+            [
+              0,
+              986
+            ],
+            [
+              -1,
+              6
+            ],
+            [
+              1,
+              410
+            ],
+            [
+              -1,
+              6
+            ],
+            [
+              0,
+              986
+            ],
+            [
+              -1,
+              6
+            ],
+            [
+              1,
+              410
+            ],
+            [
+              -1,
+              6
+            ],
+            [
+              0,
+              986
+            ],
+            [
+              -1,
+              6
+            ],
+            [
+              1,
+              410
+            ],
+            [
+              -1,
+              6
+            ],
+            [
+              0,
+              986
+            ],
+            [
+              -1,
+              6
+            ],
+            [
+              1,
+              410
+            ],
+            [
+              -1,
+              6
+            ],
+            [
+              0,
+              986
+            ],
+            [
+              -1,
+              6
+            ],
+            [
+              1,
+              410
+            ],
+            [
+              -1,
+              6
+            ],
+            [
+              0,
+              986
+            ],
+            [
+              -1,
+              6
+            ],
+            [
+              1,
+              410
+            ],
+            [
+              -1,
+              6
+            ],
+            [
+              0,
+              986
+            ],
+            [
+              -1,
+              6
+            ],
+            [
+              1,
+              410
+            ],
+            [
+              -1,
+              6
+            ],
+            [
+              0,
+              986
+            ],
+            [
+              -1,
+              6
+            ],
+            [
+              1,
+              410
+            ],
+            [
+              -1,
+              6
+            ],
+            [
+              0,
+              986
+            ],
+            [
+              -1,
+              6
+            ],
+            [
+              1,
+              410
+            ],
+            [
+              -1,
+              6
+            ],
+            [
+              0,
+              986
+            ],
+            [
+              -1,
+              6
+            ],
+            [
+              1,
+              410
+            ],
+            [
+              -1,
+              6
+            ],
+            [
+              0,
+              986
+            ],
+            [
+              -1,
+              6
+            ],
+            [
+              1,
+              410
+            ],
+            [
+              -1,
+              6
+            ],
+            [
+              0,
+              986
+            ],
+            [
+              -1,
+              7
+            ],
+            [
+              1,
+              409
+            ],
+            [
+              -1,
+              6
+            ],
+            [
+              0,
+              987
+            ],
+            [
+              -1,
+              6
+            ],
+            [
+              1,
+              409
+            ],
+            [
+              -1,
+              6
+            ],
+            [
+              0,
+              987
+            ],
+            [
+              -1,
+              6
+            ],
+            [
+              1,
+              409
+            ],
+            [
+              -1,
+              6
+            ],
+            [
+              0,
+              987
+            ],
+            [
+              -1,
+              6
+            ],
+            [
+              1,
+              408
+            ],
+            [
+              -1,
+              7
+            ],
+            [
+              0,
+              987
+            ],
+            [
+              -1,
+              6
+            ],
+            [
+              1,
+              408
+            ],
+            [
+              -1,
+              6
+            ],
+            [
+              0,
+              988
+            ],
+            [
+              -1,
+              6
+            ],
+            [
+              1,
+              408
+            ],
+            [
+              -1,
+              6
+            ],
+            [
+              0,
+              988
+            ],
+            [
+              -1,
+              6
+            ],
+            [
+              1,
+              408
+            ],
+            [
+              -1,
+              6
+            ],
+            [
+              0,
+              988
+            ],
+            [
+              -1,
+              7
+            ],
+            [
+              1,
+              407
+            ],
+            [
+              -1,
+              6
+            ],
+            [
+              0,
+              989
+            ],
+            [
+              -1,
+              6
+            ],
+            [
+              1,
+              407
+            ],
+            [
+              -1,
+              6
+            ],
+            [
+              0,
+              989
+            ],
+            [
+              -1,
+              6
+            ],
+            [
+              1,
+              406
+            ],
+            [
+              -1,
+              7
+            ],
+            [
+              0,
+              989
+            ],
+            [
+              -1,
+              6
+            ],
+            [
+              1,
+              406
+            ],
+            [
+              -1,
+              6
+            ],
+            [
+              0,
+              990
+            ],
+            [
+              -1,
+              6
+            ],
+            [
+              1,
+              406
+            ],
+            [
+              -1,
+              6
+            ],
+            [
+              0,
+              990
+            ],
+            [
+              -1,
+              7
+            ],
+            [
+              1,
+              405
+            ],
+            [
+              -1,
+              6
+            ],
+            [
+              0,
+              991
+            ],
+            [
+              -1,
+              6
+            ],
+            [
+              1,
+              404
+            ],
+            [
+              -1,
+              7
+            ],
+            [
+              0,
+              991
+            ],
+            [
+              -1,
+              6
+            ],
+            [
+              1,
+              404
+            ],
+            [
+              -1,
+              6
+            ],
+            [
+              0,
+              992
+            ],
+            [
+              -1,
+              6
+            ],
+            [
+              1,
+              404
+            ],
+            [
+              -1,
+              6
+            ],
+            [
+              0,
+              992
+            ],
+            [
+              -1,
+              7
+            ],
+            [
+              1,
+              403
+            ],
+            [
+              -1,
+              6
+            ],
+            [
+              0,
+              993
+            ],
+            [
+              -1,
+              6
+            ],
+            [
+              1,
+              402
+            ],
+            [
+              -1,
+              7
+            ],
+            [
+              0,
+              993
+            ],
+            [
+              -1,
+              6
+            ],
+            [
+              1,
+              402
+            ],
+            [
+              -1,
+              6
+            ],
+            [
+              0,
+              994
+            ],
+            [
+              -1,
+              7
+            ],
+            [
+              1,
+              401
+            ],
+            [
+              -1,
+              6
+            ],
+            [
+              0,
+              995
+            ],
+            [
+              -1,
+              6
+            ],
+            [
+              1,
+              400
+            ],
+            [
+              -1,
+              7
+            ],
+            [
+              0,
+              995
+            ],
+            [
+              -1,
+              6
+            ],
+            [
+              1,
+              400
+            ],
+            [
+              -1,
+              6
+            ],
+            [
+              0,
+              996
+            ],
+            [
+              -1,
+              7
+            ],
+            [
+              1,
+              399
+            ],
+            [
+              -1,
+              6
+            ],
+            [
+              0,
+              997
+            ],
+            [
+              -1,
+              6
+            ],
+            [
+              1,
+              398
+            ],
+            [
+              -1,
+              7
+            ],
+            [
+              0,
+              997
+            ],
+            [
+              -1,
+              6
+            ],
+            [
+              1,
+              398
+            ],
+            [
+              -1,
+              6
+            ],
+            [
+              0,
+              998
+            ],
+            [
+              -1,
+              7
+            ],
+            [
+              1,
+              396
+            ],
+            [
+              -1,
+              7
+            ],
+            [
+              0,
+              999
+            ],
+            [
+              -1,
+              6
+            ],
+            [
+              1,
+              396
+            ],
+            [
+              -1,
+              7
+            ],
+            [
+              0,
+              999
+            ],
+            [
+              -1,
+              7
+            ],
+            [
+              1,
+              395
+            ],
+            [
+              -1,
+              6
+            ],
+            [
+              0,
+              1001
+            ],
+            [
+              -1,
+              6
+            ],
+            [
+              1,
+              394
+            ],
+            [
+              -1,
+              7
+            ],
+            [
+              0,
+              1001
+            ],
+            [
+              -1,
+              7
+            ],
+            [
+              1,
+              393
+            ],
+            [
+              -1,
+              6
+            ],
+            [
+              0,
+              1003
+            ],
+            [
+              -1,
+              6
+            ],
+            [
+              1,
+              392
+            ],
+            [
+              -1,
+              7
+            ],
+            [
+              0,
+              1003
+            ],
+            [
+              -1,
+              7
+            ],
+            [
+              1,
+              391
+            ],
+            [
+              -1,
+              6
+            ],
+            [
+              0,
+              1004
+            ],
+            [
+              -1,
+              7
+            ],
+            [
+              1,
+              390
+            ],
+            [
+              -1,
+              7
+            ],
+            [
+              0,
+              1005
+            ],
+            [
+              -1,
+              7
+            ],
+            [
+              1,
+              389
+            ],
+            [
+              -1,
+              6
+            ],
+            [
+              0,
+              1006
+            ],
+            [
+              -1,
+              7
+            ],
+            [
+              1,
+              388
+            ],
+            [
+              -1,
+              7
+            ],
+            [
+              0,
+              1007
+            ],
+            [
+              -1,
+              7
+            ],
+            [
+              1,
+              387
+            ],
+            [
+              -1,
+              6
+            ],
+            [
+              0,
+              1008
+            ],
+            [
+              -1,
+              7
+            ],
+            [
+              1,
+              386
+            ],
+            [
+              -1,
+              7
+            ],
+            [
+              0,
+              1009
+            ],
+            [
+              -1,
+              7
+            ],
+            [
+              1,
+              384
+            ],
+            [
+              -1,
+              7
+            ],
+            [
+              0,
+              1011
+            ],
+            [
+              -1,
+              7
+            ],
+            [
+              1,
+              383
+            ],
+            [
+              -1,
+              7
+            ],
+            [
+              0,
+              1011
+            ],
+            [
+              -1,
+              7
+            ],
+            [
+              1,
+              382
+            ],
+            [
+              -1,
+              7
+            ],
+            [
+              0,
+              1013
+            ],
+            [
+              -1,
+              7
+            ],
+            [
+              1,
+              380
+            ],
+            [
+              -1,
+              8
+            ],
+            [
+              0,
+              1013
+            ],
+            [
+              -1,
+              8
+            ],
+            [
+              1,
+              379
+            ],
+            [
+              -1,
+              7
+            ],
+            [
+              0,
+              1015
+            ],
+            [
+              -1,
+              7
+            ],
+            [
+              1,
+              378
+            ],
+            [
+              -1,
+              7
+            ],
+            [
+              0,
+              1017
+            ],
+            [
+              -1,
+              7
+            ],
+            [
+              1,
+              376
+            ],
+            [
+              -1,
+              8
+            ],
+            [
+              0,
+              1017
+            ],
+            [
+              -1,
+              8
+            ],
+            [
+              1,
+              375
+            ],
+            [
+              -1,
+              7
+            ],
+            [
+              0,
+              1019
+            ],
+            [
+              -1,
+              7
+            ],
+            [
+              1,
+              374
+            ],
+            [
+              -1,
+              7
+            ],
+            [
+              0,
+              1021
+            ],
+            [
+              -1,
+              7
+            ],
+            [
+              1,
+              372
+            ],
+            [
+              -1,
+              8
+            ],
+            [
+              0,
+              1021
+            ],
+            [
+              -1,
+              8
+            ],
+            [
+              1,
+              370
+            ],
+            [
+              -1,
+              8
+            ],
+            [
+              0,
+              1023
+            ],
+            [
+              -1,
+              8
+            ],
+            [
+              1,
+              369
+            ],
+            [
+              -1,
+              7
+            ],
+            [
+              0,
+              1025
+            ],
+            [
+              -1,
+              8
+            ],
+            [
+              1,
+              367
+            ],
+            [
+              -1,
+              7
+            ],
+            [
+              0,
+              1027
+            ],
+            [
+              -1,
+              7
+            ],
+            [
+              1,
+              366
+            ],
+            [
+              -1,
+              8
+            ],
+            [
+              0,
+              1027
+            ],
+            [
+              -1,
+              8
+            ],
+            [
+              1,
+              364
+            ],
+            [
+              -1,
+              8
+            ],
+            [
+              0,
+              1029
+            ],
+            [
+              -1,
+              8
+            ],
+            [
+              1,
+              362
+            ],
+            [
+              -1,
+              8
+            ],
+            [
+              0,
+              1031
+            ],
+            [
+              -1,
+              8
+            ],
+            [
+              1,
+              360
+            ],
+            [
+              -1,
+              8
+            ],
+            [
+              0,
+              1033
+            ],
+            [
+              -1,
+              8
+            ],
+            [
+              1,
+              358
+            ],
+            [
+              -1,
+              8
+            ],
+            [
+              0,
+              1035
+            ],
+            [
+              -1,
+              8
+            ],
+            [
+              1,
+              356
+            ],
+            [
+              -1,
+              8
+            ],
+            [
+              0,
+              1037
+            ],
+            [
+              -1,
+              8
+            ],
+            [
+              1,
+              354
+            ],
+            [
+              -1,
+              9
+            ],
+            [
+              0,
+              1038
+            ],
+            [
+              -1,
+              8
+            ],
+            [
+              1,
+              352
+            ],
+            [
+              -1,
+              9
+            ],
+            [
+              0,
+              1040
+            ],
+            [
+              -1,
+              8
+            ],
+            [
+              1,
+              350
+            ],
+            [
+              -1,
+              9
+            ],
+            [
+              0,
+              1042
+            ],
+            [
+              -1,
+              9
+            ],
+            [
+              1,
+              347
+            ],
+            [
+              -1,
+              9
+            ],
+            [
+              0,
+              1044
+            ],
+            [
+              -1,
+              9
+            ],
+            [
+              1,
+              345
+            ],
+            [
+              -1,
+              9
+            ],
+            [
+              0,
+              1046
+            ],
+            [
+              -1,
+              9
+            ],
+            [
+              1,
+              342
+            ],
+            [
+              -1,
+              9
+            ],
+            [
+              0,
+              1049
+            ],
+            [
+              -1,
+              9
+            ],
+            [
+              1,
+              340
+            ],
+            [
+              -1,
+              9
+            ],
+            [
+              0,
+              1051
+            ],
+            [
+              -1,
+              10
+            ],
+            [
+              1,
+              337
+            ],
+            [
+              -1,
+              9
+            ],
+            [
+              0,
+              1053
+            ],
+            [
+              -1,
+              10
+            ],
+            [
+              1,
+              334
+            ],
+            [
+              -1,
+              10
+            ],
+            [
+              0,
+              1055
+            ],
+            [
+              -1,
+              11
+            ],
+            [
+              1,
+              331
+            ],
+            [
+              -1,
+              10
+            ],
+            [
+              0,
+              1058
+            ],
+            [
+              -1,
+              10
+            ],
+            [
+              1,
+              328
+            ],
+            [
+              -1,
+              11
+            ],
+            [
+              0,
+              1060
+            ],
+            [
+              -1,
+              11
+            ],
+            [
+              1,
+              325
+            ],
+            [
+              -1,
+              10
+            ],
+            [
+              0,
+              1063
+            ],
+            [
+              -1,
+              11
+            ],
+            [
+              1,
+              322
+            ],
+            [
+              -1,
+              11
+            ],
+            [
+              0,
+              1066
+            ],
+            [
+              -1,
+              11
+            ],
+            [
+              1,
+              318
+            ],
+            [
+              -1,
+              12
+            ],
+            [
+              0,
+              1068
+            ],
+            [
+              -1,
+              12
+            ],
+            [
+              1,
+              315
+            ],
+            [
+              -1,
+              11
+            ],
+            [
+              0,
+              1072
+            ],
+            [
+              -1,
+              12
+            ],
+            [
+              1,
+              311
+            ],
+            [
+              -1,
+              12
+            ],
+            [
+              0,
+              1074
+            ],
+            [
+              -1,
+              13
+            ],
+            [
+              1,
+              307
+            ],
+            [
+              -1,
+              12
+            ],
+            [
+              0,
+              1078
+            ],
+            [
+              -1,
+              13
+            ],
+            [
+              1,
+              302
+            ],
+            [
+              -1,
+              13
+            ],
+            [
+              0,
+              1082
+            ],
+            [
+              -1,
+              13
+            ],
+            [
+              1,
+              298
+            ],
+            [
+              -1,
+              14
+            ],
+            [
+              0,
+              1084
+            ],
+            [
+              -1,
+              15
+            ],
+            [
+              1,
+              292
+            ],
+            [
+              -1,
+              15
+            ],
+            [
+              0,
+              1088
+            ],
+            [
+              -1,
+              16
+            ],
+            [
+              1,
+              286
+            ],
+            [
+              -1,
+              16
+            ],
+            [
+              0,
+              1092
+            ],
+            [
+              -1,
+              17
+            ],
+            [
+              1,
+              280
+            ],
+            [
+              -1,
+              17
+            ],
+            [
+              0,
+              1097
+            ],
+            [
+              -1,
+              18
+            ],
+            [
+              1,
+              272
+            ],
+            [
+              -1,
+              19
+            ],
+            [
+              0,
+              1101
+            ],
+            [
+              -1,
+              21
+            ],
+            [
+              1,
+              263
+            ],
+            [
+              -1,
+              21
+            ],
+            [
+              0,
+              1105
+            ],
+            [
+              -1,
+              26
+            ],
+            [
+              1,
+              249
+            ],
+            [
+              -1,
+              25
+            ],
+            [
+              0,
+              1111
+            ],
+            [
+              -1,
+              294
+            ],
+            [
+              0,
+              1117
+            ],
+            [
+              -1,
+              288
+            ],
+            [
+              0,
+              1123
+            ],
+            [
+              -1,
+              282
+            ],
+            [
+              0,
+              1130
+            ],
+            [
+              -1,
+              274
+            ],
+            [
+              0,
+              1139
+            ],
+            [
+              -1,
+              264
+            ],
+            [
+              0,
+              1151
+            ],
+            [
+              -1,
+              250
+            ],
+            [
+              0,
+              164408
+            ],
+            [
+              -1,
+              192
+            ],
+            [
+              0,
+              160
+            ],
+            [
+              -1,
+              192
+            ],
+            [
+              0,
+              160
+            ],
+            [
+              -1,
+              192
+            ],
+            [
+              0,
+              168
+            ],
+            [
+              -1,
+              176
+            ],
+            [
+              0,
+              88
+            ],
+            [
+              -1,
+              8
+            ],
+            [
+              0,
+              80
+            ],
+            [
+              -1,
+              176
+            ],
+            [
+              0,
+              80
+            ],
+            [
+              -1,
+              16
+            ],
+            [
+              0,
+              88
+            ],
+            [
+              -1,
+              160
+            ],
+            [
+              0,
+              88
+            ],
+            [
+              -1,
+              16
+            ],
+            [
+              0,
+              88
+            ],
+            [
+              -1,
+              160
+            ],
+            [
+              0,
+              88
+            ],
+            [
+              -1,
+              24
+            ],
+            [
+              0,
+              88
+            ],
+            [
+              -1,
+              144
+            ],
+            [
+              0,
+              88
+            ],
+            [
+              -1,
+              32
+            ],
+            [
+              0,
+              96
+            ],
+            [
+              -1,
+              128
+            ],
+            [
+              0,
+              96
+            ],
+            [
+              -1,
+              32
+            ],
+            [
+              0,
+              104
+            ],
+            [
+              -1,
+              112
+            ],
+            [
+              0,
+              104
+            ],
+            [
+              -1,
+              40
+            ],
+            [
+              0,
+              112
+            ],
+            [
+              -1,
+              80
+            ],
+            [
+              0,
+              112
+            ],
+            [
+              -1,
+              56
+            ],
+            [
+              0,
+              288
+            ],
+            [
+              -1,
+              64
+            ],
+            [
+              0,
+              288
+            ],
+            [
+              -1,
+              72
+            ],
+            [
+              0,
+              272
+            ],
+            [
+              -1,
+              88
+            ],
+            [
+              0,
+              256
+            ],
+            [
+              -1,
+              104
+            ],
+            [
+              0,
+              240
+            ],
+            [
+              -1,
+              120
+            ],
+            [
+              0,
+              224
+            ],
+            [
+              -1,
+              136
+            ],
+            [
+              0,
+              208
+            ],
+            [
+              -1,
+              160
+            ],
+            [
+              0,
+              176
+            ],
+            [
+              -1,
+              192
+            ],
+            [
+              0,
+              144
+            ],
+            [
+              -1,
+              224
+            ],
+            [
+              0,
+              112
+            ],
+            [
+              -1,
+              472
+            ]
+          ],
+          "supply_weight" : 6.6620054244995117,
+          "x_face_rle" : [
+            [
+              0,
+              788480
+            ]
+          ]
+        },
+        "helium_mass_fractions" : [
+          0,
+          0,
+          0,
+          0
+        ],
+        "probes" : [
+          {
+            "field" : "flux",
+            "height" : 5.5,
+            "name" : "Exhaust",
+            "x" : 77.5,
+            "y" : 38.25
+          },
+          {
+            "field" : "flux",
+            "height" : 1.5,
+            "name" : "Delivery",
+            "x" : 62,
+            "y" : 40.25
+          },
+          {
+            "field" : "lipOpening",
+            "name" : "TopFlex",
+            "region" : "QEV.TopLip"
+          },
+          {
+            "field" : "lipOpening",
+            "name" : "LowerFlex",
+            "region" : "QEV.LowerLip"
+          },
+          {
+            "field" : "lipFlow",
+            "name" : "UpperFlow",
+            "region" : "QEV.TopLip"
+          },
+          {
+            "field" : "lipFlow",
+            "name" : "LowerFlow",
+            "region" : "QEV.LowerLip"
+          },
+          {
+            "field" : "shear",
+            "name" : "PadShear",
+            "region" : "QEV.PadCentre"
+          },
+          {
+            "field" : "refill",
+            "name" : "Refill"
+          },
+          {
+            "field" : "annulus",
+            "name" : "Upper",
+            "region" : "upper"
+          },
+          {
+            "field" : "annulus",
+            "name" : "Around",
+            "region" : "middle"
+          },
+          {
+            "field" : "annulus",
+            "name" : "Lower",
+            "region" : "lower"
+          },
+          {
+            "field" : "annulusFlow",
+            "name" : "AroundFlow"
+          }
+        ],
+        "regions" : [
+          {
+            "ambient_boundary" : true,
+            "id" : "OtherGas",
+            "marked" : false,
+            "oxygen_mass_fraction" : 0.23000000000000001,
+            "pressure_Pa" : 101325,
+            "temperature_K" : 288.14999999999998
+          },
+          {
+            "ambient_boundary" : false,
+            "id" : "Tank.Supply",
+            "marked" : true,
+            "oxygen_mass_fraction" : 0.23000000000000001,
+            "pressure_Pa" : 10000000,
+            "temperature_K" : 288.14999999999998
+          },
+          {
+            "ambient_boundary" : false,
+            "id" : "QEV.Pilot",
+            "marked" : false,
+            "oxygen_mass_fraction" : 0.23000000000000001,
+            "pressure_Pa" : 101325,
+            "temperature_K" : 288.14999999999998
+          },
+          {
+            "ambient_boundary" : false,
+            "id" : "Cylinder.Barrel",
+            "marked" : false,
+            "oxygen_mass_fraction" : 0.23000000000000001,
+            "pressure_Pa" : 101325,
+            "temperature_K" : 288.14999999999998
+          }
+        ],
+        "revolutions_mm" : [
+          {
+            "axis" : 82,
+            "bridge" : {
+              "inner" : 7,
+              "outer" : 9.5,
+              "width" : 3,
+              "x" : 107.5
+            },
+            "path" : "Valve.",
+            "ports" : [
+              "Valve.SupplyPorts",
+              "Valve.PilotPorts",
+              "Valve.Feed"
+            ],
+            "vertical" : [
+              "Valve.Riser"
+            ]
+          },
+          {
+            "axis" : 174,
+            "path" : "Tank.",
+            "ports" : [
+              "Tank.Neck"
+            ],
+            "vertical" : [
+              "Tank.Boss"
+            ]
+          },
+          {
+            "axis" : 82,
+            "path" : "Tube.",
+            "ports" : [
+
+            ],
+            "vertical" : [
+
+            ]
+          },
+          {
+            "axis" : 82,
+            "path" : "QEV.",
+            "ports" : [
+              "QEV.Bottom"
+            ],
+            "vertical" : [
+              "QEV.Boss"
+            ]
+          },
+          {
+            "axis" : 82,
+            "path" : "Outlet.",
+            "ports" : [
+
+            ],
+            "vertical" : [
+
+            ]
+          },
+          {
+            "axis" : 105,
+            "path" : "Cylinder.",
+            "ports" : [
+              "Cylinder.Feed",
+              "Cylinder.Breather",
+              "Cylinder.UpperBreather"
+            ],
+            "vertical" : [
+              "Cylinder.Boss"
+            ]
+          }
+        ],
+        "schema" : "valvelab.section.v1",
+        "slides" : [
+          {
+            "color" : "#168cbd",
+            "contact_limit_m" : 0.0060000000000000001,
+            "damping" : 1.6000000000000001,
+            "id" : "Valve.Sleeve",
+            "mass" : 400,
+            "motorForce" : 42,
+            "profile_mm" : [
+              [
+                94,
+                72.5,
+                13.5,
+                2.5
+              ],
+              [
+                94,
+                72,
+                2,
+                0.5
+              ],
+              [
+                94,
+                75,
+                2,
+                3
+              ],
+              [
+                104.5,
+                75,
+                3,
+                3
+              ],
+              [
+                110.5,
+                72,
+                2.5,
+                3
+              ],
+              [
+                110.5,
+                75,
+                2.5,
+                3
+              ],
+              [
+                94,
+                89,
+                13.5,
+                2.5
+              ],
+              [
+                94,
+                89,
+                2,
+                0.5
+              ],
+              [
+                94,
+                86,
+                2,
+                3
+              ],
+              [
+                104.5,
+                86,
+                3,
+                3
+              ],
+              [
+                110.5,
+                89,
+                2.5,
+                3
+              ],
+              [
+                110.5,
+                86,
+                2.5,
+                3
+              ]
+            ],
+            "stroke" : 6
+          },
+          {
+            "color" : "#109888",
+            "contact_limit_m" : 0.002,
+            "damping" : 0.12,
+            "id" : "QEV.Piston",
+            "mass" : 40.290925782289094,
+            "material" : {
+              "damping" : 1.3,
+              "density" : 950,
+              "name" : "Rubber",
+              "shear" : 30
+            },
+            "profile_mm" : [
+              [
+                132,
+                76,
+                0.5,
+                3
+              ],
+              [
+                132,
+                85,
+                0.5,
+                3
+              ]
+            ],
+            "stroke" : 2
+          },
+          {
+            "bond" : {
+              "bendDegrees" : 35,
+              "material" : {
+                "damping" : 1.3,
+                "density" : 950,
+                "name" : "Rubber",
+                "shear" : 30
+              },
+              "thickness" : 0.5,
+              "to" : "QEV.Piston",
+              "width" : 0.75
+            },
+            "color" : "#109888",
+            "contact_limit_m" : 0.002,
+            "id" : "QEV.TopLip",
+            "mass" : 49.679706327236083,
+            "material" : {
+              "damping" : 1.3,
+              "density" : 950,
+              "name" : "Rubber",
+              "shear" : 30
+            },
+            "polygons_mm" : [
+              [
+                [
+                  132,
+                  75
+                ],
+                [
+                  132.5,
+                  73
+                ],
+                [
+                  134,
+                  73
+                ],
+                [
+                  134,
+                  73.5
+                ],
+                [
+                  133,
+                  73.5
+                ],
+                [
+                  132.5,
+                  75
+                ],
+                [
+                  132.5,
+                  76
+                ],
+                [
+                  132,
+                  76
+                ]
+              ]
+            ],
+            "profile_mm" : [
+
+            ],
+            "stroke" : 2
+          },
+          {
+            "bond" : {
+              "bendDegrees" : 35,
+              "material" : {
+                "damping" : 1.3,
+                "density" : 950,
+                "name" : "Rubber",
+                "shear" : 30
+              },
+              "thickness" : 0.5,
+              "to" : "QEV.Piston",
+              "width" : 0.75
+            },
+            "color" : "#109888",
+            "contact_limit_m" : 0.002,
+            "id" : "QEV.LowerLip",
+            "mass" : 49.67970632723609,
+            "material" : {
+              "damping" : 1.3,
+              "density" : 950,
+              "name" : "Rubber",
+              "shear" : 30
+            },
+            "polygons_mm" : [
+              [
+                [
+                  132,
+                  88
+                ],
+                [
+                  132.5,
+                  88
+                ],
+                [
+                  132.5,
+                  89
+                ],
+                [
+                  133,
+                  90.5
+                ],
+                [
+                  134,
+                  90.5
+                ],
+                [
+                  134,
+                  91
+                ],
+                [
+                  132.5,
+                  91
+                ],
+                [
+                  132,
+                  89
+                ]
+              ]
+            ],
+            "profile_mm" : [
+
+            ],
+            "stroke" : 2
+          },
+          {
+            "backTravel" : 0.5,
+            "bond" : {
+              "material" : {
+                "damping" : 1.3,
+                "density" : 950,
+                "name" : "Rubber",
+                "shear" : 30
+              },
+              "thickness" : 2,
+              "to" : "QEV.Piston",
+              "width" : 0.5
+            },
+            "color" : "#109888",
+            "contact_limit_m" : 0.0025000000000000001,
+            "id" : "QEV.Shoulder",
+            "mass" : 14.922565104551516,
+            "material" : {
+              "damping" : 1.3,
+              "density" : 950,
+              "name" : "Rubber",
+              "shear" : 30
+            },
+            "profile_mm" : [
+              [
+                131.5,
+                79,
+                1,
+                1
+              ],
+              [
+                131.5,
+                84,
+                1,
+                1
+              ]
+            ],
+            "stroke" : 2.5
+          },
+          {
+            "backTravel" : 0.5,
+            "bond" : {
+              "material" : {
+                "damping" : 1.3,
+                "density" : 950,
+                "name" : "Rubber",
+                "shear" : 30
+              },
+              "thickness" : 1,
+              "to" : "QEV.Shoulder",
+              "width" : 1
+            },
+            "color" : "#109888",
+            "contact_limit_m" : 0.0025000000000000001,
+            "id" : "QEV.Middle",
+            "mass" : 8.9535390627309095,
+            "material" : {
+              "damping" : 1.3,
+              "density" : 950,
+              "name" : "Rubber",
+              "shear" : 30
+            },
+            "profile_mm" : [
+              [
+                131.5,
+                80,
+                1,
+                1
+              ],
+              [
+                131.5,
+                83,
+                1,
+                1
+              ]
+            ],
+            "stroke" : 2.5
+          },
+          {
+            "backTravel" : 1,
+            "bond" : {
+              "material" : {
+                "damping" : 1.3,
+                "density" : 950,
+                "name" : "Rubber",
+                "shear" : 30
+              },
+              "thickness" : 1,
+              "to" : "QEV.Middle",
+              "width" : 1
+            },
+            "color" : "#109888",
+            "contact_limit_m" : 0.0025000000000000001,
+            "id" : "QEV.PadCentre",
+            "mass" : 2.9845130209103035,
+            "material" : {
+              "damping" : 1.3,
+              "density" : 950,
+              "name" : "Rubber",
+              "shear" : 30
+            },
+            "profile_mm" : [
+              [
+                131.5,
+                81,
+                1,
+                1
+              ],
+              [
+                131.5,
+                82,
+                1,
+                1
+              ]
+            ],
+            "stroke" : 2.5
+          },
+          {
+            "coil" : {
+              "fixedX" : 313,
+              "freeLength" : 159.5,
+              "movingX" : 154,
+              "radius" : 1.25,
+              "rate" : 80,
+              "y" : 101
+            },
+            "contact_limit_m" : 0.14999999999999999,
+            "damping" : 0.34999999999999998,
+            "id" : "Cylinder.Ram",
+            "mass" : 25000,
+            "profile_mm" : [
+              [
+                151,
+                98.650000000000006,
+                3,
+                12.699999999999999
+              ],
+              [
+                154,
+                103,
+                169,
+                4
+              ]
+            ],
+            "stroke" : 150
+          }
+        ]
+      }
+    }
+  },
+  "schema" : "valvelab.reference.v1"
+}
