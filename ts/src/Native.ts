@@ -53,6 +53,7 @@ interface Bindings {
     }
     grab(body:number, x:number, y:number, z:number): void
     drag(x:number, y:number, z:number): void
+    setSupply(supplying:boolean): void
     step(seconds: Seconds): NativeState
     state(): NativeState
     release(): void

@@ -92,6 +92,12 @@ async function execute({ op, values = {}, study, tool, part, solved, maxSamples,
       const hasMechanism = !!live
       const mechanism = live && {
         bodies: live.bodies.map((name, i) => ({ name, fixed: live.fixed[i] })),
+        ...(live.quickExhaust && { quickExhaust: {
+          pilot: live.joints[live.quickExhaust.pilot].name,
+          cylinder: live.joints[live.quickExhaust.cylinder].name,
+          supply: live.quickExhaust.supply,
+          outlet: live.quickExhaust.outlet,
+        }}),
         coils: live.coils.map(({name,method,rate,mass,peakStressPerMetre,yieldStrength}) =>
           ({name,method,rate,mass,peakStressPerMetre,yieldStrength})),
         joints: live.joints.map(link => ({ ...link, a: live.bodies[link.a], b: live.bodies[link.b] })),

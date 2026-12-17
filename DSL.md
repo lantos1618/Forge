@@ -84,6 +84,23 @@ The optional `base` is the centre of the closed end in initial world mm, default
 
 Positive travel expands the chamber. The lower limit must leave a positive gas length. The solver recomputes volume from actual slide position, updates gas energy for volume work and any prescribed heat, and applies the pressure difference times bore area along the slide. Back pressure stays constant. The chamber assumes a perfect seal, uniform ideal gas and constant specific heats. It does not infer a pressure boundary from the mesh or resolve ports, chemical kinetics or spatial flow.
 
+### Pilot-operated exhaust
+
+The optional `quickExhaust` property of a mechanism connects two distinct slide objects already declared in `joints`. Give each slide a chamber with the same positive back pressure and heat capacity ratio. Both use ideal air without prescribed heat. The pilot's upper travel limit is zero at the exhaust seat. Negative travel lifts it. Positive cylinder travel increases the working volume.
+
+| Property | Meaning |
+| --- | --- |
+| `pilot`, `cylinder` | References to the two slide objects. |
+| `supply` | Absolute source pressure, at least the back pressure. |
+| `inletBore`, `ventBore`, `exhaustBore` | Port diameters in mm. Lift and the exhaust diameter set the open curtain area. |
+| `maxLipGap`, `lipStiffness` | Maximum opening in mm and effective stiffness in N/m. Pilot overpressure opens the one-way lip. |
+| `discharge` | Dimensionless flow coefficient greater than zero and at most one. |
+| `deadVolume` | Optional additional working volume in mm³ at zero lift. Shuttle displacement changes this volume. |
+| `passages` | Optional visual extensions of the cylinder pressure. Each has a `base` in mm, an `axis` perpendicular to the slice normal, `length` and `radius` in mm. Use `innerRadius` for an annulus or `square` to make the radius a half-width. Set `followPilot` to move the near end with the shuttle. Include the volume separately in `deadVolume`. |
+| `outlet` | Optional external jet on a fixed housing. Set world `origin` in mm, outgoing `axis`, dimensionless radial `spread` per unit distance and `range` in mm. Ordinary scene solids intercept outgoing parcels through their collision shapes. |
+
+The chamber solver uses specified connections and uniform pressures. It does not discover a fluid domain from solid boundaries. A parcel stops at its first impact. External obstruction does not feed pressure back into the valve.
+
 ### Interactive state
 
 Read `engine.mechanism` again after editing a dimension. Rebuilding starts the new assembly at its design pose.
@@ -92,6 +109,7 @@ Read `engine.mechanism` again after editing a dimension. Rebuilding starts the n
 | --- | --- |
 | `grab(rootName, [x, y, z])` | Apply a bounded, damped pointer force at a current world point in mm on a movable root. |
 | `drag([x, y, z])` | Move the target in world mm. The solver determines the body's response. |
+| `setSupply(boolean)` | Connect the pilot to supply with `true` or to atmosphere with `false`. Switching preserves the mechanical and gas states. Reset starts on supply. |
 | `step(u.ms(dt))` | Advance a positive interval of at most 10 seconds in substeps no longer than 0.25 ms and return the resulting state. |
 | `wireStress(name)` | Current samples with fractional position along the helix and inner and outer von Mises estimates in Pa. |
 | `description.coils` | Wire geometry in mm, mass in kg, stiffness `rate` in N/m and stress coefficients in Pa/m. |
@@ -101,6 +119,8 @@ Read `engine.mechanism` again after editing a dimension. Rebuilding starts the n
 - `bodies[name]` maps design-world points to current-world points using quaternion `rotation` in [w, x, y, z] order, then `translation` in metres. `velocity` is centre-of-mass velocity in m/s and `angularVelocity` is in rad/s.
 - `joints[name]` reports `position` and `speed` in radians and rad/s for hinges or metres and m/s for slides. `springForce` is signed in N and includes mounted coils projected onto the shared slide. Flexure joints expose `springTorque` in N·m and absolute outer-fibre `stress` and `peakStress` in Pa. Gas slides expose `pressure` in Pa, `temperature` in K, `volume` in m³, signed `gasForce` in N and cumulative `heatAdded` in J.
 - `coils[name]` reports `span` and `compression` in metres, elastic `force` in N, current `stress` and running `peakStress` in Pa, and `bound` at solid height. Peaks include intermediate solver steps and clear on reset.
+- `quickExhaust` reports `supplying`, `lipGap` in metres, `pilotMass` and `cylinderMass` in kg. `inletFlow`, `ventFlow`, `transferFlow` and `exhaustFlow` are average kg/s over the last step or instantaneous rates immediately after switching. Positive transfer runs from pilot to cylinder. `peakVentFlow` and `peakExhaustFlow` retain the highest outward substep rates since switching.
+- `jet` reports `packets` with world positions in metres, velocities in m/s and masses in kg. Cumulative `emittedMass`, `hitMass` and `escapedMass` are in kg. `hitImpulse` sums normal impulse magnitudes on intercepted surfaces in N·s since reset.
 - `contacts` records the first encounter per solid pair during the last step, including brief impacts. Each entry gives assembly paths `a` and `b`, a world `point` in metres, a unit `normal` from A to B and signed penetration `depth` in metres. Small negative depths within 2 µm count as touching.
 
 The desktop and [agent protocol](ts/AGENTS_API.md) use the same native solver. The current world supports up to 128 root bodies. Interactive solids remain rigid.

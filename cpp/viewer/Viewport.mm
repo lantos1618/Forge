@@ -20,8 +20,8 @@ constexpr float noStress = -1;
 constexpr NSUInteger stressBufferIndex = 3;
 // Keep the sweep and triangulation in step with the manufacturing mesh.
 constexpr unsigned ringsPerTurn = 48, tubeSides = 16, verticesPerQuad = 6;
-constexpr unsigned boreSectors = 128;
-constexpr unsigned pressureVertices = boreSectors * (verticesPerQuad + 2*triangleSize);
+constexpr unsigned boreSectors = 128, portSides = 4;
+constexpr unsigned outerWallAndCaps = 3;
 constexpr float turnRadians = 2*std::numbers::pi_v<float>;
 constexpr float minSpan = 1e-6f, verticalThreshold = 0.9f;
 constexpr V3 poleZ{0,0,1}, poleY{0,1,0};
@@ -34,6 +34,7 @@ NSString *const background = @"background", *const paper = @"paper", *const colo
 NSString *const surface = @"surface", *const outlineFn = @"outline", *const shadowFn = @"shadow";
 NSString *const coilFn = @"coil", *const mechanismKey = @"mechanism";
 NSString *const chamberFn = @"chamber", *const pressureFn = @"pressure";
+NSString *const packetFn = @"packet", *const streakFn = @"streak";
 NSString *const bodiesKey = @"bodies", *const fixedKey = @"fixed", *const coilsKey = @"coils";
 NSString *const travelKey = @"travel";
 NSString *const firstBodyKey = @"a", *const secondBodyKey = @"b";
@@ -61,6 +62,22 @@ struct Part {
 };
 struct Uniforms { Matrix clip, world; V4 viewport; Matrix model; };
 struct PressureDisplay { unsigned sectors; float fraction; };
+constexpr float joinToleranceMM=1.e-3f;
+
+// A square passage meets the tangent of a round wall at its centreline.
+// Away from the centre the cut intersects that wall farther out. Match
+// each trimmed end to the corresponding chord in the neighbouring bore.
+float portExtension(const std::vector<PressureField>& fields,V3 end,V3 direction,float offset) {
+    for (const auto& bore:fields) {
+        if (bore.square || std::abs(offset)>bore.radius) continue;
+        const auto centre=end+direction*bore.radius;
+        const auto height=simd_dot(centre-bore.base,bore.axis);
+        if (height<0 || height>bore.length) continue;
+        if (simd_distance(centre,bore.base+bore.axis*height)<joinToleranceMM)
+            return bore.radius-std::sqrt(std::max(0.f,bore.radius*bore.radius-offset*offset));
+    }
+    return 0;
+}
 struct Coil {
     V4 startRadius, endWire, axisSpan, radial, paint;
     simd_uint4 detail;
@@ -292,9 +309,10 @@ NSPoint cursor(NSView *view, NSEvent *event) {
     std::vector<float> _bodyStress;
     std::vector<Spring> _springs;
     std::vector<PressureField> _fields;
+    id<MTLBuffer> _jetSamples;
     id<MTLCommandQueue> _queue;
-    id<MTLRenderPipelineState> _ground, _solid, _line, _shadow, _coil, _pressure;
-    id<MTLDepthStencilState> _depth;
+    id<MTLRenderPipelineState> _ground, _solid, _line, _shadow, _coil, _pressure, _jet;
+    id<MTLDepthStencilState> _depth, _readOnlyDepth;
     Axes *_axes;
     NSPoint _dragStart, _previous;
     BOOL _dragged, _recording;
@@ -339,11 +357,13 @@ NSPoint cursor(NSView *view, NSEvent *event) {
     };
     if (!(_ground=pipeline(background,paper)) || !(_solid=pipeline(surface,colorize)) || !(_coil=pipeline(coilFn,colorize)) ||
         !(_line=pipeline(outlineFn,colorize)) || !(_shadow=pipeline(shadowFn,colorize)) ||
-        !(_pressure=pipeline(chamberFn,pressureFn,true))) return nil;
+        !(_pressure=pipeline(chamberFn,pressureFn,true)) || !(_jet=pipeline(packetFn,streakFn,true))) return nil;
     auto descriptor=[MTLDepthStencilDescriptor new];
     descriptor.depthCompareFunction=MTLCompareFunctionLessEqual;
     descriptor.depthWriteEnabled=YES;
     _depth=[device newDepthStencilStateWithDescriptor:descriptor];
+    descriptor.depthWriteEnabled=NO;
+    _readOnlyDepth=[device newDepthStencilStateWithDescriptor:descriptor];
     _selection=NSNotFound;
     _grabIndex=NSNotFound;
     _showGrid=_showEdges=YES;
@@ -362,6 +382,7 @@ NSPoint cursor(NSView *view, NSEvent *event) {
     _poses.bodies.assign(_recording?1:bodies.count,matrix_identity_float4x4);
     _bodyStress.clear();
     _fields.clear();
+    _jetSamples=nil;
     _springs.clear();
     NSMutableDictionary *coils=[NSMutableDictionary dictionary];
     for (NSDictionary *spec in mechanism[coilsKey]) if (spec[nameKey]) coils[spec[nameKey]]=spec;
@@ -426,6 +447,13 @@ NSPoint cursor(NSView *view, NSEvent *event) {
 }
 - (void)applyPressure:(const std::vector<PressureField>&)fields {
     _fields=fields;
+    if (_pressureMode!=PressureMode::Off) self.needsDisplay=YES;
+}
+- (void)applyJet:(const std::vector<JetSample>&)samples {
+    if (samples.empty() && !_jetSamples) return;
+    // An in-flight draw keeps its own immutable snapshot until the GPU finishes.
+    _jetSamples=samples.empty() ? nil : [self.device newBufferWithBytes:samples.data()
+        length:samples.size()*sizeof(JetSample) options:MTLResourceStorageModeShared];
     if (_pressureMode!=PressureMode::Off) self.needsDisplay=YES;
 }
 - (void)updateCoils {
@@ -559,25 +587,53 @@ NSPoint cursor(NSView *view, NSEvent *event) {
     // The chamber data never enters the CAD mesh, fit or picking paths.
     if (_pressureMode!=PressureMode::Off && !_fields.empty()) {
         const bool volume=_pressureMode==PressureMode::Volume;
-        const PressureDisplay display{volume ? boreSectors : 0, _sliceFraction};
         if (volume) {
             auto depth=[&](const PressureField &f) {
                 return _camera.project(f.base+f.axis*(f.length*0.5f)).z;
             };
             std::sort(_fields.begin(),_fields.end(),[&](const auto &a,const auto &b){ return depth(a)>depth(b); });
-            // Each ray through this convex volume needs just the entry surface.
+            // Shade each gas entry once. A ray through an annulus can
+            // encounter two entries, so draw the inner wall first.
             [encoder setFrontFacingWinding:MTLWindingCounterClockwise];
             [encoder setCullMode:MTLCullModeBack];
         }
         [encoder setRenderPipelineState:_pressure];
         [encoder setVertexBytes:&u length:sizeof u atIndex:1];
-        [encoder setVertexBytes:&display length:sizeof display atIndex:2];
-        for (const auto &field:_fields) {
-            if (!(field.radius>0 && field.length>0)) continue;
+        for (auto field:_fields) {
+            if (!(field.radius>field.innerRadius && field.innerRadius>=0 && field.length>0)) continue;
+            const float scale=field.sliceRadius>0 ? field.sliceRadius : field.radius;
+            const float offset=_sliceFraction*scale;
+            if (!volume && std::abs(offset)>field.radius) continue;
+            if (!volume && field.square) {
+                const auto start=portExtension(_fields,field.base,-field.axis,offset);
+                const auto end=portExtension(_fields,field.base+field.axis*field.length,field.axis,offset);
+                field.base-=start*field.axis;
+                field.length+=start+end;
+            }
+            const unsigned sides=field.square ? portSides : boreSectors;
+            const unsigned bands=outerWallAndCaps+unsigned(field.innerRadius>0);
+            const PressureDisplay display{volume ? sides : 0, offset/field.radius};
+            [encoder setVertexBytes:&display length:sizeof display atIndex:2];
             [encoder setVertexBytes:&field length:sizeof field atIndex:0];
             [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0
-                        vertexCount:volume ? pressureVertices : verticesPerQuad];
+                        vertexCount:verticesPerQuad*(volume ? sides*bands : 1)];
         }
+    }
+    if (_pressureMode!=PressureMode::Off && _jetSamples) {
+        V4 plane{};
+        if (_pressureMode==PressureMode::Slice && !_fields.empty()) {
+            const auto &field=_fields.front();
+            const float scale=field.sliceRadius>0 ? field.sliceRadius : field.radius;
+            plane=simd_make_float4(field.normal,-simd_dot(field.normal,field.base)-_sliceFraction*scale);
+        }
+        [encoder setRenderPipelineState:_jet];
+        [encoder setDepthStencilState:_readOnlyDepth];
+        [encoder setCullMode:MTLCullModeNone];
+        [encoder setVertexBuffer:_jetSamples offset:0 atIndex:0];
+        [encoder setVertexBytes:&u length:sizeof u atIndex:1];
+        [encoder setVertexBytes:&plane length:sizeof plane atIndex:2];
+        [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:verticesPerQuad
+                 instanceCount:_jetSamples.length/sizeof(JetSample)];
     }
     [encoder endEncoding];
     [cmd presentDrawable:self.currentDrawable];

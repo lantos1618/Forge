@@ -2,6 +2,8 @@
 #include "cad/assembly.hpp"
 #include "cad/coil.hpp"
 #include "cad/chamber.hpp"
+#include "cad/qev.hpp"
+#include "cad/jet.hpp"
 #include <optional>
 #include <memory>
 
@@ -37,6 +39,8 @@ struct Config {
     Vec3 gravity{};
     std::vector<Link> joints;
     std::vector<CompressionSpring> coils;
+    std::optional<qev::Spec> quickExhaust{};
+    std::optional<jet::Outlet> outlet{};
 };
 
 struct BodyState {
@@ -59,11 +63,19 @@ struct CoilState {
     double span{}, compression{}, force{}, stress{}, peakStress{};
     bool bound{};
 };
+struct ValveState {
+    bool supplying{};
+    double inletFlow{}, ventFlow{}, transferFlow{}, exhaustFlow{}; // kg/s
+    double lipGap{}, pilotMass{}, cylinderMass{}; // m, kg, kg
+    double peakVentFlow{}, peakExhaustFlow{}; // kg/s since pilot selector changed
+};
 struct State {
     std::vector<BodyState> bodies;
     std::vector<JointState> joints;
     std::vector<Contact> contacts;
     std::vector<CoilState> coils;
+    std::optional<ValveState> quickExhaust{};
+    std::optional<jet::State> jet{};
 };
 
 class System {
@@ -76,6 +88,7 @@ public:
     void drag(Vec3 world);
     void release();
     void reset();
+    void setSupply(bool supplying);
     const State& step(double seconds);
     const State& state() const;
     const coil::Result& coilProperties(std::size_t index) const;

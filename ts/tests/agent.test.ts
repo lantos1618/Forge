@@ -13,6 +13,10 @@ const CLI = fileURLToPath(new URL("../agent.ts", import.meta.url))
 const MODEL = new URL("../examples/enclosure.ts", import.meta.url)
 const BUILDERS = new URL("../src/index.ts", import.meta.url)
 const LEVER = fileURLToPath(new URL("../examples/lever.ts", import.meta.url))
+const QEV = fileURLToPath(new URL("../examples/qev.ts", import.meta.url))
+const FILL_MS = 35, VENT_MS = 4, DRAIN_MS = 26, REFILL_MS = 5, MASS_TOLERANCE_KG = 1e-14
+const VALVE_CYCLE = [{ms:FILL_MS}, {supply:false}, {ms:VENT_MS}, {ms:DRAIN_MS},
+  {supply:true}, {ms:REFILL_MS}]
 const GRAB = { grab: { body:"lever", point:[0,90,30] } }, DRAG = { drag:[60,70,30] }, RELEASE = { release:true }
 const HOLD_MS = 600, RETURN_MS = 300, SAMPLE_MS = 5, RETURN_TOLERANCE_M = 1e-5
 const FREE_MOVE = [{grab:{body:"cube",point:[0,0,25]}},{drag:[0,0,8]},{ms:200}]
@@ -168,6 +172,42 @@ test("agent samples native lever contact and spring return, independently for ea
   await finish()
 })
 
+test("agent vents and recharges a live valve, reporting pressure, jet impulse and sheet motion", DEADLINE, async t => {
+  const { send, next, finish, input } = start(t, "--model", QEV, "--jobs", "1")
+  send({ id:"catalog", op:"describe" })
+  send({ id:"invalid", op:"mechanism", actions:[{supply:"false"}, {ms:VENT_MS}] })
+  send({ id:"cycle", op:"mechanism", actions:VALVE_CYCLE })
+  input.end()
+  const catalog = await next()
+  assert.ok(catalog.ok, catalog.error)
+  const valve = catalog.result.mechanism.quickExhaust
+  assert.equal(valve.pilot,"pilot")
+  assert.equal(valve.cylinder,"cylinder")
+  assert.ok(valve.outlet.range > 0)
+  const invalid = await next()
+  assert.equal(invalid.ok, false)
+  assert.match(invalid.error, /boolean/)
+  const cycle = await next()
+  assert.ok(cycle.ok, cycle.error)
+  const { samples } = cycle.result
+  const charged = samples[FILL_MS/SAMPLE_MS], vented = samples[FILL_MS/SAMPLE_MS+1]
+  const returned = samples.at(-2), refill = samples.at(-1)
+  assert.equal(charged.quickExhaust.supplying, true)
+  assert.ok(charged.joints.cylinder.pressure > samples[0].joints.cylinder.pressure)
+  assert.equal(vented.quickExhaust.supplying, false)
+  assert.ok(vented.joints.pilot.pressure < charged.joints.pilot.pressure)
+  assert.ok(vented.quickExhaust.exhaustFlow > 0 && vented.quickExhaust.peakVentFlow > 0)
+  const jet = vented.jet
+  assert.ok(jet.hitMass > 0 && jet.hitImpulse > 0)
+  assert.ok(Math.abs(jet.emittedMass-jet.hitMass-jet.escapedMass-jet.inFlightMass) < MASS_TOLERANCE_KG)
+  assert.ok(Number.isSafeInteger(jet.packetCount) && !("packets" in jet))
+  assert.ok(vented.bodies.sheet.translation[Z] > charged.bodies.sheet.translation[Z])
+  assert.ok(returned.joints.cylinder.position < charged.joints.cylinder.position)
+  assert.equal(refill.quickExhaust.supplying, true)
+  assert.ok(refill.quickExhaust.inletFlow > 0 && refill.joints.pilot.pressure > returned.joints.pilot.pressure)
+  await finish()
+})
+
 test("two workers discover a Z collision or pass freely from geometry alone", DEADLINE, async t => {
   const dir = await mkdtemp(join(tmpdir(), "forge-contact-"))
   t.after(() => rm(dir, { recursive: true, force: true }))
@@ -207,6 +247,7 @@ test("agent rejects malformed or excessive gestures and preserves the next reque
   const { send, next, finish, input } = start(t, "--model", LEVER, "--jobs", "1")
   const wait = { ms: 1 }
   const invalid = [
+    [{supply:false}, wait],
     undefined, {}, [], [null], [GRAB], [DRAG, wait], [RELEASE, wait], [GRAB, GRAB, wait],
     [GRAB, { release: false }, wait], [{ grab: [0,90] }, wait],
     [{ grab: {body:"frame",point:[0,0,0]} }, wait], [{ grab: {body:"missing",point:[0,0,0]} }, wait],

@@ -4,6 +4,7 @@
 
 namespace {
 constexpr CGFloat rowHeight=30, inset=10, baseX=21, indent=18, minText=48;
+constexpr NSUInteger largeBranch=8;
 constexpr CGFloat glyphOffset=18, labelOffset=33, countWidth=40, iconBox=18;
 constexpr CGFloat eyeInset=18, eyeSize=28, radius=6, branchGap=8, leafGap=12;
 constexpr CGFloat fontSize=12, countSize=11, arrowSize=10, glyphSize=13, eyePointSize=14;
@@ -175,6 +176,8 @@ NSImage *symbol(NSString *name, CGFloat size) {
         }
         NSInteger tag=0;
         for (AssemblyRow *row in _rows) {
+            // Leave room for the controls and moving parts in large assemblies.
+            if (row.indices.count>largeBranch) row.expanded=NO;
             [row configure:self tag:tag++];
             [self addSubview:row];
         }

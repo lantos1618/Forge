@@ -30,6 +30,8 @@ NSString *const name=@"Forge", *const title=@"Forge   /   %@", *const demo=@"ts/
 NSString *const enclosure=@"ts/examples/enclosure.ts", *const leverTitle=@"Lever", *const enclosureTitle=@"Enclosure";
 NSString *const flexure=@"ts/examples/flexure.ts", *const flexureTitle=@"Flexure", *const bending=@"Bend stress";
 NSString *const pneumatic=@"ts/examples/pneumatic.ts", *const pneumaticTitle=@"Air piston";
+NSString *const valve=@"ts/examples/qev.ts", *const valveTitle=@"Quick exhaust valve";
+NSString *const supplyKey=@"s", *const ventKey=@"v";
 NSString *const heated=@"ts/examples/power-stroke.ts", *const heatedTitle=@"Power stroke (heat input)";
 NSString *const waveTitle=@"Reactive wave benchmark…";
 NSString *const code=@"Code", *const editSource=@"Edit model source   ⌘E";
@@ -179,8 +181,8 @@ NSString *readable(NSString *key) {
     [document addItemWithTitle:refresh action:@selector(reload:) keyEquivalent:reloadKey].target=self;
     [document addItem:NSMenuItem.separatorItem];
     NSDictionary *examples=@{demo:leverTitle,flexure:flexureTitle,enclosure:enclosureTitle,
-        pneumatic:pneumaticTitle,heated:heatedTitle};
-    for (NSString *path in @[demo,flexure,pneumatic,heated,enclosure]) {
+        pneumatic:pneumaticTitle,valve:valveTitle,heated:heatedTitle};
+    for (NSString *path in @[demo,flexure,pneumatic,valve,heated,enclosure]) {
         auto example=[document addItemWithTitle:examples[path]
                                          action:@selector(example:) keyEquivalent:emptyString];
         example.target=self;
@@ -363,6 +365,8 @@ NSString *readable(NSString *key) {
     auto k=e.charactersIgnoringModifiers.lowercaseString;
     if (e.keyCode==53) { [_view cancelGrab]; _view.selection=NSNotFound; [self refreshSelection]; }
     else if ([k isEqual:reloadKey] && _interaction.active) [_interaction reset:nil];
+    else if (_interaction.hasValve && ([k isEqual:supplyKey] || [k isEqual:ventKey]))
+        [_interaction setSupply:[k isEqual:supplyKey]];
     else if ([k isEqual:fitKey]) [_view fitSelection:YES];
     else if ([k isEqual:gridKey]) [self toggleGrid:nil];
     else if ([k isEqual:edgeKey]) [self toggleEdges:nil];

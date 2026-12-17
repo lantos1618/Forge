@@ -9,6 +9,8 @@
 - (void)reset:(id)sender;
 - (NSArray *)pose;
 @property(nonatomic,readonly) BOOL active;
+@property(nonatomic,readonly) BOOL hasValve;
+- (void)setSupply:(BOOL)supplying;
 @property(nonatomic,readonly) BOOL hasStress;
 @property(nonatomic,weak) NSTextField *wireReadout;
 @property(nonatomic,strong) PressureBar *pressureBar;

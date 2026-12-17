@@ -15,6 +15,14 @@ constexpr double mmPerMetre=1000, degreesPerRad=180/std::numbers::pi;
 constexpr double paPerMPa=1.e6;
 constexpr double msPerSecond=1.e3;
 NSString *const playbackKey=@"timeScale";
+NSString *const valveKey=@"quickExhaust", *const passagesKey=@"passages";
+NSString *const travelPair=@"Lift %.2f mm     Ram %.2f mm";
+constexpr double quietFlow=1.e-6; // one mg/s
+constexpr double halfDisplayUnitMM=0.005;
+double travelMM(double position) {
+    const double mm=position*mmPerMetre;
+    return std::abs(mm)<halfDisplayUnitMM ? 0 : mm;
+}
 NSString *const timeFormat=@"%.1f ms  ·  %g×";
 constexpr double tickInterval=1.0/120, maxCatchUp=0.1;
 constexpr double quietAngularSpeed=0.001, quietSpeed=2e-5, quietDuration=0.06;
@@ -49,6 +57,7 @@ cad::Vec3 metres(simd_float3 point) {
     double _last, _quiet, _scale, _simulated, _heatEnd;
     BOOL _held;
     BOOL _hasFlexures;
+    std::size_t _pilotIndex, _cylinderIndex;
 }
 
 - (instancetype)initWithViewport:(Viewport *)view readout:(NSTextField *)label {
@@ -62,6 +71,18 @@ cad::Vec3 metres(simd_float3 point) {
     return self;
 }
 - (BOOL)active { return _system!=nullptr; }
+- (BOOL)hasValve { return _system && _system->state().quickExhaust.has_value(); }
+- (void)setSupply:(BOOL)supplying {
+    if (!self.hasValve) return;
+    try {
+        _system->setSupply(supplying);
+        [self drawState];
+        [self start];
+    } catch (const std::exception &e) {
+        [self stop];
+        _label.stringValue=[NSString stringWithUTF8String:e.what()];
+    }
+}
 - (BOOL)hasStress { return _hasFlexures || _coils.count; }
 
 - (NSArray *)pose {
@@ -134,17 +155,31 @@ cad::Vec3 metres(simd_float3 point) {
         self.wireReadout.toolTip=[lines componentsJoinedByString:lineBreak];
     }
     [_view applyTransforms:transforms];
+    if (state.jet) {
+        std::vector<JetSample> air;
+        air.reserve(state.jet->packets.size());
+        for (const auto& packet:state.jet->packets) {
+            const auto p=packet.position*mmPerMetre, v=packet.velocity;
+            air.push_back({{float(p.x),float(p.y),float(p.z)},
+                           {float(v.x),float(v.y),float(v.z)},float(packet.mass)});
+        }
+        [_view applyJet:air];
+    }
     [self.pressureBar update:state poses:transforms];
     for (const auto& c:state.contacts) {
         NSArray *a=_children[c.a][c.childA], *b=_children[c.b][c.childB];
         auto pair=[NSString stringWithFormat:pairFormat,a.lastObject,b.lastObject];
-        if (!details.count) [summary insertObject:pair atIndex:0];
+        if (!details.count && !state.quickExhaust) [summary insertObject:pair atIndex:0];
         [details addObject:pair];
     }
     if (!self.pressureBar.panel.hidden)
         [summary insertObject:[NSString stringWithFormat:timeFormat,_simulated*msPerSecond,_scale] atIndex:0];
     else if (!details.count) [summary insertObject:freeMotion atIndex:0];
+    if (state.quickExhaust) [summary addObject:[NSString stringWithFormat:travelPair,
+        std::max(0.,-state.joints[_pilotIndex].position)*mmPerMetre,
+        travelMM(state.joints[_cylinderIndex].position)]];
     for (NSUInteger i=0;i<state.joints.size();++i) {
+        if (state.quickExhaust && (i==_pilotIndex || i==_cylinderIndex)) continue;
         const auto& j=state.joints[i];
         NSString *type=_joints[i][kind];
         if ([type isEqual:hinge] && !_joints[i][yieldStrength])
@@ -180,6 +215,7 @@ cad::Vec3 metres(simd_float3 point) {
     _coils=nil;
     _hasFlexures=NO;
     [self.pressureBar clear];
+    [_view applyJet:std::vector<JetSample>{}];
     _simulated=_heatEnd=0;
     _label.superview.hidden=!model;
     if (!model) return;
@@ -202,7 +238,13 @@ cad::Vec3 metres(simd_float3 point) {
             throw std::invalid_argument(invalid);
         _scale=model[playbackKey]?[model[playbackKey] doubleValue]:1;
         if (!(_scale>0 && _scale<=1)) throw std::invalid_argument(invalid);
-        [self.pressureBar load:config joints:_joints];
+        if (const auto& q=config.quickExhaust) {
+            _pilotIndex=q->pilot;
+            _cylinderIndex=q->cylinder;
+            __weak Interaction *owner=self;
+            self.pressureBar.selectSupply=^(BOOL supplying){ [owner setSupply:supplying]; };
+        }
+        [self.pressureBar load:config joints:_joints passages:model[valveKey][passagesKey]];
         for (auto& link:config.joints) if (link.chamber) {
             if (link.chamber->heatJ>0) _heatEnd=std::max(_heatEnd,link.chamber->heatDuration);
         }
@@ -256,6 +298,10 @@ cad::Vec3 metres(simd_float3 point) {
         _simulated+=elapsed;
         [self drawState];
         bool quiet=!_held && _simulated>=_heatEnd;
+        if (s.jet && !s.jet->packets.empty()) quiet=false;
+        if (const auto& q=s.quickExhaust)
+            quiet &= std::max({std::abs(q->inletFlow),std::abs(q->transferFlow),
+                std::abs(q->ventFlow),std::abs(q->exhaustFlow)})<quietFlow;
         for (const auto& b:s.bodies)
             quiet &= cad::norm(b.angularVelocity)<quietAngularSpeed && cad::norm(b.velocity)<quietSpeed;
         _quiet=quiet ? _quiet+elapsed : 0;

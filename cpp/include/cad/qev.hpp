@@ -1,0 +1,249 @@
+#pragma once
+#include "cad/chamber.hpp"
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
+#include <limits>
+#include <numbers>
+#include <stdexcept>
+
+namespace cad::qev {
+// Two spatially uniform air volumes and a pressure-actuated one-way lip.
+// SI throughout. The two indices identify the slides in the mechanism.
+struct Spec {
+    std::size_t pilot{}, cylinder{};
+    double supply{}, inletBore{}, ventBore{}, exhaustBore{};
+    double maxLipGap{}, lipStiffness{}, discharge{};
+    double deadVolume{}; // fixed downstream annulus and connecting passages
+};
+
+class Valve {
+    static constexpr double airR=287.05; // J/(kg K)
+    static constexpr double pi=std::numbers::pi;
+    static constexpr double pressureRoundoff=32*std::numeric_limits<double>::epsilon();
+    // Subdivide by acoustic port throughput and fractional piston sweep.
+    static constexpr double maxTurnover=0.1, maxSweep=0.05;
+    static constexpr unsigned substepLimit=1000000;
+    static constexpr auto invalidSpec="Invalid quick exhaust valve geometry, gas, port or discharge coefficient";
+    static constexpr auto invalidStep="Invalid quick exhaust valve travel or time step";
+    static constexpr auto invalidState="Quick exhaust valve state outside representable range";
+    static constexpr auto stiffStep="Quick exhaust valve needs a shorter time step";
+
+    Spec spec;
+    chamber::Spec p, c;
+    double pilotArea, ramArea, seatArea, annulus, inletArea, ventArea;
+    double cp, criticalRatio, lift{};
+    static bool positive(double x) { return x>0 && std::isfinite(x); }
+    static double area(double diameter) { return pi*diameter*diameter/4; }
+
+    // At fixed volume, dP/dU = (gamma-1)/V. The ideal reservoirs have
+    // infinite capacity and zero sensitivity to the exchanged energy.
+    struct Cell {
+        double pressure, temperature, mass{}, sensitivity{};
+    };
+    Cell sweep(Cell gas,double volume) const {
+        const double sensitivity=(p.gamma-1)/volume;
+        if (sensitivity!=gas.sensitivity) {
+            // Exact -P dV work at constant mass between flow updates.
+            const double ratio=sensitivity/gas.sensitivity;
+            const double thermal=std::pow(ratio,p.gamma-1);
+            gas.temperature*=thermal;
+            gas.pressure*=thermal*ratio;
+            gas.sensitivity=sensitivity;
+        }
+        return gas;
+    }
+    double gap(double dp) const {
+        return std::clamp(dp*annulus/spec.lipStiffness,0.,spec.maxLipGap);
+    }
+    double curtain(double opening) const {
+        return std::min(seatArea,pi*spec.exhaustBore*opening);
+    }
+    double lipArea(double dp) const {
+        return std::min(annulus,pi*p.bore*gap(dp));
+    }
+
+    // Isentropic nozzle between stagnation states. Clamping the pressure
+    // ratio at the sonic throat leaves the mass flux choked below it.
+    double rate(double high,double low,double temperature,double port) const {
+        const double ratio=std::max(criticalRatio,low/high);
+        const double velocity=std::sqrt(2*cp*temperature*(1-std::pow(ratio,(p.gamma-1)/p.gamma)));
+        const double density=high/(airR*temperature)*std::pow(ratio,1/p.gamma);
+        return spec.discharge*port*density*velocity;
+    }
+
+    enum class Path { Port, Lip };
+    struct Discharge { double mass{}, momentum{}; };
+    // Return transferred kg, or the instantaneous kg/s for a zero-time probe.
+    // Use energy as the common transfer coordinate. Its equilibrium bound
+    // prevents the square-root pressure law from overshooting and chattering.
+    double exchange(Cell &a,Cell &b,double port,double dt,Path path=Path::Port,
+                    Discharge *exit=nullptr) const {
+        const double dp=a.pressure-b.pressure;
+        // Reverse flow consumes ambient gas and never creates a jet.
+        if (dp<0 && path==Path::Port) return -exchange(b,a,port,dt);
+        if (dp<=pressureRoundoff*a.pressure) return 0;
+        if (path==Path::Lip) port=lipArea(dp);
+        if (!port) return 0;
+        const double flow=rate(a.pressure,b.pressure,a.temperature,port);
+        if (!dt) return flow;
+        const double equal=dp/(a.sensitivity+b.sensitivity);
+        // Midpoint evaluation updates both the driving pressure and the
+        // compliant lip area before committing the transfer.
+        const double half=std::min(equal,dt*flow*cp*a.temperature)/2;
+        const double high=a.pressure-half*a.sensitivity;
+        const double low=b.pressure+half*b.sensitivity;
+        const double temp=a.temperature*std::pow(high/a.pressure,(p.gamma-1)/p.gamma);
+        if (path==Path::Lip) port=lipArea(high-low);
+        const double energy=std::min(equal,dt*rate(high,low,temp,port)*cp*temp);
+
+        // Outflow carries stagnation enthalpy. Integrating dU = Cp T dm
+        // gives U/U0 = (m/m0)^gamma in a finite, adiabatic donor.
+        double mass=energy/(cp*a.temperature);
+        if (a.sensitivity>0) {
+            const double fraction=energy*a.sensitivity/a.pressure;
+            mass=-a.mass*std::expm1(std::log1p(-fraction)/p.gamma);
+        }
+        if (exit && mass>0) {
+            // During this fixed-volume discharge the donor stays on one
+            // isentrope, so each kg has the same enthalpy when expanded to
+            // ambient. Only the remainder can become free-jet kinetic energy.
+            const double enthalpy=cp*a.temperature*std::pow(b.pressure/a.pressure,(p.gamma-1)/p.gamma);
+            const double kinetic=std::max(0.,energy-mass*enthalpy);
+            exit->mass+=mass;
+            exit->momentum+=std::sqrt(2*mass*kinetic);
+        }
+        auto add=[&](Cell &gas,double sign) {
+            if (!gas.sensitivity) return;
+            gas.mass+=sign*mass;
+            gas.pressure+=sign*energy*gas.sensitivity;
+            gas.temperature=(gas.pressure/gas.sensitivity)*(p.gamma-1)/(airR*gas.mass);
+            if (!positive(gas.mass) || !positive(gas.temperature) || !positive(gas.pressure))
+                throw std::invalid_argument(invalidState);
+        };
+        add(a,-1);
+        add(b,1);
+        return mass;
+    }
+
+    unsigned intervals(double nextPilot,double nextCylinder,double nextLift,double dt,bool supplying) const {
+        const double minPilot=std::min(pilot.volume,nextPilot);
+        const double minCylinder=std::min(cylinder.volume,nextCylinder);
+        const double swept=std::max(std::abs(nextPilot-pilot.volume)/minPilot,
+                                    std::abs(nextCylinder-cylinder.volume)/minCylinder);
+        const double speed=std::sqrt(p.gamma*airR*std::max({pilot.temperature,cylinder.temperature,
+                                                           p.temperature,c.temperature}));
+        const double lip=std::min(annulus,pi*p.bore*spec.maxLipGap);
+        const double pilotPorts=lip+(supplying ? inletArea : ventArea);
+        const double cylinderPorts=lip+curtain(std::max(lift,nextLift));
+        const double turnover=dt*speed*spec.discharge*std::max(pilotPorts/minPilot,cylinderPorts/minCylinder);
+        const double count=std::ceil(std::max({1.,swept/maxSweep,turnover/maxTurnover}));
+        if (!(count<=substepLimit)) throw std::invalid_argument(stiffStep);
+        return static_cast<unsigned>(count);
+    }
+
+public:
+    // The Gas objects expose the same measurements as a closed slide. Only
+    // Valve::advance updates them. Positive fluxes run supply -> pilot,
+    // pilot -> ambient, pilot -> cylinder, and cylinder -> ambient.
+    chamber::Gas pilot, cylinder;
+    double inletFlow{}, ventFlow{}, transferFlow{}, exhaustFlow{}; // mean kg/s (instantaneous if dt=0)
+    double lipGap{}, pilotMass{}, cylinderMass{}; // m, kg, kg
+    double outgoingMass{}, exhaustSpeed{}; // outward kg and mass-weighted ideal jet m/s
+
+    Valve(Spec s,chamber::Spec pilotGas,chamber::Spec cylinderGas)
+        :spec(s), p(pilotGas), c(cylinderGas), pilotArea(area(p.bore)), ramArea(area(c.bore)),
+         seatArea(area(s.exhaustBore)), annulus(pilotArea-seatArea),
+         inletArea(area(s.inletBore)), ventArea(area(s.ventBore)), pilot(p), cylinder(c) {
+        if (s.pilot==s.cylinder || !positive(s.supply) || !positive(s.inletBore) ||
+            !positive(s.ventBore) || !positive(s.exhaustBore) || !positive(annulus) ||
+            !positive(s.maxLipGap) || s.maxLipGap>=p.bore/2 || !positive(s.lipStiffness) ||
+            !positive(s.discharge) || s.discharge>1 || !(s.deadVolume>=0 && std::isfinite(s.deadVolume)) ||
+            !positive(inletArea) || !positive(ventArea) || !positive(seatArea) ||
+            !positive(p.backPressure) || p.backPressure!=c.backPressure || p.gamma!=c.gamma ||
+            p.heatJ || c.heatJ)
+            throw std::invalid_argument(invalidSpec);
+        cp=airR*p.gamma/(p.gamma-1);
+        criticalRatio=std::pow(2/(p.gamma+1),p.gamma/(p.gamma-1));
+        cylinder.volume+=s.deadVolume;
+        pilotMass=p.pressure*pilot.volume/(airR*p.temperature);
+        cylinderMass=c.pressure*cylinder.volume/(airR*c.temperature);
+        if (!positive(cp) || !positive(criticalRatio) || !positive(pilotMass) || !positive(cylinderMass))
+            throw std::invalid_argument(invalidSpec);
+        advance(0,0,0,false);
+    }
+
+    // Absolute displacements from the seated design pose. The mechanism
+    // supplies the stroke limits. Negative pilot travel opens the exhaust.
+    void advance(double pilotTravel,double ramTravel,double dt,bool supplying) {
+        if (!std::isfinite(pilotTravel) || !(dt>=0 && std::isfinite(dt)))
+            throw std::invalid_argument(invalidStep);
+        const double nextLift=std::max(0.,-pilotTravel);
+        const double nextPilot=pilotArea*(p.initialLength-nextLift);
+        const double length=c.initialLength+ramTravel;
+        const double nextCylinder=ramArea*length+spec.deadVolume+annulus*nextLift;
+        if (!positive(length) || !positive(nextPilot) || !positive(nextCylinder))
+            throw std::invalid_argument(invalidStep);
+        Cell a{pilot.pressure,pilot.temperature,pilotMass,(p.gamma-1)/pilot.volume};
+        Cell b{cylinder.pressure,cylinder.temperature,cylinderMass,(p.gamma-1)/cylinder.volume};
+        // Reservoir temperatures are their respective initial gas temperatures.
+        Cell feed{spec.supply,p.temperature}, ambient{p.backPressure,c.temperature};
+        const unsigned count=dt ? intervals(nextPilot,nextCylinder,nextLift,dt,supplying) : 1;
+        const double h=dt/count;
+        if (dt>0 && h/2==0) throw std::invalid_argument(invalidStep);
+        double in=0, vent=0, transfer=0, out=0;
+        Discharge exit;
+        for (unsigned i=0;i<count;++i) {
+            const double t=dt ? (i+0.5)/count : 1;
+            a=sweep(a,std::lerp(pilot.volume,nextPilot,t));
+            b=sweep(b,std::lerp(cylinder.volume,nextCylinder,t));
+            const double exhaust=curtain(std::lerp(lift,nextLift,t));
+            auto boundaries=[&] {
+                if (supplying) in+=exchange(feed,a,inletArea,h/2);
+                else vent+=exchange(a,ambient,ventArea,h/2);
+                out+=exchange(b,ambient,exhaust,h/2,Path::Port,&exit);
+            };
+            // Symmetric splitting: half port step, full internal exchange,
+            // half port step. Both volumes see the same transfer.
+            boundaries();
+            transfer+=exchange(a,b,0,h,Path::Lip);
+            if (dt) boundaries();
+        }
+        a=sweep(a,nextPilot);
+        b=sweep(b,nextCylinder);
+        if (!positive(a.pressure) || !positive(b.pressure) ||
+            !positive(a.temperature) || !positive(b.temperature))
+            throw std::invalid_argument(invalidState);
+
+        lift=nextLift;
+        pilot.volume=nextPilot;
+        cylinder.volume=nextCylinder;
+        pilot.pressure=a.pressure;
+        cylinder.pressure=b.pressure;
+        pilot.temperature=a.temperature;
+        cylinder.temperature=b.temperature;
+        pilotMass=a.mass;
+        cylinderMass=b.mass;
+        lipGap=gap(a.pressure-b.pressure);
+        const double duration=dt ? dt : 1;
+        inletFlow=in/duration;
+        ventFlow=vent/duration;
+        transferFlow=transfer/duration;
+        exhaustFlow=out/duration;
+        outgoingMass=exit.mass;
+        exhaustSpeed=exit.mass ? exit.momentum/exit.mass : 0;
+        if (!dt && out>0) {
+            const double ratio=ambient.pressure/b.pressure;
+            exhaustSpeed=std::sqrt(2*cp*b.temperature*(1-std::pow(ratio,(p.gamma-1)/p.gamma)));
+        }
+
+        // Pressure forces are conjugate to the swept volumes above. Only
+        // the seat disk sees ambient pressure on the front of the pilot.
+        pilot.force=(a.pressure-p.backPressure)*pilotArea-(b.pressure-p.backPressure)*annulus;
+        cylinder.force=(b.pressure-c.backPressure)*ramArea;
+        pilot.stiffness=p.gamma*(a.pressure*pilotArea*pilotArea/nextPilot+
+                                 b.pressure*annulus*annulus/nextCylinder);
+        cylinder.stiffness=c.gamma*b.pressure*ramArea*ramArea/nextCylinder;
+    }
+};
+} // namespace cad::qev

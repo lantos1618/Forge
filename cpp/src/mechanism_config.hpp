@@ -10,19 +10,40 @@ inline Config readConfig(std::span<const double> data) {
     constexpr auto invalid="Invalid dynamics settings";
     constexpr std::size_t header=4, width=26, coilWidth=16, maxLinks=1024, maxID=127;
     constexpr std::size_t chamberStart=18;
-    if (data.size()<header || data.size()>header+(width+coilWidth)*maxLinks)
+    // A valve record follows all coils. Its width is distinct modulo coilWidth,
+    // so mechanisms without valves keep their original representation.
+    constexpr std::size_t valveWidth=11, outletWidth=8;
+    constexpr double valveTag=-1;
+    if (data.size()<header || data.size()>header+(width+coilWidth)*maxLinks+valveWidth+outletWidth)
         throw std::invalid_argument(invalid);
     for (double value:data) if (!std::isfinite(value)) throw std::invalid_argument(invalid);
     const auto count=data[header-1];
     if (count<0 || count>maxLinks || count!=std::trunc(count)) throw std::invalid_argument(invalid);
     const auto firstCoil=header+std::size_t(count)*width;
-    if (data.size()<firstCoil || (data.size()-firstCoil)%coilWidth || (data.size()-firstCoil)/coilWidth>maxLinks)
-        throw std::invalid_argument(invalid);
+    if (data.size()<firstCoil) throw std::invalid_argument(invalid);
     auto index=[&](double n) {
         if (n<0 || n>maxID || n!=std::trunc(n)) throw std::invalid_argument(invalid);
         return BodyId(n);
     };
     Config config{{data[0],data[1],data[2]},{},{}};
+    const auto remaining=data.size()-firstCoil;
+    if (remaining>=valveWidth+outletWidth && (remaining-valveWidth-outletWidth)%coilWidth==0) {
+        const auto jet=data.last(outletWidth);
+        config.outlet=cad::jet::Outlet{{jet[0],jet[1],jet[2]},{jet[3],jet[4],jet[5]},jet[6],jet[7]};
+        data=data.first(data.size()-outletWidth);
+    }
+    if ((data.size()-firstCoil)%coilWidth==valveWidth) {
+        const auto v=data.last(valveWidth);
+        const auto jointIndex=[&](double n) {
+            if (n<0 || n>=count || n!=std::trunc(n)) throw std::invalid_argument(invalid);
+            return std::size_t(n);
+        };
+        if (v.front()!=valveTag) throw std::invalid_argument(invalid);
+        config.quickExhaust=qev::Spec{jointIndex(v[1]),jointIndex(v[2]),v[3],v[4],v[5],v[6],v[7],v[8],v[9],v[10]};
+        data=data.first(data.size()-valveWidth);
+    }
+    if ((data.size()-firstCoil)%coilWidth || (data.size()-firstCoil)/coilWidth>maxLinks)
+        throw std::invalid_argument(invalid);
     for (std::size_t i=header;i<firstCoil;i+=width) {
         const auto p=data.subspan(i,width);
         auto kind=index(p[0]);

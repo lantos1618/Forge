@@ -14,6 +14,7 @@
 #include <Jolt/Physics/Constraints/DistanceConstraint.h>
 #include <Jolt/Physics/Constraints/HingeConstraint.h>
 #include <Jolt/Physics/Constraints/SliderConstraint.h>
+#include "jet.hpp"
 #include <algorithm>
 #include <cmath>
 #include <numbers>
@@ -28,6 +29,11 @@ constexpr float scale=100, squaredScale=scale*scale;
 constexpr double maxStep=0.00025, maxFrame=10;
 // Short, thick flexure chains excite higher bending modes than the rigid demo.
 constexpr double maxFlexureStep=0.000125;
+// Resolve the brief lift between the two stops even on long viewer frames.
+constexpr double maxValveStep=50.e-6;
+constexpr auto invalidValve="Quick exhaust needs separate pilot and cylinder slides. Pilot travel opens toward the negative stop";
+constexpr auto noValve="This mechanism has no quick exhaust valve";
+constexpr auto invalidOutlet="An exhaust jet needs a valve on a fixed housing";
 constexpr unsigned maxBodies=128, maxPairs=8192, maxContacts=16384, mutexes=1;
 constexpr unsigned velocityIterations=20, positionIterations=6;
 constexpr float hullTolerance=1e-5f, penetrationSlop=0.0002f, speculativeDistance=0.01f;
@@ -197,6 +203,10 @@ struct System::World {
     std::vector<JPH::TwoBodyConstraint*> constraints;
     std::vector<Wire> wires;
     std::vector<std::optional<chamber::Gas>> chambers;
+    std::optional<qev::Valve> valve;
+    std::optional<jet::Stream> stream;
+    bool supplying=true;
+    double peakVentFlow{}, peakExhaustFlow{};
     double timeLimit=maxStep;
     State state;
     Layers layers;
@@ -239,7 +249,9 @@ struct System::World {
         options.mNumVelocitySteps=velocityIterations;
         options.mNumPositionSteps=positionIterations;
         options.mMinVelocityForRestitution=impactSpeed*scale;
-        options.mUseBodyPairContactCache=false;
+        // Multipart seat faces can span many convex pieces. Reuse resting
+        // manifolds for the small steps of pilot-operated mechanisms.
+        options.mUseBodyPairContactCache=config.quickExhaust.has_value();
         options.mUseManifoldReduction=false;
         options.mAllowSleeping=false;
         physics.SetPhysicsSettings(options);
@@ -264,6 +276,26 @@ struct System::World {
         state.contacts.clear();
     }
     void build() {
+        if (config.outlet && !config.quickExhaust) throw std::invalid_argument(invalidOutlet);
+        if (const auto& v=config.quickExhaust) {
+            if (v->pilot>=config.joints.size() || v->cylinder>=config.joints.size())
+                throw std::invalid_argument(invalidValve);
+            const auto& p=config.joints[v->pilot];
+            const auto& c=config.joints[v->cylinder];
+            if (!p.chamber || !c.chamber || p.kind!=Kind::Slide || c.kind!=Kind::Slide ||
+                p.lower>=0 || p.upper!=0 || p.lower+p.chamber->initialLength<=0 ||
+                c.lower+c.chamber->initialLength<=0)
+                throw std::invalid_argument(invalidValve);
+            valve.emplace(*v,*p.chamber,*c.chamber);
+            if (config.outlet) {
+                if (p.a>=initial.size() || !initial[p.a].fixed) throw std::invalid_argument(invalidOutlet);
+                stream.emplace(*config.outlet,v->exhaustBore);
+            }
+            supplying=true;
+            peakVentFlow=peakExhaustFlow=0;
+            valve->advance(0,0,0,supplying);
+            timeLimit=std::min(timeLimit,maxValveStep);
+        }
         auto& api=physics.GetBodyInterface();
         for (BodyId i=0;i<initial.size();++i) {
             const auto& p=initial[i];
@@ -381,7 +413,11 @@ struct System::World {
             // at the largest volume. Estimate an upper bound on gas stiffness.
             const auto minLength=c.initialLength+l.lower;
             const auto area=gas.volume/c.initialLength;
-            const auto pressure=c.pressure*std::pow(c.initialLength/minLength,c.gamma)
+            const auto& q=config.quickExhaust;
+            const auto i=chambers.size()-1;
+            const bool connected=q && (q->pilot==i || q->cylinder==i);
+            const auto peakCharge=connected?std::max(q->supply,c.pressure):c.pressure;
+            const auto pressure=peakCharge*std::pow(c.initialLength/minLength,c.gamma)
                 +(c.gamma-1)*c.heatJ/(area*minLength)*std::pow((c.initialLength+l.upper)/minLength,c.gamma-1);
             const auto rate=c.gamma*pressure*area/minLength+l.stiffness;
             const auto inverseMass=[](const JPH::Body& body){
@@ -391,6 +427,8 @@ struct System::World {
             if (!std::isfinite(omega)) throw std::invalid_argument(invalidJoint);
             timeLimit=std::min(timeLimit,maxPhaseStep/omega);
             if (timeLimit<minSpringStep) throw std::invalid_argument(stiffSpring);
+            // The open-system energy and mass balance owns connected volumes.
+            if (connected) chambers.back().reset();
         }
         if (elastic && !(l.kind==Kind::Hinge && f.width>0 && f.thickness>0 && f.length>0 &&
               f.youngsModulus>0 && f.rate()>0 && std::isfinite(float(f.rate()*squaredScale))))
@@ -455,12 +493,17 @@ struct System::World {
             return {hinge.GetCurrentAngle(),speed,0};
         }
         const auto& slider=*static_cast<JPH::SliderConstraint*>(constraints[i]);
-        const double position=slider.GetCurrentPosition()/scale;
+        const double position=double(slider.GetCurrentPosition())/scale;
         const auto point=b.GetCenterOfMassPosition();
         const auto speed=axis.Dot(b.GetLinearVelocity()-a.GetPointVelocity(point))/scale;
         const double spring=l.stiffness*(l.rest-position);
         JointState result{position,speed,spring};
-        if (const auto& gas=chambers[i]) {
+        const auto* gas=chambers[i] ? &*chambers[i] : nullptr;
+        if (valve) {
+            if (config.quickExhaust->pilot==i) gas=&valve->pilot;
+            if (config.quickExhaust->cylinder==i) gas=&valve->cylinder;
+        }
+        if (gas) {
             result.pressure=gas->pressure;
             result.temperature=gas->temperature;
             result.volume=gas->volume;
@@ -476,6 +519,10 @@ struct System::World {
     }
 
     void sample() {
+        if (stream) state.jet=stream->state;
+        if (valve) state.quickExhaust=ValveState{supplying,valve->inletFlow,valve->ventFlow,
+            valve->transferFlow,valve->exhaustFlow,valve->lipGap,valve->pilotMass,valve->cylinderMass,
+            peakVentFlow,peakExhaustFlow};
         for (std::size_t i=0;i<bodies.size();++i) {
             const auto& b=*bodies[i];
             auto q=(b.GetRotation()*quat(initial[i].rotation).Conjugated()).Normalized();
@@ -501,9 +548,19 @@ struct System::World {
         if (physics.Update(h,1,&temporary,&jobs)!=JPH::EPhysicsUpdateError::None)
             throw std::runtime_error(capacity);
         // Work follows the constrained displacement, including contact stops.
-        for (std::size_t i=0;i<chambers.size();++i) if (chambers[i]) {
+        const auto travel=[&](std::size_t i) {
             const auto& slider=*static_cast<JPH::SliderConstraint*>(constraints[i]);
-            chambers[i]->advance(slider.GetCurrentPosition()/scale,h);
+            return double(slider.GetCurrentPosition())/scale;
+        };
+        for (std::size_t i=0;i<chambers.size();++i) if (chambers[i])
+            chambers[i]->advance(travel(i),h);
+        if (valve) {
+            const auto& q=*config.quickExhaust;
+            valve->advance(travel(q.pilot),travel(q.cylinder),h,supplying);
+            if (stream) stream->step(physics,bodies,config.joints[q.pilot].a,scale,h,
+                                     valve->outgoingMass,valve->exhaustSpeed);
+            peakVentFlow=std::max(peakVentFlow,valve->ventFlow);
+            peakExhaustFlow=std::max(peakExhaustFlow,valve->exhaustFlow);
         }
     }
 };
@@ -514,6 +571,16 @@ System::System(Assembly assembly, Config config) {
 }
 System::~System()=default;
 void System::reset() { world_->clear(); world_->build(); }
+void System::setSupply(bool supplying) {
+    auto& w=*world_;
+    if (!w.valve) throw std::logic_error(noValve);
+    if (supplying==w.supplying) return;
+    const auto& v=*w.config.quickExhaust;
+    w.valve->advance(w.state.joints[v.pilot].position,w.state.joints[v.cylinder].position,0,supplying);
+    w.supplying=supplying;
+    w.peakVentFlow=w.peakExhaustFlow=0;
+    w.sample();
+}
 const State& System::state() const { return world_->state; }
 const coil::Result& System::coilProperties(std::size_t i) const { return world_->wires.at(i).properties; }
 void System::grab(BodyId id,Vec3 point) {
@@ -535,8 +602,25 @@ const State& System::step(double seconds) {
     // Report encounters over the requested interval, including brief impacts
     // that separate before the final substep.
     world_->state.contacts.clear();
-    for (int i=0;i<count;++i) world_->update(h);
+    // Integrate every substep so an entire vent pulse between two viewer
+    // frames remains measurable. Expose means over this call, in kg/s.
+    ValveState total{};
+    for (int i=0;i<count;++i) {
+        world_->update(h);
+        if (const auto& v=world_->valve) {
+            total.inletFlow+=v->inletFlow*h;
+            total.ventFlow+=v->ventFlow*h;
+            total.exhaustFlow+=v->exhaustFlow*h;
+            total.transferFlow+=v->transferFlow*h;
+        }
+    }
     world_->sample();
+    if (auto& v=world_->state.quickExhaust) {
+        v->inletFlow=total.inletFlow/seconds;
+        v->ventFlow=total.ventFlow/seconds;
+        v->exhaustFlow=total.exhaustFlow/seconds;
+        v->transferFlow=total.transferFlow/seconds;
+    }
     return state();
 }
 } // namespace cad::mechanism

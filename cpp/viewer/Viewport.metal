@@ -14,14 +14,22 @@ struct Coil {
 };
 struct PressureField {
     float3 base, axis, normal, color;
-    float radius, length;
+    float radius, length, innerRadius, sliceRadius;
+    uint square;
 };
 struct PressureDisplay { uint sectors; float fraction; };
 struct PressureVertex {
     float4 position [[position]];
     float3 color;
-    float3 radial, radialRay;
-    float toCap;
+    float2 radial, radialRay;
+    float toCap, inner;
+    uint square [[flat]];
+};
+struct JetSample { float3 position, velocity; float mass; };
+struct JetVertex {
+    float4 position [[position]];
+    float2 offset;
+    float span, weight;
 };
 struct Vertex { float4 position [[position]]; float3 color; };
 struct Plane { float4 position [[position]]; float2 ndc; };
@@ -49,6 +57,14 @@ constant float turnRadians = 6.28318530718;
 constant float rayTolerance = 1e-6f;
 constant float opticalDepthPerRadius = 0.8f;
 constant float sliceMarker = -1.f;
+constant float jetMassScaleKg = 2.e-8f;
+constant float jetExposureSeconds = 8.e-6f, mmPerMetre = 1000.f;
+constant float maxTrailPoints = 18.f, minDotPoints = 0.75f, maxDotPoints = 1.65f;
+constant float sliceCoreMM = 0.75f, sliceEdgeMM = 1.5f;
+constant float jetTailOpacity = 0.12f, jetHeadOpacity = 0.84f, jetEdge = 0.36f;
+constant float3 jetTail = {0.04f,0.78f,0.92f}, jetHead = {0.015f,0.36f,0.79f};
+constant uint panelVertices = 6;
+constant float2 portCorners[] = {{-1,-1},{1,-1},{1,1},{-1,1}};
 constant uint ringTriangle[] = {0,0,1,0,1,1};
 constant uint sideTriangle[] = {0,1,1,0,1,0};
 constant uint capTriangle[] = {0,1,0,0,0,1};
@@ -159,42 +175,105 @@ vertex Vertex coil(uint id [[vertex_id]], constant Coil &wire [[buffer(0)]],
     return {cam.clip*float4(p,1),tint};
 }
 
-// Generate a capped chamber directly from the current world-space seal
-// positions. A section cuts the same cylinder at a signed radial offset.
+// A pressure field is an extrusion in the frame (normal, across, axis).
+// Distances within its cross-section are in units of the outer radius.
 vertex PressureVertex chamber(uint id [[vertex_id]], constant PressureField &gas [[buffer(0)]],
                               constant Camera &cam [[buffer(1)]], constant PressureDisplay &view [[buffer(2)]]) {
     const float3 across=cross(gas.axis,gas.normal);
+    const float inner=gas.innerRadius/gas.radius;
     if (!view.sectors) {
         const float2 corner=corners[id];
-        const float halfChord=sqrt(saturate(1-view.fraction*view.fraction));
-        const float3 chord=gas.normal*view.fraction+across*(corner.y*halfChord);
+        const float halfChord=gas.square ? 1.f : sqrt(saturate(1-view.fraction*view.fraction));
+        const float2 radial=float2(view.fraction,corner.y*halfChord);
+        const float3 chord=gas.normal*radial.x+across*radial.y;
         const float3 p=gas.base+gas.radius*chord+gas.axis*(gas.length*corner.x);
-        return {cam.clip*float4(p,1), gas.color, float3(0), float3(0), sliceMarker};
+        return {cam.clip*float4(p,1), gas.color, radial, float2(0), sliceMarker, inner, gas.square};
     }
-    const uint panel=id/6;
-    const bool cap=panel>=view.sectors;
-    const uint side=(panel+(cap ? capTriangle[id%6] : sideTriangle[id%6]))%view.sectors;
-    const float t=cap ? float(id%6>=3) : float(ringTriangle[id%6]);
+    // Emit inner wall (when present), outer wall, bottom and top.
+    // Reverse winding on the inside and on the upper annular cap.
+    const uint panel=id/panelVertices, corner=id%panelVertices;
+    const uint band=panel/view.sectors, walls=inner>0 ? 2 : 1;
+    const bool inside=inner>0 && band==0, cap=band>=walls, top=band>walls;
+    const uint side=(panel+sideTriangle[corner])%view.sectors;
     const float theta=turnRadians*float(side)/float(view.sectors);
-    const float3 radial=cap && id%3==0 ? float3(0) : cos(theta)*gas.normal+sin(theta)*across;
-    const float3 p=gas.base+gas.radius*radial+gas.axis*(gas.length*t);
+    const float2 direction=gas.square ? portCorners[side] : float2(cos(theta),sin(theta));
+    const float u=float(ringTriangle[corner]);
+    const float t=cap ? float(top) : (inside ? 1-u : u);
+    const float scale=cap ? mix(inner,1.f,top ? 1-u : u) : (inside ? inner : 1.f);
+    const float2 radial=scale*direction;
+    const float3 p=gas.base+gas.radius*(gas.normal*radial.x+across*radial.y)+gas.axis*(gas.length*t);
     const float3 ray=normalize(cam.world[2].xyz);
     const float axial=dot(ray,gas.axis);
     const float remaining=axial>0 ? 1-t : t;
     const float toCap=abs(axial)>rayTolerance ? remaining*gas.length/(gas.radius*abs(axial)) : MAXFLOAT;
-    return {cam.clip*float4(p,1), gas.color, radial, ray-gas.axis*axial, toCap};
+    const float2 radialRay=float2(dot(ray,gas.normal),dot(ray,across));
+    return {cam.clip*float4(p,1), gas.color, radial, radialRay, toCap, inner, gas.square};
+}
+
+float toPortWall(float p,float d) {
+    return abs(d)>rayTolerance ? (sign(d)-p)/d : MAXFLOAT;
 }
 
 fragment float4 pressure(PressureVertex v [[stage_in]]) {
-    if (v.toCap<0) return float4(v.color,1);
-    // The solver reports one pressure per chamber. Only opacity varies
-    // with the distance travelled to the nearer of the wall and end cap.
-    const float a=dot(v.radialRay,v.radialRay);
-    const float b=dot(v.radial,v.radialRay);
-    const float c=saturate(1-dot(v.radial,v.radial));
-    const float toWall=a>rayTolerance*rayTolerance ? (sqrt(b*b+a*c)-b)/a : MAXFLOAT;
-    const float path=min(toWall,v.toCap);
-    return float4(v.color,1-exp(-path*opticalDepthPerRadius));
+    const float radius2=dot(v.radial,v.radial);
+    if (v.toCap<0) {
+        if (radius2<v.inner*v.inner) discard_fragment();
+        return float4(v.color,1);
+    }
+    // Opacity integrates only this continuous interval of gas. If the
+    // ray hits the bore, the far segment has its own depth-tested entry.
+    float path=v.toCap;
+    const float2 ray=v.radialRay;
+    const float a=dot(ray,ray);
+    if (v.square) {
+        path=min(path,min(toPortWall(v.radial.x,ray.x),toPortWall(v.radial.y,ray.y)));
+    } else if (a>rayTolerance*rayTolerance) {
+        const float b=dot(v.radial,ray);
+        const float innerDisc=b*b+a*(v.inner*v.inner-radius2);
+        if (v.inner>0 && b<0 && innerDisc>0)
+            path=min(path,(-b-sqrt(innerDisc))/a);
+        else
+            path=min(path,(sqrt(b*b+a*saturate(1-radius2))-b)/a);
+    }
+    return float4(v.color,1-exp(-max(path,0.f)*opticalDepthPerRadius));
+}
+
+// One capsule per live sample. Its head is the simulated position. Only
+// the glyph length uses a short exposure, independent of playback rate.
+vertex JetVertex packet(uint vertexID [[vertex_id]], uint sampleID [[instance_id]],
+                        const device JetSample *samples [[buffer(0)]], constant Camera &cam [[buffer(1)]],
+                        constant float4 &slice [[buffer(2)]]) {
+    const auto sample=samples[sampleID];
+    const float4 world=float4(sample.position,1);
+    const float distanceMM=abs(dot(slice,world));
+    const float slab=1-smoothstep(sliceCoreMM,sliceEdgeMM,distanceMM);
+    const float mass=max(sample.mass,0.f);
+    const float weight=sqrt(sqrt(mass/(mass+jetMassScaleKg)));
+    const float radius=mix(minDotPoints,maxDotPoints,weight);
+
+    const float4 head=cam.clip*world;
+    const float4 travel=cam.clip*float4(sample.velocity*(jetExposureSeconds*mmPerMetre),0);
+    const float2 points=travel.xy*cam.viewport.xy*0.5f;
+    const float projected=length(points);
+    const float2 along=projected>rayTolerance ? points/projected : float2(1,0);
+    const float2 across=float2(-along.y,along.x);
+    const float span=min(projected,maxTrailPoints);
+    const float2 corner=corners[vertexID];
+    const float2 offset=float2(mix(-span-radius,radius,corner.x),radius*corner.y);
+    float4 position=head;
+    position.xy+=(along*offset.x+across*offset.y)*2/cam.viewport.xy;
+    // End-on packets collapse to dots, retaining the head's depth.
+    position.z-=travel.z*(1-corner.x)*span/max(projected,radius);
+    return {position,offset/radius,span/radius,weight*slab};
+}
+
+fragment float4 streak(JetVertex v [[stage_in]]) {
+    const float back=clamp(-v.offset.x,0.f,v.span);
+    const float2 delta=v.offset+float2(back,0);
+    const float coverage=1-smoothstep(jetEdge,1.f,dot(delta,delta));
+    const float head=1-back/max(1.f,v.span);
+    const float alpha=coverage*v.weight*mix(jetTailOpacity,jetHeadOpacity,head);
+    return float4(mix(jetTail,jetHead,head),alpha);
 }
 
 // Expand a feature edge to a screen-space strip so its weight stays

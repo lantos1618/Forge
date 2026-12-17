@@ -1,8 +1,8 @@
-import type { Mechanism } from "./Mechanism.ts"
+import type { Mechanism, MechanismState } from "./Mechanism.ts"
 import type { XYZ } from "./ModelBuilders.ts"
 import { u } from "./Units.ts"
 
-const ACTION = { grab: "grab", drag: "drag", release: "release", ms: "ms" } as const
+const ACTION = { grab: "grab", drag: "drag", release: "release", supply: "supply", ms: "ms" } as const
 const MAX_ACTIONS = 128
 const MAX_MS = 10_000
 const SAMPLE_MS = 5
@@ -11,7 +11,9 @@ const POINT_SIZE = 3
 const GRAB_FIELDS = 2
 const NO_MECHANISM = "This model has no mechanism"
 const BAD_ACTIONS = `Expected 1 to ${MAX_ACTIONS} actions`
-const BAD_ACTION = "Each action must specify only grab, drag, release or ms"
+const BAD_ACTION = "Each action must specify only grab, drag, release, supply or ms"
+const BAD_SUPPLY = "Expected supply to be a boolean"
+const NO_VALVE = "This mechanism has no quick exhaust valve"
 const BAD_POINT = `Expected [x,y,z] coordinates within ±${MAX_COORD_MM} mm`
 const BAD_TARGET = "Expected grab to name a body and a world point"
 const BAD_GRAB = "Release the current grab before grabbing again"
@@ -26,12 +28,21 @@ function point(value: unknown): XYZ {
   return [value[0], value[1], value[2]]
 }
 
-/** Pointer events set the native constraint. Only elapsed time advances motion. */
+// Keep jet samples bounded even when many packets are in flight.
+function sample(ms: number, {jet, ...state}: MechanismState) {
+  const time = u.ms(ms)
+  if (!jet) return {time, ...state}
+  const {packets, ...totals} = jet
+  const inFlightMass = packets.reduce((mass, packet) => mass + packet.mass, 0)
+  return {time, ...state, jet: {...totals, inFlightMass, packetCount:packets.length}}
+}
+
+/** Pointer and supply actions change inputs. Only elapsed time advances motion. */
 export function runMechanism(system: Mechanism | undefined, actions: unknown) {
   if (!system) throw new Error(NO_MECHANISM)
   if (!Array.isArray(actions) || !actions.length || actions.length > MAX_ACTIONS)
     throw new RangeError(BAD_ACTIONS)
-  const samples = [{ time: u.ms(0), ...system.state() }]
+  const samples = [sample(0, system.state())]
   let held = false, elapsed = 0
   for (const action of actions) {
     if (!action || typeof action !== "object" || Array.isArray(action) || Object.keys(action).length !== 1)
@@ -55,6 +66,11 @@ export function runMechanism(system: Mechanism | undefined, actions: unknown) {
         system.release()
         held = false
         break
+      case ACTION.supply:
+        if (typeof value !== "boolean") throw new TypeError(BAD_SUPPLY)
+        if (!system.description.quickExhaust) throw new Error(NO_VALVE)
+        system.setSupply(value)
+        break
       case ACTION.ms: {
         if (typeof value !== "number" || !Number.isSafeInteger(value) || value <= 0 || value > MAX_MS - elapsed)
           throw new RangeError(BAD_TIME)
@@ -63,7 +79,7 @@ export function runMechanism(system: Mechanism | undefined, actions: unknown) {
           const dt = Math.min(SAMPLE_MS, end - elapsed)
           const state = system.step(u.ms(dt))
           elapsed += dt
-          samples.push({ time: u.ms(elapsed), ...state })
+          samples.push(sample(elapsed, state))
         }
         break
       }

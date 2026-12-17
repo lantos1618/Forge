@@ -69,10 +69,11 @@ Each job starts at rest. Send 1–128 actions with one key each.
 | `{"drag":[x,y,z]}` | Move the held pointer's target to a world point in the same units and range. The native solver computes the response. |
 | `{"ms":n}` | Advance by a positive integer number of milliseconds. A job must advance 1–10,000 ms in total. |
 | `{"release":true}` | Detach the pointer. Release before grabbing again. |
+| `{"supply":false}` or `{"supply":true}` | On a quick exhaust valve, vent the pilot with `false` or connect it to supply with `true`. This preserves the gas state and body motion. |
 
 Only `ms` advances the solver. Alternate `drag` and `ms` to follow a path. Samples include the initial state, every 5 ms within each time action and its exact endpoint. A job with only `ms` actions lets bodies move freely under the model's loads.
 
-Each sample contains `time` in seconds and four collections.
+Each sample contains `time` in seconds and the following fields. The last two depend on the model.
 
 | Field | Interpretation |
 | --- | --- |
@@ -80,6 +81,8 @@ Each sample contains `time` in seconds and four collections.
 | `joints` | Keyed by joint name. `position` and `speed` use metres and m/s for slides, radians and rad/s for hinges. `springForce` is signed in N along the slide. Flexures report `springTorque` in N·m and `stress` and `peakStress` in Pa. Gas slides report `pressure` in absolute Pa, `temperature` in K, `volume` in m³, `gasForce` in N and `heatAdded` in J. Free bodies need no joints. |
 | `coils` | Keyed by name. `span` and `compression` in metres, elastic `force` in N, current `stress` and running `peakStress` in Pa, and `bound` at solid height. |
 | `contacts` | An array of detected solid pairs. Each item has path arrays `a` and `b`, a world `point` in metres, a unit `normal` from A to B and a signed penetration `depth` in metres. Small negative depths can result from the solver’s contact tolerance. |
+| `quickExhaust` | Valve models expose `supplying`, `pilotMass` and `cylinderMass` in kg, and `lipGap` in metres. The mean rates `inletFlow`, `ventFlow`, `transferFlow` and `exhaustFlow` cover the previous sample interval in kg/s. The initial sample gives instantaneous rates. `peakVentFlow` and `peakExhaustFlow` track maxima since the last selector change. |
+| `jet` | Models with an outlet report cumulative `emittedMass`, `hitMass`, `escapedMass` in kg and `hitImpulse` in N·s. `packetCount` and `inFlightMass` in kg describe packets still travelling. Use `engine.mechanism.state().jet.packets` in TypeScript for individual positions and velocities. |
 
 For job `contact`, look for paths `["lever","pin"]` and `["carriage"]` in either order. Compare `joints.guide.position` and `joints.guide.springForce` at 0.6 s and 0.9 s to see the return after release. In job `miss`, the lever turns freely and the carriage stays at its starting position.
 
@@ -93,6 +96,17 @@ Run `node agent.ts --model examples/pneumatic.ts --jobs 2`. With the default cha
 ```
 
 Compare `joints.stroke.gasForce` with `coils.returnSpring.force` at rest. The initial atmospheric charge has no net gas force. The higher charge reaches an equilibrium near 16.44 mm. Playback speed has no effect on these samples.
+
+### Cycle a valve and measure jet impact
+
+Run `node agent.ts --model examples/qev.ts --jobs 1`. The `describe` response includes `mechanism.quickExhaust` with the pilot and cylinder joint names and supply pressure in absolute Pa. An optional `outlet` gives the world origin and range in mm, unit axis and radial growth per unit distance.
+
+```jsonl
+{"id":"valve","op":"describe"}
+{"id":"cycle","op":"mechanism","actions":[{"ms":35},{"supply":false},{"ms":4},{"ms":26},{"supply":true},{"ms":5}]}
+```
+
+Compare the charged sample at 35 ms with the sample at 39 ms. Check `joints.pilot.pressure`, `quickExhaust.exhaustFlow`, `jet.hitImpulse` and the sheet's vertical displacement in `bodies.sheet.translation[2]`. At 65 ms check the ram’s return using `joints.cylinder.position`. The last 5 ms show the start of recharge. Supply changes appear in the next time sample. To inspect faster transients, split a time action into 1 ms steps.
 
 ## Save binary output
 

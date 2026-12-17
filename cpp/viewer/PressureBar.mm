@@ -12,6 +12,29 @@ constexpr CGFloat panelHeight=73, topRow=43, valueY=9, labelHeight=18, pad=12;
 constexpr CGFloat scaleLeft=284, scaleWidth=180, scaleY=49, scaleHeight=7, markerWidth=3;
 constexpr CGFloat offsetLeft=350, sliderWidth=120, buttonWidth=78;
 constexpr float maxOffset=0.99f;
+constexpr CGFloat valveRow=36, valveLeft=203, valveWidth=181;
+constexpr double gramsPerKg=1.e3, micronsPerMetre=1.e6;
+constexpr double mgPerKg=1.e6, milliNewtonPerNewton=1.e3;
+constexpr double legendIncrementBar=0.1, halfReadoutBar=0.005;
+enum class PilotMode : NSInteger { Supply, Vent };
+struct Passage {
+    simd_float3 base,axis;
+    float length,radius,inner;
+    bool follow,square;
+};
+NSString *const axisKey=@"axis", *const lengthKey=@"length", *const radiusKey=@"radius";
+NSString *const innerKey=@"innerRadius", *const followKey=@"followPilot", *const squareKey=@"square";
+NSArray<NSString *> *const connections=@[@"Supply  S",@"Vent  V"];
+NSString *const pilotTitle=@"Pilot connection";
+NSString *const switchHelp=@"Switch the pilot between supply and atmosphere. The shuttle responds to pressure.";
+NSString *const pilotHelp=@"The marker follows the pilot. The annulus, side port and cylinder share one pressure. Hover over the values for details.";
+NSString *const valveValues=@"Pilot %.2f    Cylinder %.2f bar abs    Lip %.0f µm";
+NSString *const impactFormat=@"    Hit %.2f mN·s";
+NSString *const massFormat=@"Jet since reset   %.2f mg out   %.2f mg hit   %.2f mg escaped\nNormal impulse on all surfaces   %.3f mN·s";
+NSString *const feedFormat=@"Inlet %.2f    Lip %.2f    Exhaust %.2f g/s";
+NSString *const ventFormat=@"Pilot %.2f    Main %.2f g/s    Peaks %.2f / %.2f";
+NSString *const ventHelp=@"Current pilot and main exhaust rates, then peak outward rates in the same order, in grams per second. Negative flow means incoming air.";
+NSString *const inletHelp=@"Supply to pilot, past the lip into the ram and out the main exhaust, in grams per second.";
 constexpr auto badGeometry="Invalid chamber visualisation coordinates";
 NSString *const chamber=@"chamber", *const baseKey=@"base", *const normalKey=@"sliceNormal", *const nameKey=@"name";
 NSString *const title=@"Pressure", *const zero=@"0", *const maxFormat=@"%g bar abs";
@@ -31,14 +54,18 @@ simd_float3 point(NSArray *a) {
 
 @implementation PressureBar {
     __weak Viewport *_view;
-    NSSegmentedControl *_modes;
+    NSSegmentedControl *_modes,*_connection;
     NSSlider *_slice;
     NSButton *_centre;
-    NSTextField *_values, *_high;
+    NSTextField *_values, *_high, *_flows, *_title;
     CALayer *_marker;
     NSArray *_joints;
     std::vector<Cylinder> _chambers;
     std::vector<PressureField> _fields;
+    std::vector<Passage> _passages;
+    NSString *_valveText, *_impactText;
+    std::optional<cad::qev::Spec> _valve;
+    double _cylinderLength;
     double _maxBar;
 }
 
@@ -56,7 +83,16 @@ simd_float3 point(NSArray *a) {
         [panel addSubview:field];
         return field;
     };
-    label(title,pad,topRow,70).toolTip=help;
+    _title=label(title,pad,topRow,70);
+    _connection=[NSSegmentedControl segmentedControlWithLabels:connections trackingMode:NSSegmentSwitchTrackingSelectOne
+        target:self action:@selector(changePilot:)];
+    _connection.frame=NSMakeRect(pad,panelHeight, valveWidth,26);
+    _connection.segmentDistribution=NSSegmentDistributionFillEqually;
+    _connection.accessibilityLabel=pilotTitle;
+    _connection.toolTip=switchHelp;
+    [panel addSubview:_connection];
+    _flows=label(title,valveLeft,panelHeight+4,panel.frame.size.width-valveLeft-pad);
+    _flows.alignment=NSTextAlignmentCenter;
     _modes=[NSSegmentedControl segmentedControlWithLabels:labels trackingMode:NSSegmentSwitchTrackingSelectOne
         target:self action:@selector(modeChanged:)];
     _modes.frame=NSMakeRect(80,topRow-4,168,26);
@@ -104,13 +140,34 @@ simd_float3 point(NSArray *a) {
     _panel.hidden=YES;
     _chambers.clear();
     _fields.clear();
+    _passages.clear();
+    _valveText=_impactText=nil;
+    _valve.reset();
     _joints=nil;
     [_view applyPressure:_fields];
 }
-- (void)load:(const Config&)config joints:(NSArray *)joints {
+- (void)changePilot:(NSSegmentedControl *)sender {
+    if (self.selectSupply) self.selectSupply(sender.selectedSegment==NSInteger(PilotMode::Supply));
+}
+- (void)load:(const Config&)config joints:(NSArray *)joints passages:(NSArray *)passages {
     [self clear];
     _joints=joints;
     _maxBar=defaultMaxBar;
+    _valve=config.quickExhaust;
+    _connection.hidden=_flows.hidden=!_valve;
+    _title.toolTip=_modes.toolTip=_valve ? pilotHelp : help;
+    [_panel setFrameSize:NSMakeSize(_panel.frame.size.width,panelHeight+(_valve ? valveRow : 0))];
+    if (_valve) {
+        const auto& link=config.joints.at(_valve->cylinder);
+        if (!link.chamber) throw std::invalid_argument(badGeometry);
+        _cylinderLength=link.chamber->initialLength;
+        _maxBar=std::max(_maxBar,std::ceil(_valve->supply/paPerBar));
+        for (NSDictionary *entry in passages) {
+            _passages.push_back({point(entry[baseKey]),point(entry[axisKey]),
+                [entry[lengthKey] floatValue],[entry[radiusKey] floatValue],[entry[innerKey] floatValue],
+                bool([entry[followKey] boolValue]),bool([entry[squareKey] boolValue])});
+        }
+    }
     for (std::size_t i=0;i<config.joints.size();++i) {
         const auto& link=config.joints[i];
         if (!link.chamber) continue;
@@ -134,6 +191,7 @@ simd_float3 point(NSArray *a) {
     const auto width=sliced?offsetLeft-pad:_panel.bounds.size.width-2*pad;
     [_values setFrameSize:NSMakeSize(width,labelHeight)];
     _values.alignment=sliced?NSTextAlignmentLeft:NSTextAlignmentCenter;
+    if (_valveText) _values.stringValue=sliced || !_impactText ? _valveText : [_valveText stringByAppendingString:_impactText];
     [self moveSlice:nil];
 }
 - (void)moveSlice:(id)sender {
@@ -144,23 +202,58 @@ simd_float3 point(NSArray *a) {
 - (void)update:(const State&)state poses:(const std::vector<simd_float4x4>&)poses {
     if (_chambers.empty()) return;
     // Keep one common scale. Expand only for new pressure highs.
-    for (const auto& c:_chambers) _maxBar=std::max(_maxBar,std::ceil(state.joints[c.joint].pressure/paPerBar));
+    for (const auto& c:_chambers) {
+        const auto p=state.joints[c.joint].pressure/paPerBar;
+        if (p>_maxBar+halfReadoutBar) _maxBar=std::ceil(p/legendIncrementBar)*legendIncrementBar;
+    }
     _fields.clear();
     auto lines=[NSMutableArray array];
+    const float sliceRadius=_valve ? float(_chambers.front().radius) : 0;
     for (const auto& c:_chambers) {
         const auto& j=state.joints[c.joint];
         const auto pose=poses[c.body];
         const double p=j.pressure/paPerBar;
-        _fields.push_back({c.origin(pose),c.direction(pose,c.axis),c.direction(pose,c.normal),
-            color(p/_maxBar),float(c.radius),float(c.length(j.volume))});
+        const auto hue=color(p/_maxBar), normal=c.direction(pose,c.normal);
+        double length=c.length(j.volume);
+        if (_valve && c.joint==_valve->cylinder) {
+            // The working volume also includes the passages. Only the ram
+            // stroke changes the height of the gas in the cylinder itself.
+            length=(_cylinderLength+j.position)*mmPerMetre;
+            const auto lift=std::max(0.,-state.joints[_valve->pilot].position)*mmPerMetre;
+            for (const auto& duct:_passages) {
+                const auto axial=duct.follow ? float(lift) : 0.f;
+                const auto base=simd_mul(pose,simd_make_float4(duct.base-duct.axis*axial,1)).xyz;
+                _fields.push_back({base,c.direction(pose,duct.axis),normal,hue,duct.radius,
+                    duct.length+axial,duct.inner,sliceRadius,unsigned(duct.square)});
+            }
+        }
+        _fields.push_back({c.origin(pose),c.direction(pose,c.axis),normal,hue,float(c.radius),float(length),0,sliceRadius});
         NSString *line=[NSString stringWithFormat:values,p,j.volume*cubicCmPerCubicM,j.temperature,j.gasForce];
         if (j.heatAdded>0) line=[line stringByAppendingFormat:heat,j.heatAdded];
-        if (lines.count==0) _values.stringValue=line;
+        if (!_valve && lines.count==0) _values.stringValue=line;
         [lines addObject:[NSString stringWithFormat:named,_joints[c.joint][nameKey],line]];
+    }
+    if (const auto& q=state.quickExhaust) {
+        _connection.selectedSegment=NSInteger(q->supplying?PilotMode::Supply:PilotMode::Vent);
+        _valveText=[NSString stringWithFormat:valveValues,
+            state.joints[_valve->pilot].pressure/paPerBar,state.joints[_valve->cylinder].pressure/paPerBar,
+            q->lipGap*micronsPerMetre];
+        if (const auto& jet=state.jet) {
+            _impactText=[NSString stringWithFormat:impactFormat,jet->hitImpulse*milliNewtonPerNewton];
+            [lines addObject:[NSString stringWithFormat:massFormat,jet->emittedMass*mgPerKg,jet->hitMass*mgPerKg,
+                jet->escapedMass*mgPerKg,jet->hitImpulse*milliNewtonPerNewton]];
+        }
+        _values.stringValue=!_slice.hidden || !_impactText ? _valveText : [_valveText stringByAppendingString:_impactText];
+        _flows.toolTip=q->supplying ? inletHelp : ventHelp;
+        _flows.stringValue=q->supplying ?
+            [NSString stringWithFormat:feedFormat,q->inletFlow*gramsPerKg,q->transferFlow*gramsPerKg,q->exhaustFlow*gramsPerKg] :
+            [NSString stringWithFormat:ventFormat,q->ventFlow*gramsPerKg,q->exhaustFlow*gramsPerKg,
+                q->peakVentFlow*gramsPerKg,q->peakExhaustFlow*gramsPerKg];
     }
     _values.toolTip=[lines componentsJoinedByString:lineBreak];
     _high.stringValue=[NSString stringWithFormat:maxFormat,_maxBar];
-    const auto ratio=state.joints[_chambers.front().joint].pressure/(paPerBar*_maxBar);
+    const auto source=_valve ? _valve->pilot : _chambers.front().joint;
+    const auto ratio=state.joints[source].pressure/(paPerBar*_maxBar);
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
     _marker.frame=NSMakeRect(scaleLeft+ratio*scaleWidth-markerWidth/2,scaleY-4,markerWidth,scaleHeight+8);

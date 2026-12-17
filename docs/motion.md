@@ -73,6 +73,36 @@ The moving face increases volume by bore area times travel. During an adiabatic 
 
 **File → Power stroke (heat input)** starts with equal pressures. Compare **0 J** with **4 J** over **20 ms**. [The model](../ts/examples/power-stroke.ts) supplies heat according to a smooth cumulative curve and accounts for work as the piston moves. Neither example has valves, leakage, fuel chemistry or spatially resolved flow. The energy pulse is prescribed, so this study cannot predict ignition or combustion rate.
 
+## Vent the valve
+
+To open the built viewer directly from the repository root on macOS, run
+
+```sh
+./Forge.app/Contents/MacOS/Forge "$PWD/ts/examples/qev.ts"
+```
+
+Choose **File → Quick exhaust valve** and press **3** for the front cutaway. The [editable model](../ts/examples/qev.ts) starts on supply at 3 bar absolute, with both chambers initially at 1 bar. Watch the ram rise. Press **V** once it stops. The pilot vents, the pressure difference pulls the shuttle away from its seat, and the working chamber discharges through the upright nozzle. Press **S** to refill without resetting the bodies. **R** restarts the experiment.
+
+Choose **Pressure → 3D** for the gas volumes and blue streaks of discharged air. **Slice** shows the gas along a movable section and filters the jet to a thin slab. Hover over the pressure readout to see cumulative mass and normal impulse. The two peak rates are in pilot, main order. **Playback** starts at 0.02×. Try 0.005× to watch the first few milliseconds. Changing a model control rebuilds the experiment.
+
+| Target | What to watch |
+| --- | --- |
+| Paper | A 0.728 g sheet rests 12 mm above the nozzle. It lifts, hits the upper rails and falls back. There is no joint on the sheet. |
+| Side | The same sheet sits 32 mm to the side. Air passes it without lifting it. |
+| None | Remove the stand and sheet to inspect the unobstructed jet. |
+| Free | Remove the upper rails. The sheet can leave the camera view. Reset with **R**. |
+| Leaf | The pulse rotates the blade and loads the short stem. Check its bending stress and watch it spring back. |
+
+In a reference run after 80 ms of filling, the sheet rose about 19.6 mm in the first 4 ms of venting. The main exhaust peaked near 16.6 g/s and the pilot near 3.85 g/s. These are simulated values for this fixture. The [regression tests](../ts/tests/jet.test.ts) check sheet motion, misses, free flight, stem recovery and the mass balance.
+
+### What is resolved
+
+The [valve solver](../cpp/include/cad/qev.hpp) tracks mass, temperature, pressure and piston work in two well-mixed volumes. The annulus and connecting passage share the cylinder pressure. A pressure-driven spring approximation sets the one-way lip gap. Actual shuttle lift and the 10 mm bore set the main exhaust area. The cutaway shows a 12 mm pad. The pilot supply and vent are ideal boundaries with 3.175 mm ports. The ports use compressible orifice flow with a discharge coefficient and a sonic limit on mass flux. [NASA Glenn explains choked mass flow](https://www.grc.nasa.gov/www/k-12/airplane/mflchk.html) and [isentropic expansion](https://www.grc.nasa.gov/www/k-12/airplane/isentrop.html).
+
+The [external jet](../cpp/src/jet.hpp) turns outward mass from the main exhaust into moving parcels. Ideal expansion to ambient supplies their kinetic energy. Their first collision with any solid transfers normal momentum at the hit point. The same calculation can lift a freely placed object or turn one about a hinge. The mounting absorbs nozzle recoil. Add a movable solid to the root assembly in `experiment()` to try another target. Leave it out of `Mate.fix` and give it a support or gravity will pull it down.
+
+The jet uses a prescribed spread and a 100 mm range in this model. Escaped mass includes parcels leaving the domain, very slow discharge and overflow of the packet budget. Hit, escaped and airborne masses sum to emitted mass. The pilot vent goes directly to atmosphere. There is no ambient flow grid, entrainment, turbulence, rebound flow or pressure feedback from a blocked nozzle. The sheet and leaf blade are rigid. The stem uses a single elastic hinge with illustrative material properties. This model cannot predict paper flutter or plant damage.
+
 ## Reactive wave benchmark
 
 **File → Reactive wave benchmark…** opens a separate one-dimensional calculation. All quantities are dimensionless. Scrub through pressure and reacted fraction with the slider, toggle playback with Space and step with the arrow keys. Change **Reaction** or **Cells** to compare the same instant.

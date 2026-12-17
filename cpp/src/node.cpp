@@ -32,6 +32,13 @@ constexpr auto span = "span", compression = "compression", force = "force", boun
 constexpr auto springTorque = "springTorque";
 constexpr auto pressure = "pressure", temperature = "temperature", volume = "volume";
 constexpr auto gasForce = "gasForce", heatAdded = "heatAdded";
+constexpr auto quickExhaust = "quickExhaust", setSupply = "setSupply", supplying = "supplying";
+constexpr auto inletFlow = "inletFlow", ventFlow = "ventFlow", transferFlow = "transferFlow";
+constexpr auto exhaustFlow = "exhaustFlow", lipGap = "lipGap";
+constexpr auto pilotMass = "pilotMass", cylinderMass = "cylinderMass";
+constexpr auto peakVentFlow = "peakVentFlow", peakExhaustFlow = "peakExhaustFlow";
+constexpr auto jet = "jet", packets = "packets", emittedMass = "emittedMass";
+constexpr auto hitMass = "hitMass", escapedMass = "escapedMass", hitImpulse = "hitImpulse";
 constexpr auto wave = "waveBenchmark", time = "time", front = "front", reacted = "reacted";
 constexpr auto xMin = "xMin", xMax = "xMax", frames = "frames";
 constexpr auto energy = "energy", initial = "initial", finalValue = "final", inflow = "netInflow";
@@ -45,6 +52,7 @@ constexpr auto invalidIndex = "Expected a nonnegative integer within native rang
 constexpr auto invalidVector = "Expected a Float64Array";
 constexpr auto invalidBatch = "A batch must contain at least one step";
 constexpr auto invalidWave = "Expected a boolean reaction switch";
+constexpr auto invalidSupply = "Expected a boolean supply switch";
 constexpr uint32_t activeStudy = 0; // TS owns a copy of each completed study.
 
 double scalar(Value v) {
@@ -196,6 +204,10 @@ class Mechanism : public ObjectWrap<Mechanism> {
         system.grab(indexOf(info[0]),{scalar(info[1]),scalar(info[2]),scalar(info[3])});
     }
     void drag(const CallbackInfo& info) { system.drag({scalar(info[0]),scalar(info[1]),scalar(info[2])}); }
+    void setSupply(const CallbackInfo& info) {
+        if (!info[0].IsBoolean()) throw std::invalid_argument(invalidSupply);
+        system.setSupply(info[0].As<Boolean>().Value());
+    }
     void release(const CallbackInfo&) { system.release(); }
     void reset(const CallbackInfo&) { system.reset(); }
     Napi::Value coilProperties(const CallbackInfo& info) {
@@ -274,6 +286,40 @@ class Mechanism : public ObjectWrap<Mechanism> {
         result.Set(key::joints,joints);
         result.Set(key::coils,coils);
         result.Set(key::contacts,contacts);
+        if (s.quickExhaust) {
+            const auto& valve=*s.quickExhaust;
+            auto row=Object::New(env);
+            row.Set(key::supplying,valve.supplying);
+            row.Set(key::inletFlow,valve.inletFlow);
+            row.Set(key::ventFlow,valve.ventFlow);
+            row.Set(key::transferFlow,valve.transferFlow);
+            row.Set(key::exhaustFlow,valve.exhaustFlow);
+            row.Set(key::lipGap,valve.lipGap);
+            row.Set(key::pilotMass,valve.pilotMass);
+            row.Set(key::cylinderMass,valve.cylinderMass);
+            row.Set(key::peakVentFlow,valve.peakVentFlow);
+            row.Set(key::peakExhaustFlow,valve.peakExhaustFlow);
+            result.Set(key::quickExhaust,row);
+        }
+        if (s.jet) {
+            const auto& jet=*s.jet;
+            auto row=Object::New(env);
+            auto packets=Array::New(env,jet.packets.size());
+            for (unsigned i=0;i<jet.packets.size();++i) {
+                const auto& packet=jet.packets[i];
+                auto item=Object::New(env);
+                item.Set(key::position,triple(env,packet.position));
+                item.Set(key::velocity,triple(env,packet.velocity));
+                item.Set(key::mass,packet.mass);
+                packets.Set(i,item);
+            }
+            row.Set(key::packets,packets);
+            row.Set(key::emittedMass,jet.emittedMass);
+            row.Set(key::hitMass,jet.hitMass);
+            row.Set(key::escapedMass,jet.escapedMass);
+            row.Set(key::hitImpulse,jet.hitImpulse);
+            result.Set(key::jet,row);
+        }
         return result;
     }
 public:
@@ -282,6 +328,7 @@ public:
     static Function create(Napi::Env env) {
         return DefineClass(env,key::mechanism,{
             InstanceMethod(key::properties,&Mechanism::coilProperties),
+            InstanceMethod(key::setSupply,&Mechanism::setSupply),
             InstanceMethod(key::grab,&Mechanism::grab), InstanceMethod(key::drag,&Mechanism::drag),
             InstanceMethod(key::release,&Mechanism::release), InstanceMethod(key::reset,&Mechanism::reset),
             InstanceMethod(key::step,&Mechanism::step), InstanceMethod(key::state,&Mechanism::state),
