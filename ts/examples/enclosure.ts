@@ -92,6 +92,7 @@ export const Lightweight = b.optimize({
 export const createEnclosure = () => createEngine({
   controls: Controls, model: enclosure, physics: SlideSim, stress: { stop: StopStress },
 })
+export default createEnclosure
 
 if (import.meta.main) {
   const engine = createEnclosure()

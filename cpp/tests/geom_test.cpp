@@ -1,9 +1,11 @@
 #include "cad/geom.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <iostream>
 #include <limits>
+#include <map>
 #include <numbers>
 #include <stdexcept>
 
@@ -17,6 +19,10 @@ constexpr TagId mountsKey = tagId("frameMounts");
 constexpr Length slotLength = 16_mm, slotWidth = 4_mm, slotRadius = slotWidth/2;
 constexpr Length oversizedRadius = 2.01_mm;
 constexpr double slotArea = 12*4 + 4*pi;
+constexpr double curvedVolumeTolerance = 0.001;
+constexpr double planarVolumeTolerance = 1e-11;
+constexpr Length displayDepth = 3_mm;
+constexpr std::size_t cornersInRectangle = 4;
 void near(double got, double want, double rel = 1e-10) {
     const double tolerance = rel * std::abs(want) + 1e-17;
     if (!std::isfinite(got) || std::abs(got-want) > tolerance) {
@@ -60,10 +66,71 @@ void roundedRectangles() {
     rejects([&]{ source.cut(slot).round(slotRadius); });
     rejects([&]{ b::circle(slotRadius).round(slotRadius); });
 }
+
+// Each directed triangle edge must occur once and have exactly one opposite.
+// This catches T-junctions, missing cut walls and duplicate interior faces.
+void checkMesh(const Solid3D& solid, std::size_t corners, double tolerance = curvedVolumeTolerance) {
+    const auto mesh = solid.mesh();
+    const auto& v = mesh.triangles;
+    require(!v.empty() && v.size()%3==0 && mesh.edges.size()%2==0);
+    using Segment = std::array<double,6>;
+    const auto key = [](Vec3 a, Vec3 b) { return Segment{a.x,a.y,a.z,b.x,b.y,b.z}; };
+    std::map<Segment,std::size_t> segments;
+    double volume = 0;
+    for (std::size_t i=0; i<v.size(); i+=3) {
+        const auto a = v[i], b = v[i+1], c = v[i+2];
+        const auto normal = cross(b-a,c-a);
+        require(norm(normal)>0);
+        if (a.z==b.z && a.z==c.z) require(a.z == (normal.z > 0 ? solid.top().si : solid.bottom().si));
+        volume += dot(a,normal)/6;
+        ++segments[key(a,b)];
+        ++segments[key(b,c)];
+        ++segments[key(c,a)];
+    }
+    near(volume,solid.material(aluminum).massProperties().volume,tolerance);
+    for (const auto& [ab,count] : segments) {
+        const auto [ax,ay,az,bx,by,bz] = ab;
+        require(count==1 && segments.contains({bx,by,bz,ax,ay,az}));
+    }
+    std::size_t creases = 0;
+    for (std::size_t i=0; i<mesh.edges.size(); i+=2) {
+        const auto a = mesh.edges[i], b = mesh.edges[i+1];
+        require(segments.contains(key(a,b)));
+        if (a.z != b.z) {
+            require(a.x == b.x && a.y == b.y);
+            ++creases;
+        }
+    }
+    require(creases == corners);
+}
+
+void surfaceMeshes() {
+    const auto base = b::rect(80_mm,50_mm);
+    const auto ring = base.cut(b::rect(60_mm,30_mm));
+    const auto frame = ring.cut(mounts(2_mm)).extrude(displayDepth);
+    const auto disk = b::circle(10_mm);
+    const auto offset = disk.at(10_mm,0_mm);
+    const auto slot = b::rect(slotLength,slotWidth).round(slotRadius);
+    const auto wedge = b::poly({{0,0},{10,0},{0,10}});
+    checkMesh(base.extrude(displayDepth),cornersInRectangle,planarVolumeTolerance);
+    checkMesh(ring.extrude(displayDepth),2*cornersInRectangle,planarVolumeTolerance);
+    checkMesh(frame,2*cornersInRectangle);
+    checkMesh(frame.at(10_mm,15_mm,5_mm).flipX(),2*cornersInRectangle);
+    checkMesh(base.cut(slot.at(0_mm,-8_mm)).extrude(displayDepth),cornersInRectangle);
+    checkMesh(base.round(2_mm).extrude(displayDepth),0);
+    checkMesh(disk.extrude(displayDepth),0);
+    checkMesh(disk.add(offset).extrude(displayDepth),2);
+    checkMesh(disk.cut(offset).extrude(displayDepth),2);
+    checkMesh(disk.intersect(offset).extrude(displayDepth),2);
+    checkMesh(disk.at(12_mm,0_mm).symX().extrude(displayDepth),0);
+    checkMesh(wedge.intersect(wedge.flipX().at(10_mm,0_mm)).extrude(displayDepth),3,planarVolumeTolerance);
+    rejects([&]{ base.cut(base).extrude(displayDepth).mesh(); });
+}
 }
 
 int main() {
     roundedRectangles();
+    surfaceMeshes();
     const auto base = b::rect(80_mm,50_mm);
     const auto frame = base.cut(b::rect(60_mm,30_mm)).cut(mounts(2_mm)).extrude(3_mm).material(aluminum);
     const double area = 80*50-60*30-4*pi*4;

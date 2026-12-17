@@ -1,4 +1,5 @@
 .DS_Store
+/Forge.app/
 *.dSYM/
 build/
 cmake-build-*/

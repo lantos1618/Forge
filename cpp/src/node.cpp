@@ -13,6 +13,7 @@ namespace {
 using namespace Napi;
 namespace key {
 constexpr auto scene = "Scene", optimize = "optimize", resolve = "resolve", body = "body";
+constexpr auto mesh = "mesh", triangles = "triangles", edges = "edges";
 constexpr auto begin = "begin", step = "step", stress = "stress";
 constexpr auto dof = "degreesOfFreedom", residual = "residual", mass = "mass";
 constexpr auto translation = "translation", rotation = "rotation";
@@ -54,6 +55,11 @@ Float64Array numbers(Env env, const Container& values) {
     std::copy(std::begin(values),std::end(values),array.Data());
     return array;
 }
+Float32Array coordinates(Env env, const float* data, uint32_t count) {
+    auto array = Float32Array::New(env, count);
+    if (count) std::copy_n(data, count, array.Data());
+    return array;
+}
 Object motion(Env env, const CadSlide& s) {
     auto out = Object::New(env);
     out.Set(key::position,s.position);
@@ -87,6 +93,15 @@ class Scene : public ObjectWrap<Scene> {
         out.Set(key::mass,data.mass_kg);
         out.Set(key::translation,numbers(info.Env(),data.translation));
         out.Set(key::rotation,numbers(info.Env(),data.rotation_wxyz));
+        return out;
+    }
+    Napi::Value mesh(const CallbackInfo& info) {
+        CadMesh data{};
+        check(cad_mesh(handle, indexOf(info[0]), indexOf(info[1]), &data));
+        auto out = Object::New(info.Env());
+        out.Set(key::mass, data.mass_kg);
+        out.Set(key::triangles, coordinates(info.Env(), data.triangles, data.triangle_floats));
+        out.Set(key::edges, coordinates(info.Env(), data.edges, data.edge_floats));
         return out;
     }
     Napi::Value begin(const CallbackInfo& info) {
@@ -140,6 +155,7 @@ public:
     static Function create(Napi::Env env) {
         return DefineClass(env,key::scene,{
             InstanceMethod(key::resolve,&Scene::resolve), InstanceMethod(key::body,&Scene::body),
+            InstanceMethod(key::mesh,&Scene::mesh),
             InstanceMethod(key::begin,&Scene::begin), InstanceMethod(key::step,&Scene::step),
             InstanceMethod(key::stress,&Scene::stress),
         });

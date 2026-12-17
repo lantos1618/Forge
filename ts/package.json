@@ -1,5 +1,5 @@
 {
-  "name": "valvelab-cad",
+  "name": "forge-cad",
   "version": "0.1.0",
   "private": true,
   "type": "module",
@@ -12,6 +12,9 @@
     "check": "tsc --noEmit",
     "test": "npm run build && npm run check && node --test tests/*.test.ts",
     "example": "node examples/enclosure.ts",
+    "agent": "node agent.ts",
+    "bench:agent": "node bench-agent.ts",
+    "view": "make -C ../cpp viewer && '../Forge.app/Contents/MacOS/Forge'",
     "bench": "node bench.ts"
   },
   "devDependencies": {
@@ -19,5 +22,8 @@
     "node-addon-api": "^8.9.2",
     "node-api-headers": "^1.4.0",
     "typescript": "5.9.3"
+  },
+  "dependencies": {
+    "fflate": "0.8.2"
   }
 }

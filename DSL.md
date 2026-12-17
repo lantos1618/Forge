@@ -40,14 +40,30 @@ Define a material with `b.material({ density, youngsModulus, poissonsRatio, yiel
 Sketch coordinates, solid placement, slide limits and settings use **plain millimetres**. Material properties, loads, times, spring free lengths and solver outputs use **SI**. The constructors in [Units.ts](ts/src/Units.ts) convert once. Compare a displacement with `u.mm(0.25)` or divide by `u.mm(1)` for display. TypeScript checks branded quantities at function boundaries. Ordinary JavaScript arithmetic returns numbers.
 
 - `engine.resolve()` returns mass in kg, the typed part graph, body translations in metres, rotations as [w, x, y, z], residual and geometric degrees of freedom before applying dynamics joints.
+- `engine.controls` exposes input definitions and bounds. `engine.joints` returns the named connections for the current assembly. `engine.hasPhysics` indicates whether a motion study is registered.
+- `engine.mesh()` produces a caller-owned snapshot per solid. Each `MeshPart` carries its assembly path as an array of keys, colour, mass in kg and two flat Float32 arrays of XYZ points in world metres. `triangles` groups three vertices per face and `edges` groups two per feature segment.
 - `engine.physics.run()` returns the final position and velocity, spring and stop forces, release time, step count and peak reaction. `until` runs at outer step boundaries. A recording must span a whole number of outer steps. Constant loads execute in native batches with the original substeps. A rigid stop's force depends on substep size.
+- `engine.physics.trace(maxSamples?)` records a fresh run with time in seconds, position in metres, velocity in m/s, spring force, stop force and running peak reaction in N. It retains the initial and final states. The integer sample budget defaults to 2,048 and accepts 2 through 8,192. The recording stride only affects which outer steps are retained. A short impact can occur between samples.
 - `engine.stress[name].solve()` returns peak element stress in Pa, maximum displacement in metres, yield margin, solver diagnostics and a copy of the nodal stress field. `resolution` counts cells along X. Stress is a separate static calculation.
 - `engine.optimize(spec)` evaluates fresh trial scenes without changing the active controls. Apply the returned candidate with `engine.set(best.settings)`. No feasible candidate in the budget raises an error.
 
 Changing a control invalidates the current scene. Unchanged settings reuse the cached assembly and study results. A peak-load study runs its physics dependency automatically. The Promise API executes the current native work on the calling thread.
 
+## Model entry point and plugins
+
+Export a zero-argument factory as the module default. Each invocation must return a fresh engine. The desktop keeps one live engine. The [agent interface](ts/AGENTS_API.md) creates an independent engine per job and uses multiple CPU workers. Treat module-level values as immutable.
+
+Export an optional `plugins` array of `definePlugin({ id, label, scope, extension?, run })` values. Each ID must be unique across built-in and custom tools. The same registry supplies the desktop Tools menu and the agent's `describe` response.
+
+| Scope | Values supplied to `run` |
+| --- | --- |
+| `"assembly"` | `parts` contains all posed meshes and `settings` contains the current dimensions. |
+| `"part"` | The same values plus the selected `part`. |
+
+Return a string for a readout. Supply a file extension without a leading dot and return a string or `Uint8Array` for a file. Async handlers are supported. Model modules and plugins execute with local Node permissions.
+
 ## Boundaries
 
 Source-feature IDs survive parameter changes at the same assembly path. They do not identify persistent surfaces after arbitrary 3D booleans. The native bridge accepts up to 128 bodies, 1,024 mates, 1,024 joints, 96 profile levels and 8,192 expanded edges per scene. It rejects unsupported nested connections and cut profiles in bar studies.
 
-Use [C++](cpp) for custom tetrahedral meshes and tagged loads. General 3D booleans, automatic CAD meshing, self-collision, gas flow and nonlinear rubber mechanics are outside this API.
+Use [C++](cpp) for custom tetrahedral meshes and tagged loads. Surface tessellation supports rendering and export. General 3D booleans, automatic tetrahedral meshing of arbitrary solids, self-collision, gas flow and nonlinear rubber mechanics are outside this API.

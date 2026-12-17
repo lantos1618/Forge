@@ -1,4 +1,4 @@
-# How fast is Valve Lab?
+# How fast is Forge?
 
 A 1,500-step guided slide took **85.2 µs** in C++ and **94.3 µs** through TypeScript at the median. Both runs started from a resolved assembly and executed the same 6,000 substeps. See the tables below for the cost of building the assembly and running a full study.
 
@@ -31,6 +31,17 @@ The static test applies 150 N along a 24 × 8 × 8 mm bar. The solver returned 2
 | Search the whole model, rebuilding every trial | 36.70 ms | 46.26 ms |
 
 Only the slide row directly matches the native slide workload. Node previously crossed the native boundary on every outer step, costing 1.351 ms at the median. It now batches all ticks between possible decisions while keeping each C++ timestep unchanged. The summed peak reaction matched across the two runs. The TypeScript search rebuilds the assembly, including the specimen, and repeats the slide on every trial. The native example isolates the independent specimen and reuses one slide result.
+
+### Streaming independent studies
+
+Run `npm run bench:agent` from [ts](../ts). The [benchmark](../ts/bench-agent.ts) compares 1,200 independent stress jobs on one and four workers. Each job rebuilds a design, resolves it, runs the slide and loads the stop specimen. The benchmark checks all returned summaries for exact equality by job ID.
+
+| CPU workers | First reply | Total elapsed | Jobs per second |
+| ---: | ---: | ---: | ---: |
+| 1 | 112.54 ms | 688.96 ms | 1,742 |
+| 4 | 122.14 ms | 315.70 ms | 3,801 |
+
+This M2 Pro run includes Node 24.24.0 process startup, pipes and JSON parsing. Four workers improved batch throughput by 2.18×. Starting the extra workers took longer to produce the first reply. Keep a session open for interactive requests. This benchmark measures independent studies and excludes rendering.
 
 ### Ram force replay
 

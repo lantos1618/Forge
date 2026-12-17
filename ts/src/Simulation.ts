@@ -9,6 +9,10 @@ const ZERO_FORCE = u.N(0)
 const ZERO_GRAVITY = [u.mPerS2(0), u.mPerS2(0), u.mPerS2(0)] as const
 const STEP_ROUNDOFF = 1e-10
 const SLIDE = "slide"
+const MIN_SAMPLES = 2
+const MAX_SAMPLES = 8192
+const DEFAULT_SAMPLES = 2048
+const BAD_SAMPLES = `maxSamples must be an integer from ${MIN_SAMPLES} to ${MAX_SAMPLES}`
 
 export interface Trace extends Motion {
   readonly duration: Seconds
@@ -16,8 +20,30 @@ export interface Trace extends Motion {
   readonly releasedAt?: Seconds
 }
 
+export interface MotionSample extends Motion {
+  readonly time: Seconds
+}
+
+export interface SampledTrace extends Trace {
+  readonly samples: readonly MotionSample[]
+}
+
+interface Recorder {
+  maxSamples: number
+  samples: MotionSample[]
+}
+
+export function sampleMotion<M extends Model>(scene: Scene, model: M, jointIds: ReadonlyMap<Joint, number>,
+                                             study: PhysicsStudy<M>, maxSamples = DEFAULT_SAMPLES): SampledTrace {
+  if (!Number.isInteger(maxSamples) || maxSamples < MIN_SAMPLES || maxSamples > MAX_SAMPLES)
+    throw new RangeError(BAD_SAMPLES)
+  const samples: MotionSample[] = []
+  const summary = simulate(scene, model, jointIds, study, { maxSamples, samples })
+  return Object.freeze({ ...summary, samples: Object.freeze(samples) })
+}
+
 export function simulate<M extends Model>(scene: Scene, model: M, jointIds: ReadonlyMap<Joint, number>,
-                                         study: PhysicsStudy<M>): Trace {
+                                         study: PhysicsStudy<M>, recorder?: Recorder): Trace {
   const slides = Object.entries(model.jointsMap).filter(
     (entry): entry is [string, SlideJoint] => entry[1].kind === SLIDE)
   if (slides.length !== 1) throw new Error(ONE_SLIDE)
@@ -58,6 +84,9 @@ export function simulate<M extends Model>(scene: Scene, model: M, jointIds: Read
     throw new Error(BAD_DURATION)
 
   let state = scene.begin(index)
+  const stride = recorder ? Math.ceil(steps / (recorder.maxSamples - 1)) : steps
+  let boundary = stride
+  recorder?.samples.push(Object.freeze({ ...state, time }))
   function checkRelease() {
     if (releasedAt === undefined && drive?.until?.(state)) {
       next?.()
@@ -65,14 +94,18 @@ export function simulate<M extends Model>(scene: Scene, model: M, jointIds: Read
     }
   }
   checkRelease()
-  // Cross the Node boundary only at a possible decision point. A constant
-  // load can run in one batch without changing the native step or substeps.
+  // Split a native batch only at a decision or sample boundary. The native
+  // step, substeps and frequency of drive checks never depend on the stride.
   for (let i = 0; i < steps;) {
     const active = releasedAt === undefined ? drive : undefined
-    const ticks = active?.until ? 1 : steps - i
+    const ticks = active?.until ? 1 : boundary - i
     state = scene.step(step, substeps, ticks, active?.force ?? ZERO_FORCE, ...gravity)
     i += ticks
     time = u.s(i * step)
+    if (recorder && i === boundary) {
+      recorder.samples.push(Object.freeze({ ...state, time: i === steps ? duration : time }))
+      boundary = Math.min(steps, boundary + stride)
+    }
     checkRelease()
   }
   return Object.freeze({ ...state, duration, steps, releasedAt })

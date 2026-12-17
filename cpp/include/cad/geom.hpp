@@ -8,9 +8,16 @@
 #include <memory>
 #include <source_location>
 #include <span>
+#include <vector>
 
 namespace cad {
 struct Bounds3 { Vec3 min, max; };
+// Body-local metres. Each triple is an outward CCW triangle. Each pair is
+// a visible feature segment (rim or sharp corner), excluding face diagonals.
+struct SurfaceMesh {
+    std::vector<Vec3> triangles;
+    std::vector<Vec3> edges;
+};
 // SI units. Inertia is about the centre of mass, aligned with world axes.
 // For a uniform extrusion the xz and yz entries vanish by symmetry.
 struct MassProperties {
@@ -66,6 +73,7 @@ public:
     Length top() const;
     Length bottom() const;
     Bounds3 bounds() const;
+    SurfaceMesh mesh() const;
     MassProperties massProperties() const;
     bool has(FeatureRef) const;
 private:

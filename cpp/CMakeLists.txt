@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(ValveLabCAD LANGUAGES CXX)
+project(ForgeCAD LANGUAGES CXX)
 add_library(cad STATIC
     src/geom.cpp src/assembly.cpp src/resolver_lm.cpp src/physics_xpbd.cpp
     src/fea_tet4.cpp src/optimize.cpp src/scene_ir.cpp src/ffi.cpp)

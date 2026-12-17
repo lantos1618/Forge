@@ -9,6 +9,7 @@
 #include <stdexcept>
 #include <unordered_map>
 #include <utility>
+#include <vector>
 
 namespace {
 constexpr int32_t success = 0, failure = -1;
@@ -25,6 +26,9 @@ constexpr auto invalidBar = "Expected finite axial force and positive resolution
 constexpr auto noStudy = "Unknown bar study";
 constexpr auto noResults = "Solve this bar study first";
 constexpr auto invalidField = "Nodal stress exceeds Float32 range";
+constexpr auto invalidVertex = "World coordinate exceeds Float32 range";
+constexpr auto oversizedMesh = "Mesh exceeds the CAD buffer size limit";
+constexpr uint32_t components = 3;
 constexpr auto unexpected = "Unexpected native CAD error";
 
 struct BarStudy {
@@ -35,6 +39,21 @@ struct BarStudy {
     CadStress summary{};
     std::vector<float> field{};
 };
+
+void worldVertices(std::vector<float>& out, const std::vector<cad::Vec3>& vertices,
+                   const cad::resolver::Pose& pose) {
+    if (vertices.size() > UINT32_MAX / components) throw std::length_error(oversizedMesh);
+    out.clear();
+    out.reserve(vertices.size() * components);
+    for (auto local : vertices) {
+        const auto [x, y, z] = pose.apply(local);
+        for (double value : {x, y, z}) {
+            if (!std::isfinite(value) || std::abs(value) > std::numeric_limits<float>::max())
+                throw std::overflow_error(invalidVertex);
+            out.push_back(static_cast<float>(value));
+        }
+    }
+}
 }
 
 struct EngineHandle {
@@ -46,6 +65,7 @@ struct EngineHandle {
     cad::Force axial{};
     cad::Vec3 gravity{};
     std::unordered_map<uint32_t, BarStudy> studies;
+    std::vector<float> triangles, edges;
 
     const cad::resolver::Result& resolve() {
         if (scene.assembly.poses.empty()) throw std::logic_error(noScene);
@@ -112,6 +132,8 @@ int32_t cad_eval_ir(EngineHandle* e, const uint8_t* bytes, uint32_t len) {
         e->resolved.reset();
         e->slide.reset();
         e->studies.clear();
+        e->triangles.clear();
+        e->edges.clear();
     });
 }
 
@@ -132,6 +154,21 @@ int32_t cad_body(EngineHandle* e, uint32_t body_id, CadBody* out) {
         const auto& t = pose.translation;
         const auto& q = pose.rotation;
         *out = {assembly.mass(body_id), {t.x,t.y,t.z}, {q.w,q.x,q.y,q.z}};
+    });
+}
+
+int32_t cad_mesh(EngineHandle* e, uint32_t body_id, uint32_t child, CadMesh* out) {
+    return guarded(e, [&] {
+        if (!out) throw std::invalid_argument(noOutput);
+        e->resolve();
+        const auto& assembly = e->scene.assembly;
+        const auto& pose = assembly.poses.at(body_id);
+        const auto& solid = assembly.solids(body_id).at(child);
+        const auto mesh = solid.mesh();
+        worldVertices(e->triangles, mesh.triangles, pose);
+        worldVertices(e->edges, mesh.edges, pose);
+        *out = {solid.massProperties().mass, e->triangles.data(), e->edges.data(),
+                static_cast<uint32_t>(e->triangles.size()), static_cast<uint32_t>(e->edges.size())};
     });
 }
 

@@ -8,6 +8,11 @@ export interface Body {
   readonly translation: Float64Array
   readonly rotation: Float64Array
 }
+export interface SolidMesh {
+  readonly mass: Kilograms
+  readonly triangles: Float32Array
+  readonly edges: Float32Array
+}
 export interface Resolution {
   readonly degreesOfFreedom: number
   readonly residual: number
@@ -15,6 +20,7 @@ export interface Resolution {
 export interface Scene {
   resolve(): Resolution
   body(index: number): Body
+  mesh(body: number, child: number): SolidMesh
   begin(joint: number): Motion
   step(dt: Seconds, substeps: number, ticks: number, force: Newtons, ...gravity: Vec3<Acceleration>): Motion
   stress(body: number, child: number, force: Newtons, resolution: number): Omit<StressResult, "passed" | "force">

@@ -2,7 +2,7 @@
 
 Draw in millimetres. Give the part a material. Change one dimension and ask the native solver how its mass and stress changed.
 
-[Builder reference](../DSL.md) · [C++ API](../cpp) · [Benchmarks](../cpp/BENCHMARKS.md)
+[Builder reference](../DSL.md) · [Streaming jobs](AGENTS_API.md) · [C++ API](../cpp) · [Benchmarks](../cpp/BENCHMARKS.md)
 
 ## Run it
 
@@ -41,9 +41,12 @@ const axial = b.stress(model, {
   force: u.N(150),
   resolution: 12,
 })
-const engine = createEngine({ controls, model, stress: { axial } })
+export default function createBar() {
+  return createEngine({ controls, model, stress: { axial } })
+}
 
-for (const width of [8, 4]) {
+const engine = createBar()
+if (import.meta.main) for (const width of [8, 4]) {
   engine.set({ width })
   const { mass } = engine.resolve()
   const { maxVonMises } = await engine.stress.axial.solve()
@@ -55,6 +58,23 @@ for (const width of [8, 4]) {
 | ---: | ---: | ---: |
 | 8 mm | 4.1472 g | 2.34375 MPa |
 | 4 mm | 2.0736 g | 4.68750 MPa |
+
+## Open the same module in Forge
+
+Use `npm run view -- first.ts` on macOS or `node agent.ts --model first.ts --jobs 4` for a headless session. An agent can send `{"id":"narrow","op":"stress","study":"axial","values":{"width":4}}` on stdin.
+
+Add this export to the file to register a part tool in both interfaces. Reload the model, select a solid and choose **Tools → Part mass**.
+
+```ts
+import { definePlugin } from "./src/index.ts"
+
+export const plugins = [
+  definePlugin({
+    id: "mass", label: "Part mass", scope: "part",
+    run: ({ part }) => (part.mass / u.g(1)).toFixed(3) + " g",
+  }),
+]
+```
 
 ## From a sketch to a mechanism
 

@@ -11,6 +11,11 @@ typedef struct {
     double mass_kg, translation[3], rotation_wxyz[4];
 } CadBody;
 typedef struct {
+    double mass_kg;
+    const float *triangles, *edges;
+    uint32_t triangle_floats, edge_floats;
+} CadMesh;
+typedef struct {
     double position, velocity, spring_force, stop_force, peak_reaction;
 } CadSlide;
 typedef struct {
@@ -24,6 +29,10 @@ const char* cad_error(const EngineHandle*);
 int32_t cad_eval_ir(EngineHandle*, const uint8_t* bytes, uint32_t len);
 int32_t cad_resolve_constraints(EngineHandle*, int32_t* dof, double* residual);
 int32_t cad_body(EngineHandle*, uint32_t body_id, CadBody* out);
+// One child solid in the resolved assembly pose. Flat xyz in world metres,
+// grouped as CCW triangles and feature line segments. Counts are floats.
+// Borrowed arrays expire at the next mesh call, scene reload or destruction.
+int32_t cad_mesh(EngineHandle*, uint32_t body_id, uint32_t child, CadMesh* out);
 int32_t cad_slide_begin(EngineHandle*, uint32_t joint_id, CadSlide* out);
 int32_t cad_slide_load(EngineHandle*, double axial_n, double gx, double gy, double gz);
 int32_t cad_physics_step(EngineHandle*, double dt, int32_t substeps);

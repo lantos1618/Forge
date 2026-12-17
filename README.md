@@ -1,10 +1,10 @@
-# Valve Lab
+# Forge
 
-**Draw a part in TypeScript. Use its mass to simulate motion, then use the reaction force to size the part that stops it.**
+**Design a mechanism in TypeScript. Inspect it in 3D. Let an agent test hundreds of variations while you work.**
 
-Valve Lab is a C++20 library with a typed TypeScript API for parametric CAD, guided motion and linear static finite element analysis. Change a dimension once and the engine recalculates the geometry, loads and stress when you next run the study.
+Forge uses one C++20 engine for the Metal viewer and the headless API. Change a dimension and the next study recalculates geometry, mass, guided motion and linear static stress. The same part names and coordinates carry through to manufacturing exports.
 
-[Run the example](#run-the-example) · [TypeScript API](ts/README.md) · [Builder reference](DSL.md) · [C++ API](cpp/README.md) · [Benchmarks](cpp/BENCHMARKS.md)
+[Launch](#run-the-example) · [Agent API](ts/AGENTS_API.md) · [TypeScript](ts/README.md) · [Builder reference](DSL.md) · [C++](cpp/README.md) · [Benchmarks](cpp/BENCHMARKS.md)
 
 ![An 80 by 50 mm aluminium frame with four mounting holes, alongside the stop specimen's mass before and after optimization](docs/media/enclosure.svg)
 
@@ -28,7 +28,30 @@ npm test
 npm run example
 ```
 
-The test command builds the native addon and checks the TypeScript API. The example prints mass, travel, peak force and the optimized dimensions.
+The test command builds the native addon and checks the TypeScript API. The example prints mass, travel, peak force and the optimized dimensions. The following commands also run from `ts/`.
+
+### Inspect the model on macOS
+
+Run `npm run view` with a Metal-capable Mac and the Xcode command line tools. This builds and opens **Forge.app** in the repository root. Keep it beside `ts/` and `cpp/`. Open another trusted model with ⌘O or reload the source with ⌘R. These files execute locally with Node permissions.
+
+- Expand **cover** in the assembly tree to inspect its plate and handle. The eye on a group controls its children. Change a dimension with its slider or enter a value in mm.
+- Drag to orbit, Shift-drag to pan and scroll to zoom. Use **F** to frame a selection, **⌘0** to fit all visible parts and **1–4** for preset views.
+- Choose **Motion** to solve the slide. The timeline opens at the final sample. Jump to the peak with the lightning bolt, step with ← and → or replay with Space. Try **0.01×** to see the first few milliseconds. Playback speed leaves the solver step unchanged.
+- **Tools** exports the whole assembly as a 3MF in its current pose, including hidden parts. Select one solid for a separate 3MF, a binary STL or a horizontal DXF/SVG section. Arrange the parts in a slicer for printing. The sections are contours for CAM, without tool compensation or machine commands.
+
+### Stream design studies
+
+Send one JSON line per candidate. A worker returns its result as soon as it finishes, so an agent can use the first result to decide what to try next.
+
+```sh
+node agent.ts --jobs 4 <<'JOBS'
+{"id":"catalog","op":"describe"}
+{"id":"short","op":"trace","values":{"travel":15},"maxSamples":32}
+{"id":"thin","op":"stress","study":"stop","values":{"stopThickness":1}}
+JOBS
+```
+
+Match replies by ID. Run `npm run bench:agent` to compare one and four CPU workers and verify that the results agree. The [protocol guide](ts/AGENTS_API.md) covers persistent sessions, error handling and geometry export.
 
 ## Change the design
 
@@ -62,4 +85,4 @@ Explore [profile geometry](cpp/docs/geometry.md), [assembly constraints](cpp/inc
 
 ## Scope
 
-The current release is a library. It supports extruded planar profiles, one guided slide per motion study and linear static elasticity. The [archived valve recording and measurements](reference/README.md) come from the retired desktop simulator. Live gas flow and the desktop editor are outside the current API.
+The engine supports extruded planar profiles, one grounded slide per motion study and linear static elasticity. The slide reacts to its configured limits. The separate specimen receives its peak load through a study, without a collision between the two meshes. See the [motion roadmap](docs/motion.md) for proposed interaction types. The [archived valve data](reference/README.md) comes from the retired simulator. Forge has no live gas solver.

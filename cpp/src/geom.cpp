@@ -4,6 +4,7 @@
 #include <array>
 #include <cmath>
 #include <limits>
+#include <numbers>
 #include <numeric>
 #include <stdexcept>
 #include <string_view>
@@ -15,6 +16,10 @@ namespace {
 constexpr double metresPerMM = 0.001;
 constexpr double roundoff = 64 * std::numeric_limits<double>::epsilon();
 constexpr double gauss2 = 0.5773502691896257645;
+constexpr int circleSegments = 128;
+constexpr double maxArcAngle = 2 * std::numbers::pi / circleSegments;
+constexpr double tangentTolerance = 1e-10;
+constexpr auto emptyProfile = "Empty or degenerate extrusion";
 constexpr auto rectangleKey = "rect";
 constexpr auto roundingSourceError = "Round requires a plain rectangle before transforms or booleans";
 constexpr auto roundingRadiusError = "Corner radius must be positive and fit both sides";
@@ -215,7 +220,14 @@ struct Integrals {
         }
     }
 };
-Integrals integrate(const Profile& root) {
+// Both consumers use the same topology changes. Additional samples for
+// drawing circular arcs must never affect the mass or inertia integrals.
+struct Sweep {
+    std::vector<double> events;
+    double eps;
+    Point origin;
+};
+Sweep sweep(const Profile& root) {
     std::vector<const Edge*> edges;
     std::vector<double> events;
     gather(root,edges);
@@ -230,11 +242,20 @@ Integrals integrate(const Profile& root) {
     }
     std::sort(events.begin(),events.end());
     const double eps = (events.back()-events.front())*roundoff;
+    const Point origin{std::midpoint(events.front(),events.back()),std::midpoint(ymin,ymax)};
+    auto last = events.begin();
+    for (double x : events) {
+        if (x - *last > eps) *++last = x;
+    }
+    events.erase(last+1,events.end());
+    return {std::move(events),eps,origin};
+}
+Integrals integrate(const Profile& root) {
+    const auto [events,eps,origin] = sweep(root);
     Integrals result;
-    result.origin = {std::midpoint(events.front(),events.back()),std::midpoint(ymin,ymax)};
-    double a = events.front();
-    for (double b : events) {
-        if (b-a <= eps) continue;
+    result.origin = origin;
+    for (std::size_t slab=1; slab<events.size(); ++slab) {
+        const double a = events[slab-1], b = events[slab];
         auto cuts = slice(root,std::midpoint(a,b),eps);
         if (!cuts.empty()) {
             result.xmin = std::min(result.xmin,a);
@@ -242,12 +263,135 @@ Integrals integrate(const Profile& root) {
             for (std::size_t i = 0; i < cuts.size(); ++i)
                 result.boundary(cuts[i],a,b,i%2 ? 1. : -1.);
         }
-        a = b;
     }
     if (!(result.area > 0) || !std::isfinite(result.area))
-        throw std::domain_error("Empty or degenerate extrusion");
+        throw std::domain_error(emptyProfile);
     return result;
 }
+
+namespace {
+// A shared set of ordinates makes adjacent cap triangles meet exactly,
+// including the point where a hole starts inside another interval.
+struct Station {
+    double x;
+    std::vector<double> y;
+    std::vector<std::size_t> left, right;
+
+    std::span<const double> band(const std::vector<std::size_t>& indices, std::size_t i) const {
+        return std::span{y}.subspan(indices[i],indices[i+1]-indices[i]+1);
+    }
+};
+
+struct Tessellator {
+    double bottom, top, eps;
+    SurfaceMesh result{};
+
+    void cap(Point a, Point b, Point c) {
+        result.triangles.insert(result.triangles.end(),{
+            {a.x,a.y,top},{b.x,b.y,top},{c.x,c.y,top},
+            {a.x,a.y,bottom},{c.x,c.y,bottom},{b.x,b.y,bottom}});
+    }
+    // Boundary traversal keeps solid material to the left, even around holes.
+    void wall(Point a, Point b) {
+        const Vec3 lowA{a.x,a.y,bottom}, lowB{b.x,b.y,bottom};
+        const Vec3 highA{a.x,a.y,top}, highB{b.x,b.y,top};
+        result.triangles.insert(result.triangles.end(),{lowA,lowB,highB,lowA,highB,highA});
+        result.edges.insert(result.edges.end(),{lowA,lowB,highA,highB});
+    }
+    // Orient the exact curve tangent with the boundary. Chord directions
+    // would falsely turn every arc sample into a longitudinal crease.
+    static Point tangent(const Crossing& c, Point p, bool upper) {
+        const auto& [a,b,r] = *c.edge;
+        Point t = r ? Point{c.side*(p.y-a.y),c.side*(a.x-p.x)} : (a.x < b.x ? b-a : a-b);
+        const double scale = (upper ? -1. : 1.) / std::hypot(t.x,t.y);
+        return {scale*t.x,scale*t.y};
+    }
+    Station join(double x, const Crossings& before, const Crossings& after) {
+        Station s{x,{},{},{}};
+        const auto next = [&](const Crossings& cuts, std::size_t index) {
+            if (index == cuts.size()) return std::numeric_limits<double>::infinity();
+            const auto& cut = cuts[index];
+            const auto& [a,b,r] = *cut.edge;
+            // An ulp of error in a circle extremum becomes a visible gap
+            // after the square root. Keep coincident tips on the centreline.
+            if (r && r-std::abs(x-a.x) <= eps) return a.y;
+            return cut.height(x);
+        };
+        const auto direction = [&] { return int(s.left.size()%2)-int(s.right.size()%2); };
+        while (s.left.size() < before.size() || s.right.size() < after.size()) {
+            const double y = std::min(next(before,s.left.size()), next(after,s.right.size()));
+            requireFinite(y);
+            const Point here{x,y};
+            Point first{};
+            bool sharp = false;
+            const auto note = [&](Point t) {
+                if (!first.x && !first.y) first = t;
+                else if (dot2(first,t) < 1-tangentTolerance) sharp = true;
+            };
+            // An X-normal wall exists only where the two sides disagree.
+            if (const int d = direction()) {
+                const Point previous{x,s.y.back()};
+                if (d > 0) wall(previous,here);
+                else wall(here,previous);
+                note({0.,double(d)});
+            }
+            const auto consume = [&](const Crossings& cuts, std::vector<std::size_t>& indices) {
+                while (indices.size() < cuts.size() && next(cuts,indices.size()) <= y+eps) {
+                    note(tangent(cuts[indices.size()],here,indices.size()%2));
+                    indices.push_back(s.y.size());
+                }
+            };
+            consume(before,s.left);
+            consume(after,s.right);
+            if (const int d = direction()) note({0.,double(d)});
+            if (sharp) result.edges.insert(result.edges.end(),{{x,y,bottom},{x,y,top}});
+            s.y.push_back(y);
+        }
+        return s;
+    }
+
+    // Two fans sharing the diagonal from upper left to lower right retain
+    // all split points from both neighbouring slabs, with no T-junctions.
+    void strip(double a, std::span<const double> left, double b, std::span<const double> right) {
+        const Point highA{a,left.back()}, lowB{b,right.front()};
+        for (std::size_t j=1; j<left.size(); ++j) cap({a,left[j-1]},lowB,{a,left[j]});
+        for (std::size_t j=1; j<right.size(); ++j) cap(highA,{b,right[j-1]},{b,right[j]});
+        wall({a,left.front()},lowB);
+        wall({b,right.back()},highA);
+    }
+    void slab(const Station& a, const Station& b, const Crossings& cuts) {
+        std::vector<double> samples;
+        for (std::size_t i=0; i<cuts.size(); i+=2) {
+            const auto& lo = cuts[i];
+            const auto& hi = cuts[i+1];
+            auto left = a.band(a.right,i);
+            const auto right = b.band(b.left,i);
+            samples.clear();
+            for (auto edge : {lo.edge,hi.edge}) if (const double r = edge->radius) {
+                const double center = edge->a.x;
+                const auto angle = [&](double x) { return std::asin(std::clamp((x-center)/r,-1.,1.)); };
+                const double first = angle(a.x), arc = angle(b.x)-first;
+                const int n = int(std::ceil(arc/maxArcAngle));
+                for (int j=1; j<n; ++j) samples.push_back(center+r*std::sin(first+arc*j/n));
+            }
+            // A thin lens may close to a point at both ends of a single slab.
+            if (left.size()==1 && right.size()==1) samples.push_back(std::midpoint(a.x,b.x));
+            std::sort(samples.begin(),samples.end());
+            double x = a.x;
+            std::array<double,2> previous{};
+            for (double u : samples) {
+                if (u-x <= eps || b.x-u <= eps) continue;
+                const std::array next{lo.height(u),hi.height(u)};
+                strip(x,left,u,next);
+                previous = next;
+                left = previous;
+                x = u;
+            }
+            strip(x,left,b.x,right);
+        }
+    }
+};
+} // namespace
 } // namespace cad::geometry_detail
 
 namespace cad {
@@ -381,6 +525,24 @@ Length Solid3D::bottom() const { return base_; }
 Bounds3 Solid3D::bounds() const {
     const auto s = integrate(*shape_.profile_);
     return {{s.xmin,s.ymin,base_.si},{s.xmax,s.ymax,top().si}};
+}
+SurfaceMesh Solid3D::mesh() const {
+    const auto& profile = *shape_.profile_;
+    const auto plan = sweep(profile);
+    Tessellator builder{bottom().si,top().si,plan.eps};
+    Crossings cuts;
+    Station previous{};
+    for (std::size_t i=0; i<plan.events.size(); ++i) {
+        const double x = plan.events[i];
+        Crossings next;
+        if (i+1 < plan.events.size()) next = slice(profile,std::midpoint(x,plan.events[i+1]),plan.eps);
+        auto current = builder.join(x,cuts,next);
+        builder.slab(previous,current,cuts);
+        previous = std::move(current);
+        cuts = std::move(next);
+    }
+    if (builder.result.triangles.empty()) throw std::domain_error(emptyProfile);
+    return std::move(builder.result);
 }
 MassProperties Solid3D::massProperties() const {
     const double density = material().density.si;

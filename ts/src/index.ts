@@ -1,4 +1,5 @@
 export * from "./ModelBuilders.ts"
-export { createEngine } from "./Engine.ts"
-export type { Trace } from "./Simulation.ts"
+export { createEngine, type MeshPart } from "./Engine.ts"
+export type { Trace, MotionSample, SampledTrace } from "./Simulation.ts"
 export type { Body } from "./Native.ts"
+export { definePlugin, type Plugin } from "./Plugins.ts"

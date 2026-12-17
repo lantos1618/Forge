@@ -21,6 +21,8 @@ constexpr double area = width * thickness;
 constexpr double totalMass = density * thickness * (length * width + std::numbers::pi * radius * radius);
 constexpr double badNumber = std::numeric_limits<double>::quiet_NaN();
 constexpr uint32_t resolution = 12;
+constexpr uint32_t xyz = 3, floatsPerTriangle = 3 * xyz, floatsPerLine = 2 * xyz;
+constexpr double meshTolerance = 1e-6;
 
 struct SceneBytes {
     std::vector<uint8_t> bytes;
@@ -72,18 +74,31 @@ int main() {
         double residual = 0;
         CadSlide state{};
         CadBody body{};
+        CadMesh mesh{};
         CadStress stress{};
         uint32_t count = 1;
         double safety = 0, vm = 0;
         check(cad_body(nullptr,guide,&body) < 0 && *cad_error(nullptr), "null handle");
         check(cad_eval_ir(e,nullptr,1) < 0 && *cad_error(e), "null bytes");
         check(cad_resolve_constraints(e,&dof,&residual) < 0, "unloaded scene");
+        check(cad_mesh(e,guide,block,&mesh) < 0, "unloaded mesh");
         check(cad_slide_read(e,&state) < 0 && cad_physics_step(e,dt,1) < 0, "missing slide");
         check(cad_stress_field(e,study,&count) == nullptr && count == 0, "missing field");
         const SceneBytes scene;
         check(scene.load(e) == 0 && !*cad_error(e), "load");
         check(cad_body(e,slider,&body) == 0 && near(body.mass_kg,totalMass), "compound mass");
         check(cad_body(e,slider,nullptr) < 0 && cad_body(e,2,&body) < 0, "bad body read");
+        check(cad_mesh(e,slider,cylinder,nullptr) < 0 && cad_mesh(e,guide,cylinder,&mesh) < 0,
+              "bad mesh read");
+        check(cad_mesh(e,slider,cylinder,&mesh) == 0 && mesh.triangles && mesh.edges &&
+              mesh.triangle_floats && mesh.triangle_floats % floatsPerTriangle == 0 &&
+              mesh.edge_floats && mesh.edge_floats % floatsPerLine == 0 &&
+              near(mesh.mass_kg,density * thickness * std::numbers::pi * radius * radius),
+              "mesh child mass and layout");
+        // Calling cad_mesh directly must solve the mates before emitting points.
+        for (uint32_t i = xyz-1; i < mesh.triangle_floats; i += xyz)
+            check(near(mesh.triangles[i],thickness,meshTolerance) ||
+                  near(mesh.triangles[i],2*thickness,meshTolerance), "resolved mesh elevation");
         check(cad_resolve_constraints(e,&dof,nullptr) < 0, "null residual");
         check(cad_resolve_constraints(e,&dof,&residual) == 0 && dof == 3 && residual < 1e-9,
               "constraint solve");
@@ -128,9 +143,10 @@ int main() {
         check(cad_stress_solve(e,study,&safety,&vm) == 0 && vm == 0 && std::isinf(safety), "zero load");
         check(SceneBytes(true).load(e) == 0 && cad_slide_read(e,&state) < 0
               && !cad_stress_field(e,study,&count), "successful reload invalidation");
-        check(cad_resolve_constraints(e,&dof,&residual) < 0 && *cad_error(e)
+        check(cad_mesh(e,slider,block,&mesh) < 0 &&
+              cad_resolve_constraints(e,&dof,&residual) < 0 && *cad_error(e)
               && cad_slide_begin(e,joint,&state) < 0, "conflicting locked mates");
-        std::cout << "PASS C ABI, scene reload, pose, slide and bar stress\n";
+        std::cout << "PASS C ABI, scene reload, pose, mesh, slide and bar stress\n";
         return 0;
     } catch (const std::exception& ex) {
         std::cerr << ex.what() << " " << cad_error(e) << '\n';

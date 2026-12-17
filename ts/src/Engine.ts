@@ -1,7 +1,7 @@
 import { encode } from "./IrEncoder.ts"
-import { native, type Body } from "./Native.ts"
-import { simulate, type Trace } from "./Simulation.ts"
-import { u, type Controls, type Infer, type Millimeters } from "./ModelBuilders.ts"
+import { native, type Body, type SolidMesh } from "./Native.ts"
+import { sampleMotion, simulate, type Trace } from "./Simulation.ts"
+import { u, type Controls, type Infer, type Millimeters, type Parts } from "./ModelBuilders.ts"
 import type { Model, PhysicsStudy, StressStudy, StressResult, Search, Candidate } from "./Studies.ts"
 
 const BAD_MODEL = "All studies must use the engine's model function"
@@ -12,6 +12,15 @@ const MISSING_PHYSICS = "Register a physics study to simulate motion"
 const BAD_SEARCH = "Build the optimization with the engine's controls and b.optimize"
 const BAD_OBJECTIVE = "Expected a finite objective"
 const INFEASIBLE = "No feasible candidate within the evaluation budget"
+const ASSEMBLY = "assembly"
+
+/** One solid at its solved assembly pose. Flat xyz in metres, grouped into
+ * triangles (three points) or feature lines (two points). Buffers are owned
+ * by the caller. Path components are the builder's unmodified object keys. */
+export interface MeshPart extends SolidMesh {
+  readonly path: string[]
+  readonly color: string
+}
 
 type Studies<M extends Model> = Record<string, StressStudy<M>>
 interface Config<C extends Controls, M extends Model, S extends Studies<M>> {
@@ -41,6 +50,16 @@ function evaluate<C extends Controls, M extends Model, S extends Studies<M>>(
     if (!config.physics) throw new Error(MISSING_PHYSICS)
     return motion ??= simulate(scene, model, ir.jointIds, config.physics)
   }
+  function trace(maxSamples?: number) {
+    if (!config.physics) throw new Error(MISSING_PHYSICS)
+    const result = sampleMotion(scene, model, ir.jointIds, config.physics, maxSamples)
+    // Keep the small summary for downstream studies. The caller owns samples.
+    if (!motion) {
+      const { samples, ...summary } = result
+      motion = Object.freeze(summary)
+    }
+    return result
+  }
   function solve(study: StressStudy<M>) {
     const previous = stresses.get(study)
     if (previous) return previous
@@ -51,7 +70,25 @@ function evaluate<C extends Controls, M extends Model, S extends Studies<M>>(
     stresses.set(study, record)
     return record
   }
-  return { resolved, run, solve }
+  // Tessellation is optional. Solve and optimization runs never need it.
+  function mesh(): MeshPart[] {
+    const result: MeshPart[] = []
+    function collect(parts: Parts, parent: string[]) {
+      for (const [name, part] of Object.entries(parts)) {
+        const path = [...parent, name]
+        if (part.kind === ASSEMBLY) {
+          collect(part.parts, path)
+          continue
+        }
+        // The IR encoder requires a material for each solid before resolution.
+        const { body, child } = ir.location(part)
+        result.push({ path, color: part.mat!.color, ...scene.mesh(body, child) })
+      }
+    }
+    collect(model.parts, [])
+    return result
+  }
+  return { model, resolved, run, trace, solve, mesh }
 }
 
 export function createEngine<C extends Controls, M extends Model, S extends Studies<M> = {}>(
@@ -133,9 +170,16 @@ export function createEngine<C extends Controls, M extends Model, S extends Stud
   }])) as Solvers<S>
   return {
     set, optimize,
+    get controls(): C { return controls },
+    get joints(): M["jointsMap"] { return active().model.jointsMap },
+    get hasPhysics() { return !!physics },
     get settings(): Readonly<Infer<C>> { return current },
     resolve: () => active().resolved,
-    physics: { run: async () => active().run() },
+    mesh: () => active().mesh(),
+    physics: {
+      run: async () => active().run(),
+      trace: async (maxSamples?: number) => active().trace(maxSamples),
+    },
     stress: solvers,
   }
 }

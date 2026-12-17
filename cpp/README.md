@@ -1,4 +1,4 @@
-# Valve Lab C++20
+# Forge C++20
 
 Compute the mass of a cut profile, solve an assembly, drive a slide and feed its peak reaction into a static stress study. The [native example](examples/enclosure.hpp) connects these operations in one design. The [TypeScript API](../ts) uses the same library through Node-API.
 
@@ -19,7 +19,7 @@ cmake --build build/cmake -j4
 ctest --test-dir build/cmake --output-on-failure
 ```
 
-The native targets depend only on the C++ standard library. `make addon` additionally needs the development headers installed by `npm ci` in [ts](../ts).
+The core library uses the C++ standard library. `make addon` also needs the development headers installed by `npm ci` in [ts](../ts). On macOS, `make viewer viewer-test` builds the optional Objective-C++ and Metal app and tests its camera and timeline. The viewer uses the Node executable found at build time.
 
 ## Cut a frame
 
@@ -65,4 +65,6 @@ Create one `EngineHandle` per active scene and thread. Load a versioned binary s
 
 Call `cad_resolve_constraints` before inspecting poses. Use `cad_slide_begin`, `cad_slide_load`, `cad_physics_step` and `cad_slide_read` for a guided body. For an axial study use `cad_define_bar`, `cad_stress_solve` and `cad_stress_read`. The borrowed `cad_stress_field` pointer expires on redefinition, another solve of that study, scene reload or destruction. Call `cad_engine_destroy` when done.
 
-The [benchmark report](BENCHMARKS.md) covers native calls and the Node interface. The [ram replay](docs/physics.md#replaying-the-archived-ram) uses recorded forces. The native library has no renderer or compressible gas solver.
+Use `cad_mesh` after resolution to get world-space triangles and feature lines for one solid. Copy the borrowed arrays before requesting the next mesh, reloading the scene or destroying the handle. The [viewer](viewer) renders on the GPU. Meshing and simulation run on the CPU.
+
+The [benchmark report](BENCHMARKS.md) covers native calls and the Node interface. The [ram replay](docs/physics.md#replaying-the-archived-ram) uses recorded forces. The native library has no compressible gas solver.

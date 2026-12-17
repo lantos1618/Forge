@@ -1,0 +1,102 @@
+#include "Camera.hpp"
+
+#include <iostream>
+#include <stdexcept>
+
+namespace {
+using viewer::Camera;
+using viewer::View;
+constexpr auto failure = "Camera projection check failed";
+constexpr auto success = "Camera passed: presets, fit, orbit, pan, cursor zoom and Metal depth";
+constexpr float tolerance = 0.001f;
+constexpr float width = 1000, height = 600;
+constexpr simd_float3 origin{0, 0, 0};
+constexpr simd_float3 box{40, 25, 5};
+constexpr simd_float3 offset{30, -12, 14};
+
+void check(bool ok) {
+    if (!ok) throw std::runtime_error(failure);
+}
+
+void near(float actual, float expected) {
+    check(std::abs(actual - expected) < tolerance);
+}
+
+void presets() {
+    Camera c;
+    c.resize(width, height);
+    const auto x = c.project({1, 0, 0});
+    const auto y = c.project({0, 1, 0});
+    const auto z = c.project({0, 0, 1});
+    check(x.x > y.x && y.x > width / 2 && x.y > height / 2 && y.y < height / 2);
+    check(z.y < height / 2 && z.z < c.project(origin).z);
+
+    c.orient(View::Top);
+    c.fit(offset - box, offset + box);
+    const float scale = c.unitsPerPoint();
+    near(scale, 1.25f * 2 * box.y / height);
+    for (const auto view : {View::Top, View::Front, View::Right, View::Iso}) {
+        c.orient(view);
+        const auto center = c.project(offset);
+        near(center.x, width / 2);
+        near(center.y, height / 2);
+        near(center.z, 0.5f);
+        near(c.unitsPerPoint(), scale);
+        if (view == View::Iso) continue;
+        const auto right = view == View::Right ? simd_float3{0, 1, 0} : simd_float3{1, 0, 0};
+        const auto up = view == View::Top ? simd_float3{0, 1, 0} : simd_float3{0, 0, 1};
+        near(c.project(offset + right).x, center.x + 1 / scale);
+        near(c.project(offset + up).y, center.y - 1 / scale);
+        check(c.project(offset + simd_cross(right, up)).z < center.z);
+    }
+}
+
+void navigation() {
+    Camera c;
+    c.resize(width, height);
+    c.fit(offset - box, offset + box);
+    const auto before = c.project(box);
+    c.pan(-89, 27);
+    const auto cursor = c.project(box);
+    near(cursor.x, before.x - 89);
+    near(cursor.y, before.y + 27);
+    const float scale = c.unitsPerPoint();
+    c.zoom(3, cursor.x, cursor.y);
+    near(c.unitsPerPoint(), scale / 3);
+    near(c.project(box).x, cursor.x);
+    near(c.project(box).y, cursor.y);
+    c.zoom(0, cursor.x, cursor.y);
+    near(c.unitsPerPoint(), scale / 3);
+    c.resize(0, 0);
+    c.fit(origin, origin);
+    check(std::isfinite(c.project(box).x) && c.unitsPerPoint() > 0);
+}
+
+void fitAndOrbit() {
+    Camera c;
+    c.resize(height, width);
+    const auto half = box * 125.f;
+    c.fit(offset - half, offset + half);
+    for (int i = 0; i < 60; ++i) {
+        for (float x : {-half.x, half.x})
+            for (float y : {-half.y, half.y})
+                for (float z : {-half.z, half.z}) {
+                    const auto p = c.project(offset + simd_float3{x, y, z});
+                    check(p.z > 0 && p.z < 1);
+                    if (!i) {
+                        check(p.x >= height * 0.1f - tolerance && p.x <= height * 0.9f + tolerance);
+                        check(p.y >= width * 0.1f - tolerance && p.y <= width * 0.9f + tolerance);
+                    }
+                }
+        c.orbit(31, 21);
+        c.zoom(2, height / 4, width / 3);
+    }
+}
+} // namespace
+
+int main() {
+    presets();
+    navigation();
+    fitAndOrbit();
+    std::cout << success << '\n';
+}
