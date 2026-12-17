@@ -1,0 +1,23 @@
+cmake_minimum_required(VERSION 3.20)
+project(ValveLabCAD LANGUAGES CXX)
+add_library(cad STATIC
+    src/geom.cpp src/assembly.cpp src/resolver_lm.cpp src/physics_xpbd.cpp
+    src/fea_tet4.cpp src/optimize.cpp src/scene_ir.cpp src/ffi.cpp)
+target_include_directories(cad PUBLIC include)
+target_compile_features(cad PUBLIC cxx_std_20)
+set_target_properties(cad PROPERTIES CXX_EXTENSIONS OFF POSITION_INDEPENDENT_CODE ON)
+add_executable(benchmark bench/benchmark.cpp)
+target_link_libraries(benchmark PRIVATE cad)
+
+include(CTest)
+if(BUILD_TESTING)
+    foreach(suite geom assembly resolver physics fea optimize ffi)
+        add_executable(${suite}_test tests/${suite}_test.cpp)
+        target_link_libraries(${suite}_test PRIVATE cad)
+        if(suite STREQUAL "physics")
+            add_test(NAME physics COMMAND physics_test "${CMAKE_CURRENT_SOURCE_DIR}/../Handoff/light-ram-0.19.0.csv")
+        else()
+            add_test(NAME ${suite} COMMAND ${suite}_test)
+        endif()
+    endforeach()
+endif()

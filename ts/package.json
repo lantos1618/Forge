@@ -1,0 +1,23 @@
+{
+  "name": "valvelab-cad",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": "./src/index.ts",
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "scripts": {
+    "build": "make -C ../cpp addon",
+    "check": "tsc --noEmit",
+    "test": "npm run build && npm run check && node --test tests/*.test.ts",
+    "example": "node examples/enclosure.ts",
+    "bench": "node bench.ts"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "node-addon-api": "^8.9.2",
+    "node-api-headers": "^1.4.0",
+    "typescript": "5.9.3"
+  }
+}

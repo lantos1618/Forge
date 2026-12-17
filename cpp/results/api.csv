@@ -1,0 +1,4 @@
+workload,samples,p50_us,p95_us,checksum
+api_build_resolve,25,509.458,808.792,1.0186023459290343
+api_slide_1500x4,25,94.333,113.500,20176.521050091753
+api_enclosure_slide_stop_optimize,25,36703.417,46260.625,0.9786050869559131

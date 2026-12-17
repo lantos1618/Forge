@@ -1,0 +1,141 @@
+import { encode } from "./IrEncoder.ts"
+import { native, type Body } from "./Native.ts"
+import { simulate, type Trace } from "./Simulation.ts"
+import { u, type Controls, type Infer, type Millimeters } from "./ModelBuilders.ts"
+import type { Model, PhysicsStudy, StressStudy, StressResult, Search, Candidate } from "./Studies.ts"
+
+const BAD_MODEL = "All studies must use the engine's model function"
+const BAD_SOURCE = "Peak loads require the engine's physics study"
+const BAD_CONTROL = "Unknown, nonfinite or out-of-range input"
+const BAD_STUDY = "Register this stress study on the engine"
+const MISSING_PHYSICS = "Register a physics study to simulate motion"
+const BAD_SEARCH = "Build the optimization with the engine's controls and b.optimize"
+const BAD_OBJECTIVE = "Expected a finite objective"
+const INFEASIBLE = "No feasible candidate within the evaluation budget"
+
+type Studies<M extends Model> = Record<string, StressStudy<M>>
+interface Config<C extends Controls, M extends Model, S extends Studies<M>> {
+  controls: C
+  model: (settings: Infer<C>) => M
+  physics?: PhysicsStudy<M>
+  stress?: S
+}
+type Solvers<S> = { readonly [K in keyof S]: { solve(): Promise<StressResult> } }
+type Bodies<M extends Model> = { readonly [K in keyof M["parts"]]: Body }
+
+function evaluate<C extends Controls, M extends Model, S extends Studies<M>>(
+  config: Config<C, M, S>, settings: Infer<C>,
+) {
+  const model = config.model(settings)
+  const ir = encode(model)
+  const scene = new native.Scene(ir.bytes)
+  const diagnostics = scene.resolve()
+  const entries = Object.keys(model.parts).map((name, i) => [name, Object.freeze(scene.body(i))] as const)
+  const mass = u.kg(entries.reduce((sum, [, body]) => sum + body.mass, 0))
+  const bodies = Object.freeze(Object.fromEntries(entries)) as Bodies<M>
+  const resolved = Object.freeze({ ...diagnostics, mass, bodies, parts: model.parts as M["parts"] })
+  const stresses = new Map<object, StressResult>()
+  let motion: Trace | undefined
+
+  function run() {
+    if (!config.physics) throw new Error(MISSING_PHYSICS)
+    return motion ??= simulate(scene, model, ir.jointIds, config.physics)
+  }
+  function solve(study: StressStudy<M>) {
+    const previous = stresses.get(study)
+    if (previous) return previous
+    const { body, child } = ir.location(study.bar(model.parts))
+    const force = typeof study.force === "symbol" ? run().peakReactionForce : study.force
+    const result = scene.stress(body, child, force, study.resolution)
+    const record = Object.freeze({ ...result, force, passed: result.safetyFactor >= study.targetSafetyFactor })
+    stresses.set(study, record)
+    return record
+  }
+  return { resolved, run, solve }
+}
+
+export function createEngine<C extends Controls, M extends Model, S extends Studies<M> = {}>(
+  config: Config<C, M, S>,
+) {
+  const { controls, physics, model } = config
+  const studies = Object.entries(config.stress ?? {}) as [string, StressStudy<M>][]
+  const registered = new Map<object, StressStudy<M>>()
+  if (physics && physics.model !== model) throw new Error(BAD_MODEL)
+  for (const [, study] of studies) {
+    if (study.model !== model) throw new Error(BAD_MODEL)
+    if (typeof study.force === "symbol" && study.force !== physics?.peakLoads) throw new Error(BAD_SOURCE)
+    registered.set(study, study)
+  }
+
+  const defaults = Object.entries(controls).map(([name, spec]) => [name, spec.value])
+  let current = Object.freeze(Object.fromEntries(defaults)) as Infer<C>
+  let cache: ReturnType<typeof evaluate<C, M, S>> | undefined
+  const design = (settings: Infer<C>) => evaluate({ controls, model, physics }, settings)
+  const active = () => cache ??= design(current)
+
+  function set(patch: Partial<Infer<C>>) {
+    let changed = false
+    for (const [name, value] of Object.entries(patch)) {
+      const spec = controls[name]
+      if (!Object.hasOwn(controls, name) || typeof value !== "number" || !Number.isFinite(value) ||
+          value < spec.min || value > spec.max) throw new RangeError(BAD_CONTROL + " · " + name)
+      if (current[name] !== value) changed = true
+    }
+    if (changed) {
+      current = Object.freeze({ ...current, ...patch }) as Infer<C>
+      cache = undefined
+    }
+  }
+
+  // Search immutable trial settings. Neither a failed evaluation nor a successful
+  // optimum changes the live design until the caller explicitly calls set().
+  async function optimize(search: Search<C>) {
+    const { vary, maxEvaluations } = search
+    if (search.controls !== controls || !maxEvaluations) throw new Error(BAD_SEARCH)
+    const start = current
+    let best: { settings: Readonly<Infer<C>>; objective: number } | undefined
+    let evaluations = 0
+    native.optimize(
+      Float64Array.from(vary, k => controls[k].min),
+      Float64Array.from(vary, k => controls[k].max),
+      Float64Array.from(vary, k => start[k]),
+      maxEvaluations, point => {
+        ++evaluations
+        const changes = Object.fromEntries(vary.map((name, i) => [name, point[i] as Millimeters]))
+        const settings = Object.freeze({ ...start, ...changes }) as Infer<C>
+        const trial = design(settings)
+        const context: Candidate<C> = {
+          settings,
+          model: trial.resolved,
+          stress(study) {
+            const target = registered.get(study)
+            if (!target) throw new Error(BAD_STUDY)
+            return trial.solve(target)
+          },
+        }
+        const objective = search.minimize(context)
+        if (!Number.isFinite(objective)) throw new RangeError(BAD_OBJECTIVE)
+        const failures = search.require?.(context).filter(ok => !ok).length ?? 0
+        if (!failures && (!best || objective < best.objective)) best = { settings, objective }
+        // Keep feasible and infeasible scores disjoint even for negative costs.
+        return failures + Math.atan(objective) / Math.PI
+      },
+    )
+    if (!best) throw new Error(INFEASIBLE)
+    return Object.freeze({ ...best, evaluations })
+  }
+
+  const solvers = Object.fromEntries(studies.map(([key, study]) => [key, {
+    async solve() {
+      const result = active().solve(study)
+      return { ...result, field: result.field.slice() }
+    },
+  }])) as Solvers<S>
+  return {
+    set, optimize,
+    get settings(): Readonly<Infer<C>> { return current },
+    resolve: () => active().resolved,
+    physics: { run: async () => active().run() },
+    stress: solvers,
+  }
+}

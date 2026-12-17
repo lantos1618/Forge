@@ -1,0 +1,79 @@
+import { u, type Joint, type Seconds, type SlideJoint } from "./ModelBuilders.ts"
+import type { Drive, Model, Motion, PhysicsStudy, Scenario, SlideCommands } from "./Studies.ts"
+import type { Scene } from "./Native.ts"
+
+const ONE_SLIDE = "A physics study needs one grounded slide"
+const BAD_SCENARIO = "Use one optional drive, one optional release and a positive recording duration"
+const BAD_DURATION = "Recording duration must be a whole number of outer time steps"
+const ZERO_FORCE = u.N(0)
+const ZERO_GRAVITY = [u.mPerS2(0), u.mPerS2(0), u.mPerS2(0)] as const
+const STEP_ROUNDOFF = 1e-10
+const SLIDE = "slide"
+
+export interface Trace extends Motion {
+  readonly duration: Seconds
+  readonly steps: number
+  readonly releasedAt?: Seconds
+}
+
+export function simulate<M extends Model>(scene: Scene, model: M, jointIds: ReadonlyMap<Joint, number>,
+                                         study: PhysicsStudy<M>): Trace {
+  const slides = Object.entries(model.jointsMap).filter(
+    (entry): entry is [string, SlideJoint] => entry[1].kind === SLIDE)
+  if (slides.length !== 1) throw new Error(ONE_SLIDE)
+  const [[name, slide]] = slides
+  const index = jointIds.get(slide)
+  if (index === undefined) throw new Error(ONE_SLIDE)
+  let drive: Drive | undefined
+  let next: (() => void) | undefined
+  let duration: Seconds | undefined
+  let releasedAt: Seconds | undefined
+  let time = u.s(0)
+  const commands: SlideCommands = {
+    drive(input) {
+      if (drive || duration || !Number.isFinite(input.force)) throw new Error(BAD_SCENARIO)
+      drive = input
+    },
+    release() {
+      if (!drive || releasedAt !== undefined) throw new Error(BAD_SCENARIO)
+      releasedAt = time
+    },
+  }
+  study.scenario({
+    joints: { [name]: commands } as Scenario<M>["joints"],
+    then(fn) {
+      if (next || !drive?.until || duration) throw new Error(BAD_SCENARIO)
+      next = fn
+    },
+    record(options) {
+      if (duration || !(options.duration > 0)) throw new Error(BAD_SCENARIO)
+      duration = options.duration
+    },
+  })
+  if (!duration) throw new Error(BAD_SCENARIO)
+  const { step, substeps, gravity = ZERO_GRAVITY } = study
+  const count = duration / step
+  const steps = Math.round(count)
+  if (steps < 1 || !Number.isSafeInteger(steps) || Math.abs(steps - count) > STEP_ROUNDOFF)
+    throw new Error(BAD_DURATION)
+
+  let state = scene.begin(index)
+  function checkRelease() {
+    if (releasedAt === undefined && drive?.until?.(state)) {
+      next?.()
+      if (releasedAt === undefined) commands.release()
+    }
+  }
+  checkRelease()
+  // Cross the Node boundary only at a possible decision point. A constant
+  // load can run in one batch without changing the native step or substeps.
+  for (let i = 0; i < steps;) {
+    const active = releasedAt === undefined ? drive : undefined
+    const ticks = active?.until ? 1 : steps - i
+    state = scene.step(step, substeps, ticks, active?.force ?? ZERO_FORCE, ...gravity)
+    i += ticks
+    time = u.s(i * step)
+    checkRelease()
+  }
+  return Object.freeze({ ...state, duration, steps, releasedAt })
+}

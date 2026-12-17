@@ -1,0 +1,166 @@
+#define NODE_ADDON_API_CPP_EXCEPTIONS_ALL
+#include <napi.h>
+#include "cad/ffi.h"
+#include "cad/optimize.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <limits>
+#include <memory>
+#include <stdexcept>
+
+namespace {
+using namespace Napi;
+namespace key {
+constexpr auto scene = "Scene", optimize = "optimize", resolve = "resolve", body = "body";
+constexpr auto begin = "begin", step = "step", stress = "stress";
+constexpr auto dof = "degreesOfFreedom", residual = "residual", mass = "mass";
+constexpr auto translation = "translation", rotation = "rotation";
+constexpr auto position = "position", velocity = "velocity", spring = "springForce";
+constexpr auto stop = "stopForce", peak = "peakReactionForce";
+constexpr auto safety = "safetyFactor", vm = "maxVonMises", displacement = "maxDisplacement";
+constexpr auto nodes = "nodes", elements = "elements", iterations = "iterations", field = "field";
+}
+constexpr auto invalidIR = "Expected a CAD scene encoded as Uint8Array";
+constexpr auto invalidField = "Missing native stress field";
+constexpr auto invalidNumber = "Expected a finite number";
+constexpr auto invalidIndex = "Expected a nonnegative integer within native range";
+constexpr auto invalidVector = "Expected a Float64Array";
+constexpr auto invalidBatch = "A batch must contain at least one step";
+constexpr uint32_t activeStudy = 0; // TS owns a copy of each completed study.
+
+double scalar(Value v) {
+    if (!v.IsNumber()) throw std::invalid_argument(invalidNumber);
+    const double x = v.As<Number>().DoubleValue();
+    if (!std::isfinite(x)) throw std::invalid_argument(invalidNumber);
+    return x;
+}
+int indexOf(Value v) {
+    const double x = scalar(v);
+    if (x < 0 || x > std::numeric_limits<int>::max() || std::trunc(x) != x)
+        throw std::invalid_argument(invalidIndex);
+    return static_cast<int>(x);
+}
+std::vector<double> vectorOf(Value v) {
+    if (!v.IsTypedArray() || v.As<TypedArray>().TypedArrayType() != napi_float64_array)
+        throw std::invalid_argument(invalidVector);
+    const auto array = v.As<Float64Array>();
+    if (!array.ElementLength()) throw std::invalid_argument(invalidVector);
+    return {array.Data(),array.Data()+array.ElementLength()};
+}
+template<typename Container>
+Float64Array numbers(Env env, const Container& values) {
+    auto array = Float64Array::New(env,std::size(values));
+    std::copy(std::begin(values),std::end(values),array.Data());
+    return array;
+}
+Object motion(Env env, const CadSlide& s) {
+    auto out = Object::New(env);
+    out.Set(key::position,s.position);
+    out.Set(key::velocity,s.velocity);
+    out.Set(key::spring,s.spring_force);
+    out.Set(key::stop,s.stop_force);
+    out.Set(key::peak,s.peak_reaction);
+    return out;
+}
+
+class Scene : public ObjectWrap<Scene> {
+    std::unique_ptr<EngineHandle,decltype(&cad_engine_destroy)> owner{cad_engine_create(),cad_engine_destroy};
+    EngineHandle* handle = owner.get();
+
+    void check(int32_t code) const {
+        if (code) throw std::runtime_error(cad_error(handle));
+    }
+    Napi::Value resolve(const CallbackInfo& info) {
+        int32_t dof{};
+        double residual{};
+        check(cad_resolve_constraints(handle,&dof,&residual));
+        auto out = Object::New(info.Env());
+        out.Set(key::dof,dof);
+        out.Set(key::residual,residual);
+        return out;
+    }
+    Napi::Value body(const CallbackInfo& info) {
+        CadBody data{};
+        check(cad_body(handle,indexOf(info[0]),&data));
+        auto out = Object::New(info.Env());
+        out.Set(key::mass,data.mass_kg);
+        out.Set(key::translation,numbers(info.Env(),data.translation));
+        out.Set(key::rotation,numbers(info.Env(),data.rotation_wxyz));
+        return out;
+    }
+    Napi::Value begin(const CallbackInfo& info) {
+        CadSlide state{};
+        check(cad_slide_begin(handle,indexOf(info[0]),&state));
+        return motion(info.Env(),state);
+    }
+    Napi::Value step(const CallbackInfo& info) {
+        const double dt = scalar(info[0]);
+        const int substeps = indexOf(info[1]);
+        const int ticks = indexOf(info[2]);
+        if (!ticks) throw std::invalid_argument(invalidBatch);
+        check(cad_slide_load(handle,scalar(info[3]),scalar(info[4]),scalar(info[5]),scalar(info[6])));
+        for (int i=0; i<ticks; ++i) check(cad_physics_step(handle,dt,substeps));
+        CadSlide state{};
+        check(cad_slide_read(handle,&state));
+        return motion(info.Env(),state);
+    }
+    Napi::Value stress(const CallbackInfo& info) {
+        check(cad_define_bar(handle,activeStudy,indexOf(info[0]),indexOf(info[1]),
+                             scalar(info[2]),indexOf(info[3])));
+        double factor{}, stress{};
+        check(cad_stress_solve(handle,activeStudy,&factor,&stress));
+        CadStress s{};
+        check(cad_stress_read(handle,activeStudy,&s));
+        uint32_t count{};
+        const auto data = cad_stress_field(handle,activeStudy,&count);
+        if (!data || count != s.nodes) throw std::runtime_error(invalidField);
+        auto field = Float32Array::New(info.Env(),count);
+        std::copy_n(data,count,field.Data());
+        auto out = Object::New(info.Env());
+        out.Set(key::safety,factor);
+        out.Set(key::vm,stress);
+        out.Set(key::displacement,s.max_displacement);
+        out.Set(key::residual,s.residual);
+        out.Set(key::iterations,s.iterations);
+        out.Set(key::nodes,s.nodes);
+        out.Set(key::elements,s.elements);
+        out.Set(key::field,field);
+        return out;
+    }
+public:
+    explicit Scene(const CallbackInfo& info) : ObjectWrap<Scene>(info) {
+        if (!handle) throw std::bad_alloc{};
+        if (!info[0].IsTypedArray() || info[0].As<TypedArray>().TypedArrayType()!=napi_uint8_array)
+            throw std::invalid_argument(invalidIR);
+        const auto data = info[0].As<Uint8Array>();
+        if (data.ElementLength() > UINT32_MAX) throw std::length_error(invalidIR);
+        check(cad_eval_ir(handle,data.Data(),static_cast<uint32_t>(data.ElementLength())));
+    }
+    static Function create(Napi::Env env) {
+        return DefineClass(env,key::scene,{
+            InstanceMethod(key::resolve,&Scene::resolve), InstanceMethod(key::body,&Scene::body),
+            InstanceMethod(key::begin,&Scene::begin), InstanceMethod(key::step,&Scene::step),
+            InstanceMethod(key::stress,&Scene::stress),
+        });
+    }
+};
+
+Value optimize(const CallbackInfo& info) {
+    const auto objective = info[4].As<Function>();
+    const cad::opt::OptimizationSpec search{
+        vectorOf(info[0]),vectorOf(info[1]),vectorOf(info[2]),
+        [&](const std::vector<double>& point) {
+            HandleScope scope(info.Env());
+            return scalar(objective.Call({numbers(info.Env(),point)}));
+        }
+    };
+    return numbers(info.Env(),cad::opt::optimizeNelderMead(search,indexOf(info[3])));
+}
+Object init(Env env, Object exports) {
+    exports.Set(key::scene,Scene::create(env));
+    exports.Set(key::optimize,Function::New(env,optimize));
+    return exports;
+}
+}
+NODE_API_MODULE(cad,init)
