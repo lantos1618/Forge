@@ -1,4 +1,4 @@
-import { Axis, u, type Damping, type Density, type Length, type Millimeters,
+import { Axis, u, type Damping, type Density, type Length, type Millimeters, type Scalar,
   type Pascals, type Radians, type RotaryDamping, type Seconds, type Stiffness, type Vec3 } from "./Units.ts"
 import { physics, stress, optimize } from "./Studies.ts"
 
@@ -19,6 +19,8 @@ const NO_ROTARY_DAMPING = u.NmsPerRad(0)
 const INVALID_HINGE = "Expected a nonzero hinge axis, limits within ±π containing zero and nonnegative damping"
 const INVALID_OPTIONS = "Expected distinct, nonempty option labels and a valid initial index"
 const INVALID_COUNT = "Expected integer input, minimum and maximum"
+const INVALID_RANGE = "Default value outside input range"
+const MM = "mm", BAR = "bar"
 const INVALID_GAS = "Expected a positive chamber, absolute pressures, gamma > 1, Kelvin temperature and timed nonnegative heat"
 const INVALID_TRAVEL = "The travel limits must leave a positive gas volume"
 const INVALID_SLIDE = "Invalid slide axis, limits or damping"
@@ -61,24 +63,25 @@ function positive(...numbers: number[]) {
 }
 
 export interface Input {
-  readonly unit: "mm" | "count" | "choice"
+  readonly unit: typeof MM | typeof BAR | typeof COUNT | typeof CHOICE
   readonly options?: readonly string[]
-  readonly value: Millimeters
-  readonly min: Millimeters
-  readonly max: Millimeters
-  range(min: Millimeters, max: Millimeters): Input
+  readonly value: Scalar
+  readonly min: Scalar
+  readonly max: Scalar
+  range(min: Scalar, max: Scalar): Input
 }
 export type Controls = Readonly<Record<string, Input>>
-export type Infer<C extends Controls> = { -readonly [K in keyof C]: Millimeters }
+export type Infer<C extends Controls> = { -readonly [K in keyof C]: Scalar }
 
-function mm(value: Millimeters, min: Millimeters = -Number.MAX_VALUE, max: Millimeters = Number.MAX_VALUE): Input {
-  finite(value, min, max)
-  if (value < min || value > max) throw new RangeError("Default value outside input range")
-  return Object.freeze({
-    unit: "mm", value, min, max,
-    range: (lo: Millimeters, hi: Millimeters) => mm(value, lo, hi),
-  })
+function continuous(unit:typeof MM | typeof BAR) {
+  return function input(value:Scalar, min:Scalar = -Number.MAX_VALUE, max:Scalar = Number.MAX_VALUE): Input {
+    finite(value, min, max)
+    if (value < min || value > max) throw new RangeError(INVALID_RANGE)
+    return Object.freeze({unit, value, min, max,
+      range: (lo:Scalar, hi:Scalar) => input(value,lo,hi)})
+  }
 }
+const mm = continuous(MM), bar = continuous(BAR)
 
 function count(value:number, min=1, max=MAX_COIL_TURNS): Input {
   if (![value,min,max].every(Number.isSafeInteger)) throw new RangeError(INVALID_COUNT)
@@ -497,7 +500,7 @@ export class Assembly<P extends Parts, J extends JointMap = {}> {
 
 export const b = Object.freeze({
   inputs: <C extends Controls>(schema: C): Readonly<C> => Object.freeze({ ...schema }),
-  mm, count, choice, material, coil, flexure, chamber, joint, physics, stress, optimize,
+  mm, bar, count, choice, material, coil, flexure, chamber, joint, physics, stress, optimize,
   rect(width: Millimeters, height: Millimeters) {
     positive(width, height)
     return new Shape2D(RECT, [width, height])

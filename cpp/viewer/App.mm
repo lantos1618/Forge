@@ -45,13 +45,13 @@ NSString *const trust=@"Open a trusted TypeScript model. Forge executes this fil
 NSString *const ts=@"ts", *const reset=@"Reset dimensions", *const home=@"Fit visible parts   ⌘0";
 NSString *const grid=@"Toggle grid   G", *const edges=@"Toggle feature edges   E", *const reveal=@"Show all parts";
 NSString *const assembly=@"Assembly", *const dimensions=@"Parameters";
-NSString *const empty=@"No editable dimensions", *const millimetres=@"mm", *const separator=@"  /  ";
+NSString *const empty=@"No editable dimensions", *const separator=@"  /  ";
 NSString *const status=@"%lu solids    ·    %.3f g", *const detail=@"%@    ·    %.3f g    ·    %.2f × %.2f × %.2f mm";
 NSString *const motion=@"%.3f mm    ·    %.3f m/s    ·    Spring %.2f N    ·    Stop %.2f N    ·    Peak %.2f N";
 NSString *const hints=@"Drag to orbit     ⇧ drag to pan     Scroll or pinch to zoom";
 NSString *const initial=@"Design", *const study=@"Motion";
 NSString *const poseHelp=@"Run the slide study and inspect the recorded motion.";
-NSString *const numeric=@"Enter a value between %g and %g mm", *const invalid=@"Enter a valid dimension within its range.";
+NSString *const numeric=@"Enter a value between %g and %g %@", *const invalid=@"Enter a valid value within its range.";
 NSString *const openIcon=@"folder", *const reloadIcon=@"arrow.clockwise", *const fitIcon=@"arrow.up.left.and.arrow.down.right";
 NSString *const edgeIcon=@"cube", *const gridIcon=@"grid", *const resetIcon=@"arrow.counterclockwise";
 NSString *const revealIcon=@"eye", *const exportTitle=@"Tools", *const toolsIcon=@"chevron.down";
@@ -477,6 +477,11 @@ NSString *readable(NSString *key) {
     }
     const BOOL changed=_first || ![[_scene[field::parts] valueForKey:field::path] isEqual:[scene[field::parts] valueForKey:field::path]]
         || ![[_scene[field::controls] valueForKey:field::key] isEqual:[scene[field::controls] valueForKey:field::key]];
+    if (!changed && [_interaction updateSupplyFrom:_scene[ui::mechanism] to:scene[ui::mechanism]]) {
+        _scene=scene;
+        [self syncControls];
+        return;
+    }
     _scene=scene;
     _solved=scene[field::motion]!=nil;
     [_view load:scene fit:changed];
@@ -547,10 +552,11 @@ NSString *readable(NSString *key) {
         entry.alignment=NSTextAlignmentRight;
         entry.font=[NSFont monospacedDigitSystemFontOfSize:12 weight:NSFontWeightMedium];
         entry.bezelStyle=NSTextFieldRoundedBezel;
-        entry.toolTip=[NSString stringWithFormat:integer?integerTip:numeric,low,high];
+        entry.toolTip=integer ? [NSString stringWithFormat:integerTip,low,high]
+                              : [NSString stringWithFormat:numeric,low,high,spec[field::unit]];
         entry.accessibilityLabel=key;
         [_parameters addSubview:entry]; [_fields addObject:entry];
-        if (!integer && !choices.count) label(_parameters,millimetres,NSMakeRect(233,y+4,29,18),11,muted);
+        if (!integer && !choices.count) label(_parameters,spec[field::unit],NSMakeRect(233,y+4,29,18),11,muted);
         BOOL ranged=low<high && std::max(std::abs(low),std::abs(high))<unbounded;
         auto slider=[NSSlider sliderWithValue:ranged?[spec[field::value] doubleValue]:0
               minValue:ranged?low:0 maxValue:ranged?high:1 target:self action:@selector(slide:)];

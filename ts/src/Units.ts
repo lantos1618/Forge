@@ -1,8 +1,9 @@
-// Quantities passed to physics and materials store SI values. Sketch dimensions
-// and control values use raw millimetres and reject branded SI quantities.
+// Quantities passed to physics and materials store SI values. Controls use
+// plain numbers in their declared units and reject already-converted SI.
 declare const UnitBrand: unique symbol
 export type Unit<Tag extends string> = number & { readonly [UnitBrand]: Tag }
-export type Millimeters = number & { readonly [UnitBrand]?: never }
+export type Scalar = number & { readonly [UnitBrand]?: never }
+export type Millimeters = Scalar
 export type Meters = Unit<"m">
 export type Length = Meters
 export type Pascals = Unit<"Pa">
@@ -26,7 +27,7 @@ const PA_PER_BAR = 1e5
 const RAD_PER_DEGREE = Math.PI / 180
 
 function quantity<Q extends number>(scale = 1) {
-  return (value: Millimeters): Q => {
+  return (value: Scalar): Q => {
     const si = value * scale
     if (!Number.isFinite(value) || !Number.isFinite(si)) throw new RangeError("Expected a finite quantity")
     return si as Q

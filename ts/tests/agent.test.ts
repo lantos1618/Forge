@@ -7,16 +7,15 @@ import { join } from "node:path"
 import { createInterface } from "node:readline"
 import { test, type TestContext } from "node:test"
 import { fileURLToPath } from "node:url"
-import type { MechanismState } from "../src/Mechanism.ts"
+import { AirChannel, Axis, airCell, u, type MechanismState } from "../src/index.ts"
 
 const CLI = fileURLToPath(new URL("../agent.ts", import.meta.url))
 const MODEL = new URL("../examples/enclosure.ts", import.meta.url)
 const BUILDERS = new URL("../src/index.ts", import.meta.url)
 const LEVER = fileURLToPath(new URL("../examples/lever.ts", import.meta.url))
 const QEV = fileURLToPath(new URL("../examples/qev.ts", import.meta.url))
-const FILL_MS = 35, VENT_MS = 4, DRAIN_MS = 26, REFILL_MS = 5, MASS_TOLERANCE_KG = 1e-14
-const VALVE_CYCLE = [{ms:FILL_MS}, {supply:false}, {ms:VENT_MS}, {ms:DRAIN_MS},
-  {supply:true}, {ms:REFILL_MS}]
+const FILL_MS = 18, VENT_MS = 2, REFILL_MS = 1, MASS_RELATIVE_TOLERANCE = 1e-10
+const VALVE_CYCLE = [{ms:FILL_MS}, {supply:false}, {ms:VENT_MS}, {supply:true}, {ms:REFILL_MS}]
 const GRAB = { grab: { body:"lever", point:[0,90,30] } }, DRAG = { drag:[60,70,30] }, RELEASE = { release:true }
 const HOLD_MS = 600, RETURN_MS = 300, SAMPLE_MS = 5, RETURN_TOLERANCE_M = 1e-5
 const FREE_MOVE = [{grab:{body:"cube",point:[0,0,25]}},{drag:[0,0,8]},{ms:200}]
@@ -27,6 +26,10 @@ const EOL = "\n"
 const OVERSIZED = 65_537
 const FIRST_FACET = 84, FACET_BYTES = 50
 const TO_MM = 1_000
+const CELL_GRID = {width:7, depth:5, spacing:u.m(0.5),
+  first:[u.m(1),u.m(2),u.m(3)], axes:[Axis.Y,Axis.Z,Axis.X]} as const
+const CELL_XYZ = [1,2,3] as const
+const CELL_SAMPLE = [102000,-3,5,7,1.25]
 
 function start(t: TestContext, ...args: string[]) {
   const child = spawn(process.execPath, [CLI, ...args])
@@ -172,7 +175,22 @@ test("agent samples native lever contact and spring return, independently for ea
   await finish()
 })
 
-test("agent vents and recharges a live valve, reporting pressure, jet impulse and sheet motion", DEADLINE, async t => {
+test("airCell maps rotated grid positions to world SI and preserves world velocities", () => {
+  const { width,depth } = CELL_GRID
+  const field = new Float32Array(AirChannel.stride*width*width*depth)
+  const [x,y,z] = CELL_XYZ
+  field.set(CELL_SAMPLE,AirChannel.stride*(x+y*width+z*width**2))
+  const air = {grid:CELL_GRID,field}
+  assert.deepEqual(airCell(air,x,y,z), {
+    position:[2.5,2.5,4], pressure:102000, velocity:[-3,5,7], density:1.25, solid:false,
+  })
+  assert.equal(airCell(air,0,0,0).solid,true)
+  assert.throws(()=>airCell(air,width,y,z),RangeError)
+  assert.throws(()=>airCell(air,x,y,depth),RangeError)
+  assert.throws(()=>airCell(air,x,y/width,z),RangeError)
+})
+
+test("agent captures valve back pressure and free-air mass balance without sending the cell field", DEADLINE, async t => {
   const { send, next, finish, input } = start(t, "--model", QEV, "--jobs", "1")
   send({ id:"catalog", op:"describe" })
   send({ id:"invalid", op:"mechanism", actions:[{supply:"false"}, {ms:VENT_MS}] })
@@ -183,28 +201,34 @@ test("agent vents and recharges a live valve, reporting pressure, jet impulse an
   const valve = catalog.result.mechanism.quickExhaust
   assert.equal(valve.pilot,"pilot")
   assert.equal(valve.cylinder,"cylinder")
-  assert.ok(valve.outlet.range > 0)
+  const {width, depth, spacing} = valve.outlet
+  assert.ok(width>0 && depth>0 && spacing>0)
   const invalid = await next()
   assert.equal(invalid.ok, false)
   assert.match(invalid.error, /boolean/)
   const cycle = await next()
   assert.ok(cycle.ok, cycle.error)
   const { samples } = cycle.result
-  const charged = samples[FILL_MS/SAMPLE_MS], vented = samples[FILL_MS/SAMPLE_MS+1]
-  const returned = samples.at(-2), refill = samples.at(-1)
+  const charged = samples[Math.ceil(FILL_MS/SAMPLE_MS)], vented = samples.at(-2), refill = samples.at(-1)
   assert.equal(charged.quickExhaust.supplying, true)
   assert.ok(charged.joints.cylinder.pressure > samples[0].joints.cylinder.pressure)
   assert.equal(vented.quickExhaust.supplying, false)
   assert.ok(vented.joints.pilot.pressure < charged.joints.pilot.pressure)
-  assert.ok(vented.quickExhaust.exhaustFlow > 0 && vented.quickExhaust.peakVentFlow > 0)
-  const jet = vented.jet
-  assert.ok(jet.hitMass > 0 && jet.hitImpulse > 0)
-  assert.ok(Math.abs(jet.emittedMass-jet.hitMass-jet.escapedMass-jet.inFlightMass) < MASS_TOLERANCE_KG)
-  assert.ok(Number.isSafeInteger(jet.packetCount) && !("packets" in jet))
+  assert.ok(vented.joints.cylinder.pressure < charged.joints.cylinder.pressure)
   assert.ok(vented.bodies.sheet.translation[Z] > charged.bodies.sheet.translation[Z])
-  assert.ok(returned.joints.cylinder.position < charged.joints.cylinder.position)
+  assert.ok(vented.quickExhaust.exhaustFlow > 0 && vented.quickExhaust.peakVentFlow > 0)
+  const air = vented.air
+  assert.equal(air.grid.width,width)
+  assert.equal(air.grid.depth,depth)
+  assert.equal(air.grid.spacing,u.mm(spacing))
+  assert.ok(air.peakSpeed>0 && air.outletPressure>0 && air.peakPressure>air.ambient)
+  assert.ok(air.portMass>charged.air.portMass && air.mass>0 && air.initialMass>0)
+  const massResidual = air.mass-air.initialMass-air.portMass+air.boundaryMass
+  assert.ok(Math.abs(massResidual)<MASS_RELATIVE_TOLERANCE*air.initialMass)
+  assert.ok(!("field" in air))
   assert.equal(refill.quickExhaust.supplying, true)
-  assert.ok(refill.quickExhaust.inletFlow > 0 && refill.joints.pilot.pressure > returned.joints.pilot.pressure)
+  assert.ok(refill.joints.cylinder.position < charged.joints.cylinder.position)
+  assert.ok(refill.quickExhaust.inletFlow > 0 && refill.joints.pilot.pressure > vented.joints.pilot.pressure)
   await finish()
 })
 

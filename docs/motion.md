@@ -83,25 +83,37 @@ To open the built viewer directly from the repository root on macOS, run
 
 Choose **File → Quick exhaust valve** and press **3** for the front cutaway. The [editable model](../ts/examples/qev.ts) starts on supply at 3 bar absolute, with both chambers initially at 1 bar. Watch the ram rise. Press **V** once it stops. The pilot vents, the pressure difference pulls the shuttle away from its seat, and the working chamber discharges through the upright nozzle. Press **S** to refill without resetting the bodies. **R** restarts the experiment.
 
-Choose **Pressure → 3D** for the gas volumes and blue streaks of discharged air. **Slice** shows the gas along a movable section and filters the jet to a thin slab. Hover over the pressure readout to see cumulative mass and normal impulse. The two peak rates are in pilot, main order. **Playback** starts at 0.02×. Try 0.005× to watch the first few milliseconds. Changing a model control rebuilds the experiment.
+Set **Supply Bar Abs** with the slider or type a value from 1 to 300 bar absolute. This changes the upstream pressure during playback. It leaves the pilot selector, chamber contents, moving parts and elapsed time intact. If the pilot is vented, press **S** to reconnect it to supply. The model assumes ideal air and rigid parts throughout this range. The upper limit is a simulation input and gives no information about safe working pressures.
 
-| Target | What to watch |
-| --- | --- |
-| Paper | A 0.728 g sheet rests 12 mm above the nozzle. It lifts, hits the upper rails and falls back. There is no joint on the sheet. |
-| Side | The same sheet sits 32 mm to the side. Air passes it without lifting it. |
-| None | Remove the stand and sheet to inspect the unobstructed jet. |
-| Free | Remove the upper rails. The sheet can leave the camera view. Reset with **R**. |
-| Leaf | The pulse rotates the blade and loads the short stem. Check its bending stress and watch it spring back. |
+### Block the outlet
 
-In a reference run after 80 ms of filling, the sheet rose about 19.6 mm in the first 4 ms of venting. The main exhaust peaked near 16.6 g/s and the pilot near 3.85 g/s. These are simulated values for this fixture. The [regression tests](../ts/tests/jet.test.ts) check sheet motion, misses, free flight, stem recovery and the mass balance.
+1. Set **Gate X** to **0 mm** to start with the orange plate covering the nozzle. Wait for the ram to rise. Press **V** and watch **Outlet**. The short bore fills, the outlet pressure rises and the cylinder retains its charge.
+2. Drag the orange plate to the left while the pilot is still vented. Air flows past the exposed edge and lifts the loose sheet. Press **2** for the top view if the plate is hard to pick. You can move the sheet aside at setup with **Sheet X**.
+3. Compare **Gate X** at **−16 mm** (clear) and **−6 mm** (partly covered). Changing the starting geometry or grid rebuilds the experiment. Grabbing a part, adjusting supply pressure and switching the pilot all work during a run.
+
+**Pressure → 3D** shows the pressure field in the air around the outlet. **Slice** shows one movable cross-section. The chamber colours indicate absolute pressure. The external field uses a separate **Air Δp** scale with red above ambient pressure and blue below. Arrows show the velocity projected into the view or slice. Hover over **Outlet** for the grid dimensions, peak speed and mass balance. The time readout compares achieved and selected playback rates. The acoustic substeps run on a CPU worker, and Metal renders the resulting snapshots.
+
+### Use another solid
+
+Open [the TypeScript model](../ts/examples/qev.ts) and add a solid to the assembly returned by `experiment()`. Give it a material and place it within the grid. Use `Mate.fix` for a stationary obstacle, a joint to guide it, or leave it free. Give a loose part support if you want it to stay in place before the pulse. The air solver reads the same collision geometry as the rigid body solver. There is no list of objects that can receive air loads.
+
+The [integration tests](../ts/tests/air.test.ts) check air moving around all four edges of a suspended plate, through a circular cutout and back into the valve. They also check that a thin sheet and a thick solid can both seal the bore. In a separate run of the default assembly at 3 bar absolute, after 24 ms on supply and 2 ms on vent, the model gave these values.
+
+| Initial gate X | Outlet pressure, absolute | Cylinder pressure, absolute | Net air out of the grid |
+| ---: | ---: | ---: | ---: |
+| −16 mm | 1.25 bar | 1.35 bar | 13.98 mg |
+| −6 mm | 1.89 bar | 1.93 bar | 7.78 mg |
+| 0 mm | 2.76 bar | 2.76 bar | 0.00 mg |
 
 ### What is resolved
 
 The [valve solver](../cpp/include/cad/qev.hpp) tracks mass, temperature, pressure and piston work in two well-mixed volumes. The annulus and connecting passage share the cylinder pressure. A pressure-driven spring approximation sets the one-way lip gap. Actual shuttle lift and the 10 mm bore set the main exhaust area. The cutaway shows a 12 mm pad. The pilot supply and vent are ideal boundaries with 3.175 mm ports. The ports use compressible orifice flow with a discharge coefficient and a sonic limit on mass flux. [NASA Glenn explains choked mass flow](https://www.grc.nasa.gov/www/k-12/airplane/mflchk.html) and [isentropic expansion](https://www.grc.nasa.gov/www/k-12/airplane/isentrop.html).
 
-The [external jet](../cpp/src/jet.hpp) turns outward mass from the main exhaust into moving parcels. Ideal expansion to ambient supplies their kinetic energy. Their first collision with any solid transfers normal momentum at the hit point. The same calculation can lift a freely placed object or turn one about a hinge. The mounting absorbs nozzle recoil. Add a movable solid to the root assembly in `experiment()` to try another target. Leave it out of `Mate.fix` and give it a support or gravity will pull it down.
+The [3D finite-volume solver](../cpp/include/cad/air_solver.hpp) advances density, momentum and total energy for ideal air with a first-order Rusanov flux and acoustic substeps. Two grid layers extend inside the outlet. A circular wall represents the complete bore there even though the CAD housing is cut away. The valve exchanges gas and energy with the inlet layer in either direction. Its mean pressure affects the shuttle load and the discharge rate. The pilot still vents to a separate atmospheric boundary.
 
-The jet uses a prescribed spread and a 100 mm range in this model. Escaped mass includes parcels leaving the domain, very slow discharge and overflow of the packet budget. Hit, escaped and airborne masses sum to emitted mass. The pilot vent goes directly to atmosphere. There is no ambient flow grid, entrainment, turbulence, rebound flow or pressure feedback from a blocked nozzle. The sheet and leaf blade are rigid. The stem uses a single elastic hinge with illustrative material properties. This model cannot predict paper flutter or plant damage.
+The [geometry mask](../cpp/src/air_mask.hpp) marks occupied cell centres and intersections between neighbours as the solids move. Pressure forces act at those walls and can translate or rotate a body. The external boundaries exchange air with an atmospheric reservoir. The [air API](../DSL.md#inspecting-air-cells) exposes the raw cells and a signed mass balance.
+
+The default **Air Cell Size** of 3 mm gives 15 × 15 × 19 cells, covering 45 × 45 mm and reaching 51 mm beyond the exit. The 2 mm option uses 23 × 23 × 28 cells. Finer cells cost more per simulated millisecond. Objects outside the box receive no pressure load from it. Narrow gaps can close numerically and the wall positions and moving gas volumes are approximate. The grid is inviscid and diffuses sharp fronts. It does not resolve boundary layers, turbulent mixing or paper flutter. Treat the numbers as model comparisons. They have no experimental calibration.
 
 ## Reactive wave benchmark
 

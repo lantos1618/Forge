@@ -3,7 +3,7 @@
 #include "cad/coil.hpp"
 #include "cad/chamber.hpp"
 #include "cad/qev.hpp"
-#include "cad/jet.hpp"
+#include "cad/air.hpp"
 #include <optional>
 #include <memory>
 
@@ -40,7 +40,7 @@ struct Config {
     std::vector<Link> joints;
     std::vector<CompressionSpring> coils;
     std::optional<qev::Spec> quickExhaust{};
-    std::optional<jet::Outlet> outlet{};
+    std::optional<air::Outlet> outlet{};
 };
 
 struct BodyState {
@@ -75,7 +75,7 @@ struct State {
     std::vector<Contact> contacts;
     std::vector<CoilState> coils;
     std::optional<ValveState> quickExhaust{};
-    std::optional<jet::State> jet{};
+    std::optional<air::State> air{};
 };
 
 class System {
@@ -89,6 +89,7 @@ public:
     void release();
     void reset();
     void setSupply(bool supplying);
+    void setSupplyPressure(double pascals);
     const State& step(double seconds);
     const State& state() const;
     const coil::Result& coilProperties(std::size_t index) const;

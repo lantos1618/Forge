@@ -44,11 +44,11 @@ Try setting `leverLift` to **6 mm** and dragging again. The pin passes over the 
 | --- | --- |
 | [Flexure](ts/examples/flexure.ts) | Press **2** and pull the orange tip. Turn on **Bend stress** to find the most loaded section. |
 | [Air piston](ts/examples/pneumatic.ts) | Choose **3D** or **Slice** under **Pressure** and press **R** to watch a sealed charge expand against a steel coil. Compare 1 and 2.5 bar absolute. |
-| [Quick exhaust valve](ts/examples/qev.ts) | **S** feeds the pilot. **V** vents it. [Try a loose sheet or a leaf](docs/motion.md#vent-the-valve) in the exhaust jet. Choose **Side** to move the sheet clear. |
+| [Quick exhaust valve](ts/examples/qev.ts) | **S** feeds the pilot. **V** vents it. [Slide the orange plate](docs/motion.md#vent-the-valve) across the outlet to trap air. Pull it clear to lift the loose sheet. |
 | [Power stroke (heat input)](ts/examples/power-stroke.ts) | Keep the initial pressure at ambient. Compare zero heat with the 4 J pulse. The chamber uses prescribed heat release. |
 | [Reactive wave benchmark](docs/motion.md#reactive-wave-benchmark) | Scrub the computed 1D pressure and reaction curves. Switch off reactions to compare fronts. |
 
-The [motion guide](docs/motion.md) explains the assumptions. The coil model estimates elastic stresses. The valve exchanges air between uniform chambers and sends parcels through the external jet. The other piston models use sealed chambers. The dimensionless wave study runs independently of the CAD assembly.
+The [motion guide](docs/motion.md) explains the assumptions. The coil model estimates elastic stresses. The valve couples uniform chambers to a local 3D air grid. Solid geometry redirects the flow, and pressure at the nozzle changes how quickly the cylinder empties. The other piston models use sealed chambers. The dimensionless wave study runs independently of the CAD assembly.
 
 Choose **Code** (⌘E) to edit the open model. **Save As…** (⇧⌘S) creates a new `.ts` file in the same folder so relative imports work. **Save & Reload** (⌘S) writes your changes and runs the model. If you prefer an external editor, save there and press ⌘R in Forge. Open only trusted files with ⌘O. Models run with Node permissions.
 

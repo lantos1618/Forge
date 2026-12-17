@@ -1,3 +1,4 @@
+#include "AirDisplay.hpp"
 #include "Camera.hpp"
 #include "PressureScale.hpp"
 
@@ -8,7 +9,7 @@ namespace {
 using viewer::Camera;
 using viewer::View;
 constexpr auto failure = "Camera projection check failed";
-constexpr auto success = "Camera passed: presets, fit, orbit, pan, cursor zoom and Metal depth";
+constexpr auto success = "Camera passed: presets, fit, orbit, pan, cursor zoom, Metal depth and free-air projection";
 constexpr float tolerance = 0.001f;
 constexpr float width = 1000, height = 600;
 constexpr simd_float3 origin{0, 0, 0};
@@ -91,6 +92,31 @@ void chamberPlacement() {
         near(simd_distance(color(double(i)/(palette.size()-1)),palette[i]/channelMax),0);
 }
 
+void airPlacement() {
+    using namespace viewer::air;
+    constexpr cad::air::Grid grid{7,13,0.0015,{0.008,-0.004,0.005},
+                                  {{{0,0,-1},{0,1,0},{1,0,0}}}};
+    constexpr simd_float4 firstCentre{0.5f,0.5f,0.5f,1}, section{2,1,-1,3};
+    Camera c;
+    c.resize(width,height);
+    c.fit(-box,box);
+    for (const auto view : {View::Top, View::Front, View::Right, View::Iso}) {
+        c.orient(view);
+        const auto inverse=simd_inverse(c.matrix());
+        const auto volume=display(grid,rangePa,rangePa,inverse,{});
+        near(simd_distance(simd_mul(volume.world,firstCentre).xyz,vector(grid.first)*millimetres),0);
+        check(volume.shape.w==(view==View::Right ? grid.depth : grid.width) || view==View::Iso);
+        const auto farLayer=simd_mul(volume.world,simd_make_float4(volume.corner,1)).xyz;
+        const auto nextLayer=simd_mul(volume.world,simd_make_float4(volume.corner+volume.layer,1)).xyz;
+        check(c.project(farLayer).z>c.project(nextLayer).z);
+
+        const auto slice=display(grid,rangePa,rangePa,inverse,section);
+        check(slice.shape.w==1);
+        for (auto p:{slice.corner,slice.corner+slice.du,slice.corner+slice.dv})
+            near(simd_dot(section,simd_mul(slice.world,simd_make_float4(p,1))),0);
+    }
+}
+
 void fitAroundControls() {
     constexpr float top=56, bottom=152;
     const simd_float3 rod={5,5,80};
@@ -129,6 +155,7 @@ int main() {
     navigation();
     fitAroundControls();
     chamberPlacement();
+    airPlacement();
     fitAndOrbit();
     std::cout << success << '\n';
 }

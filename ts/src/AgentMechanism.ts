@@ -6,6 +6,8 @@ const ACTION = { grab: "grab", drag: "drag", release: "release", supply: "supply
 const MAX_ACTIONS = 128
 const MAX_MS = 10_000
 const SAMPLE_MS = 5
+// Keep large cell arrays in the solver while retaining all air diagnostics.
+const COMPACT = {airField:false} as const
 const MAX_COORD_MM = 1_000
 const POINT_SIZE = 3
 const GRAB_FIELDS = 2
@@ -28,13 +30,8 @@ function point(value: unknown): XYZ {
   return [value[0], value[1], value[2]]
 }
 
-// Keep jet samples bounded even when many packets are in flight.
-function sample(ms: number, {jet, ...state}: MechanismState) {
-  const time = u.ms(ms)
-  if (!jet) return {time, ...state}
-  const {packets, ...totals} = jet
-  const inFlightMass = packets.reduce((mass, packet) => mass + packet.mass, 0)
-  return {time, ...state, jet: {...totals, inFlightMass, packetCount:packets.length}}
+function sample(ms: number, state: MechanismState<false>) {
+  return {time:u.ms(ms), ...state}
 }
 
 /** Pointer and supply actions change inputs. Only elapsed time advances motion. */
@@ -42,7 +39,7 @@ export function runMechanism(system: Mechanism | undefined, actions: unknown) {
   if (!system) throw new Error(NO_MECHANISM)
   if (!Array.isArray(actions) || !actions.length || actions.length > MAX_ACTIONS)
     throw new RangeError(BAD_ACTIONS)
-  const samples = [sample(0, system.state())]
+  const samples = [sample(0, system.state(COMPACT))]
   let held = false, elapsed = 0
   for (const action of actions) {
     if (!action || typeof action !== "object" || Array.isArray(action) || Object.keys(action).length !== 1)
@@ -77,7 +74,7 @@ export function runMechanism(system: Mechanism | undefined, actions: unknown) {
         const end = elapsed + value
         while (elapsed < end) {
           const dt = Math.min(SAMPLE_MS, end - elapsed)
-          const state = system.step(u.ms(dt))
+          const state = system.step(u.ms(dt),COMPACT)
           elapsed += dt
           samples.push(sample(elapsed, state))
         }

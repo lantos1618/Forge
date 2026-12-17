@@ -15,11 +15,7 @@ struct PressureField {
     unsigned square{};
 };
 
-// One live parcel of exhaust gas. Position is world mm, velocity m/s and mass kg.
-struct JetSample {
-    simd_float3 position, velocity;
-    float mass;
-};
+namespace cad::air { struct State; }
 
 @interface Viewport : MTKView
 @property(nonatomic,copy) void (^picked)(NSInteger);
@@ -45,7 +41,8 @@ struct JetSample {
 // Peak bending stress / yield by rigid root. A negative value means no data.
 - (void)applyBodyStress:(const std::vector<float>&)ratios;
 - (void)applyPressure:(const std::vector<PressureField>&)fields;
-- (void)applyJet:(const std::vector<JetSample>&)samples;
+// Null clears the outer gas field. The range is symmetric about ambient, in Pa.
+- (void)applyAir:(const cad::air::State *)state range:(float)range;
 - (void)cancelGrab;
 - (void)orient:(viewer::View)view;
 - (void)fitSelection:(BOOL)selection;

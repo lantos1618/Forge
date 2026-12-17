@@ -50,13 +50,16 @@ const contactSteel = b.material({ ...steel, restitution:0 })
 
 // The regulator and pilot selector are ideal pressure boundaries. Only
 // switching the boundary is commanded. Shuttle and ram motion are free.
-const supplyLevels = [1, 1.5, 2, 2.5, 3] as const
+const ambientBar = 1, defaultSupply = 3, maxSupplyBar = 300
 const rates = [1, 0.1, 0.02, 0.005] as const
-const defaultSupply = 4, defaultPlayback = 2, speedSuffix = "×"
-const targets = ["Paper", "Side", "None", "Free", "Leaf"] as const
-export const targetKind = {above:0, beside:1, remove:2, free:3, leaf:4} as const
+const defaultPlayback = 2, speedSuffix = "×"
 const gravity = Axis.NegZ.scale(u.mPerS2(9.80665))
-const outlet = {origin:[0,0,exhaustTop], axis:Axis.Z, spread:0.1, range:100} as const
+export const outlet = {origin:[0,0,exhaustTop], axis:Axis.Z, spacing:3, width:15, depth:19} as const
+const grids = [outlet, {...outlet, spacing:2, width:23, depth:28}] as const
+const defaultGrid = 0, spacingSuffix = " mm"
+const gateWidth = exhaustDiameter + 2*nozzleWall, gateThickness = 1, gateTravel = 16
+const handleLength = 23, handleWidth = 8
+const gateDamping = u.NsPerM(2)
 const sheetWidth = 34, sheetDepth = 42, sheetThickness = 0.6, sideShift = 32
 const airGap = 12, railDepth = 2, railWidth = 2, railPitch = 26, supportPitch = 30
 const sheetZ = exhaustTop + airGap, railBase = sheetZ-railDepth
@@ -67,21 +70,7 @@ const paperboard = b.material({
   density:u.kgPerM3(850), youngsModulus:u.GPa(3), poissonsRatio:0.3,
   yieldStrength:u.MPa(25), friction:0.42, restitution:0, color:"#FFC366",
 })
-// Illustrative elastic petiole and rigid blade. The hinge represents the
-// stem's bending compliance over its length. No air load is assigned here.
-const foliage = b.material({
-  density:u.kgPerM3(900), youngsModulus:u.MPa(180), poissonsRatio:0.35,
-  yieldStrength:u.MPa(25), friction:0.3, restitution:0, color:"#49A66D",
-})
-const vein = b.material({...foliage, color:"#9DD466"})
-const stemX = -19, stemSection = {width:4, thickness:1.6, length:8}
-const stemGap = 1, stemLimit = u.deg(80), stemDamping = u.NmsPerRad(0.000045)
-const stemPivot = [stemX,0,sheetZ] as const
-const bladeRoot = stemX+stemSection.length
-const bladeOutline = [[bladeRoot,-stemSection.width/2],[-8,-6],[-3,-9],[4,-8],[11,-5],[18,0],
-  [11,5],[4,8],[-3,9],[-8,6],[bladeRoot,stemSection.width/2]] as const
-const bladeDepth = 0.8, veinHeight = 0.5, veinEnd = 14, stalkRadius = 1.6
-const gas = {pressure:u.bar(1), backPressure:u.bar(1), temperature:293.15, gamma:1.4, sliceNormal:Axis.NegY}
+const gas = {pressure:u.bar(ambientBar), backPressure:u.bar(ambientBar), temperature:293.15, gamma:1.4, sliceNormal:Axis.NegY}
 const shuttleDamping = u.NsPerM(2), ramDamping = u.NsPerM(8)
 const maxLipGap = 0.5, lipStiffness = u.NPerM(20000), discharge = 0.7
 const annulusLength = cavityTop-lipTop, portLength = ramX-ramRadius-pilotRadius
@@ -162,88 +151,82 @@ export function model() {
   return b.assembly({housing,shuttle,ram}).resolve(({housing}) => [Mate.fix(housing)])
 }
 
-function leafTarget() {
-  const {width,thickness,length} = stemSection
-  const stalk = b.circle(stalkRadius).extrude(sheetZ-stemGap).material(foliage).at(stemX,0,0)
-  const stem = b.rect(length-stemGap,width)
-    .extrude(thickness).material(foliage).at(stemX+(length+stemGap)/2,0,sheetZ-thickness/2)
-  const blade = b.poly(bladeOutline).extrude(bladeDepth).material(foliage).on(sheetZ-bladeDepth/2)
-  const rib = b.poly([[stemX+length,-veinHeight],[veinEnd,0],[stemX+length,veinHeight]])
-    .extrude(veinHeight).material(vein).on(blade.top)
-  const leaf = b.assembly({stem,blade,rib})
-  return {stalk,leaf}
-}
-
-function experiment(target:number) {
+// This is an ordinary assembly. Any solid in the air grid participates.
+export function experiment(sheetX:number, gateX=-gateTravel) {
   const base = model()
-  if (target===targetKind.remove) return base
-  if (target===targetKind.leaf)
-    return b.assembly({...base.parts,...leafTarget()})
-      .resolve(parts => [Mate.fix(parts.housing),Mate.fix(parts.stalk)])
-  // Two narrow supports keep the outlet clear. No joint, target ID or
-  // scripted motion is attached to the paper. Contact carries its weight.
   const legs = b.rect(railWidth,railWidth).grid(2,2,supportPitch,railPitch)
     .extrude(railBase).material(steel)
   const rails = b.rect(sideShift+sheetWidth,railWidth).grid(1,2,0,railPitch)
     .extrude(railDepth).material(mount).at(-sideShift/2,0,railBase)
   // Open-sided catch rails keep the sheet in view on repeat cycles.
-  // Free flight leaves the same launch geometry without the upper stops.
   const posts = b.rect(railWidth,railWidth).grid(1,2,0,railPitch)
     .extrude(sheetZ+catchRise).material(steel).at(postX,0,0)
   const catches = b.rect(catchLength,railWidth).grid(1,2,0,railPitch)
     .extrude(railDepth).material(contactSteel).at(postX+railWidth/2-catchLength/2,0,posts.top)
-  const stand = target===targetKind.free ? b.assembly({legs,rails}) : b.assembly({legs,rails,posts,catches})
+  const stand = b.assembly({legs,rails,posts,catches})
   const sheet = b.rect(sheetWidth,sheetDepth).extrude(sheetThickness).material(paperboard)
-    .at(target===targetKind.beside ? -sideShift : 0,0,sheetZ)
-  return b.assembly({...base.parts,stand,sheet})
+    .at(sheetX,0,sheetZ)
+  // The slide only guides this plate. Its intersection with the air grid
+  // determines which paths remain open, just as for any other solid.
+  const handle = b.rect(handleLength,handleWidth).at(-(handleLength+gateWidth)/2,0)
+  const gate = b.rect(gateWidth,gateWidth).add(handle)
+    .extrude(gateThickness).material(grip).at(gateX,0,exhaustTop)
+  return b.assembly({...base.parts,stand,sheet,gate})
     .resolve(parts => [Mate.fix(parts.housing),Mate.fix(parts.stand)])
 }
 
-type ValveParts = ReturnType<typeof model>["parts"] & Partial<ReturnType<typeof leafTarget>>
+type ValveParts = ReturnType<typeof model>["parts"]
+
+export function mechanism({housing, shuttle, ram}:ValveParts, supplyBarAbs=defaultSupply, playback=defaultPlayback) {
+  const pilot = b.joint.slide(housing, shuttle, {
+    axis:Axis.Z, limits:[-lift,0], damping:shuttleDamping,
+    chamber:b.chamber({...gas, base:pilotBase, bore:pilotBore, initialLength:pilotLength}),
+  })
+  const cylinder = b.joint.slide(housing, ram, {
+    axis:Axis.Z, limits:[0,stroke], damping:ramDamping,
+    chamber:b.chamber({...gas, base:ramBase, bore:ramBore, initialLength:ramLength}),
+  })
+  const spring = b.coil(springSteel, {wireDiameter, meanDiameter, turns, freeLength:springLength})
+  const joints = {pilot, cylinder}
+  return {
+    timeScale: rates[playback],
+    gravity,
+    joints,
+    coils: {returnSpring:spring.between(ram, springStart, housing, springEnd)},
+    quickExhaust: {
+      pilot, cylinder, supply:u.bar(supplyBarAbs),
+      inletBore:pilotDiameter, ventBore:pilotDiameter, exhaustBore:exhaustDiameter,
+      maxLipGap, lipStiffness, discharge, deadVolume, outlet,
+      // These passages share the cylinder pressure. Their space is
+      // included once in deadVolume, with shuttle sweep added at runtime.
+      passages: [
+        {base:[0,0,lipTop], axis:Axis.Z, radius:pilotRadius, innerRadius:padDiameter/2,
+          length:annulusLength, followPilot:true},
+        {base:[pilotRadius,0,seatZ+portSize/2], axis:Axis.X, radius:portSize/2,
+          length:portLength, square:true},
+      ] as const,
+    },
+  }
+}
 
 export default function createQev() {
   const controls = b.inputs({
-    target: b.choice(targets, targetKind.above),
-    supplyBarAbs: b.choice(supplyLevels.map(String), defaultSupply),
+    gateX: b.mm(-gateTravel).range(-gateTravel,0),
+    sheetX: b.mm(0).range(-sideShift,0),
+    airCellSize: b.choice(grids.map(grid=>grid.spacing+spacingSuffix), defaultGrid),
+    supplyBarAbs: b.bar(defaultSupply).range(ambientBar,maxSupplyBar),
     playback: b.choice(rates.map(rate => rate + speedSuffix), defaultPlayback),
   })
   return createEngine({
-    model: ({target}) => experiment(target), controls,
-    mechanism: (parts:ValveParts, {supplyBarAbs, playback}) => {
-      const {housing, shuttle, ram} = parts
-      const pilot = b.joint.slide(housing, shuttle, {
-        axis:Axis.Z, limits:[-lift,0], damping:shuttleDamping,
-        chamber:b.chamber({...gas, base:pilotBase, bore:pilotBore, initialLength:pilotLength}),
+    controls,
+    model: ({sheetX, gateX}) => experiment(sheetX,gateX),
+    mechanism: (parts, {supplyBarAbs, playback, gateX, airCellSize}) => {
+      const valve = mechanism(parts, supplyBarAbs, playback)
+      const gate = b.joint.slide(parts.housing,parts.gate,{
+        axis:Axis.X, limits:[-gateTravel-gateX,-gateX], damping:gateDamping,
       })
-      const cylinder = b.joint.slide(housing, ram, {
-        axis:Axis.Z, limits:[0,stroke], damping:ramDamping,
-        chamber:b.chamber({...gas, base:ramBase, bore:ramBore, initialLength:ramLength}),
-      })
-      const spring = b.coil(springSteel, {wireDiameter, meanDiameter, turns, freeLength:springLength})
-      const joints = {pilot, cylinder}
-      const stem = parts.stalk && parts.leaf && b.joint.hinge(parts.stalk,parts.leaf,{
-        axis:Axis.Y, pivot:stemPivot, limits:[u.rad(-stemLimit),stemLimit],
-        damping:stemDamping, flexure:b.flexure(foliage,stemSection),
-      })
-      return {
-        timeScale: rates[playback],
-        gravity,
-        joints: stem ? {...joints,stem} : joints,
-        coils: {returnSpring:spring.between(ram, springStart, housing, springEnd)},
-        quickExhaust: {
-          pilot, cylinder, supply:u.bar(supplyLevels[supplyBarAbs]),
-          inletBore:pilotDiameter, ventBore:pilotDiameter, exhaustBore:exhaustDiameter,
-          maxLipGap, lipStiffness, discharge, deadVolume, outlet,
-          // These passages share the cylinder pressure. Their space is
-          // included once in deadVolume, with shuttle sweep added at runtime.
-          passages: [
-            {base:[0,0,lipTop], axis:Axis.Z, radius:pilotRadius, innerRadius:padDiameter/2,
-              length:annulusLength, followPilot:true},
-            {base:[pilotRadius,0,seatZ+portSize/2], axis:Axis.X, radius:portSize/2,
-              length:portLength, square:true},
-          ],
-        },
-      }
+      return {...valve, joints:{...valve.joints,gate},
+        quickExhaust:{...valve.quickExhaust,outlet:grids[airCellSize]}}
     },
   })
 }

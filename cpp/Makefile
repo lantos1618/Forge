@@ -3,7 +3,7 @@ BUILD ?= build
 CXXFLAGS ?= -O3
 COMMON := -std=c++20 -Wall -Wextra -Wpedantic -fPIC -MMD -MP -Iinclude
 CORE := geom assembly resolver_lm physics_xpbd mechanism fea_tet4 optimize scene_ir ffi
-SUITES := geom assembly resolver physics mechanism coil qev wave fea optimize ffi
+SUITES := geom assembly resolver physics mechanism coil qev air wave fea optimize ffi
 OBJECTS := $(addprefix $(BUILD)/,$(addsuffix .o,$(CORE)))
 TESTS := $(addprefix $(BUILD)/,$(addsuffix _test,$(SUITES)))
 REPLAY := tests/data/light-ram-0.19.0.csv

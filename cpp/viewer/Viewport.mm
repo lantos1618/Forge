@@ -1,5 +1,6 @@
 #import "Viewport.h"
 #import "Schema.h"
+#include "AirDisplay.hpp"
 #include <array>
 #include <cmath>
 #include <limits>
@@ -34,7 +35,7 @@ NSString *const background = @"background", *const paper = @"paper", *const colo
 NSString *const surface = @"surface", *const outlineFn = @"outline", *const shadowFn = @"shadow";
 NSString *const coilFn = @"coil", *const mechanismKey = @"mechanism";
 NSString *const chamberFn = @"chamber", *const pressureFn = @"pressure";
-NSString *const packetFn = @"packet", *const streakFn = @"streak";
+NSString *const airFn = @"airLayer", *const airFragmentFn = @"airCell";
 NSString *const bodiesKey = @"bodies", *const fixedKey = @"fixed", *const coilsKey = @"coils";
 NSString *const travelKey = @"travel";
 NSString *const firstBodyKey = @"a", *const secondBodyKey = @"b";
@@ -309,9 +310,11 @@ NSPoint cursor(NSView *view, NSEvent *event) {
     std::vector<float> _bodyStress;
     std::vector<Spring> _springs;
     std::vector<PressureField> _fields;
-    id<MTLBuffer> _jetSamples;
+    id<MTLBuffer> _airCells;
+    cad::air::Grid _airGrid;
+    float _ambient, _airRange;
     id<MTLCommandQueue> _queue;
-    id<MTLRenderPipelineState> _ground, _solid, _line, _shadow, _coil, _pressure, _jet;
+    id<MTLRenderPipelineState> _ground, _solid, _line, _shadow, _coil, _pressure, _air;
     id<MTLDepthStencilState> _depth, _readOnlyDepth;
     Axes *_axes;
     NSPoint _dragStart, _previous;
@@ -357,7 +360,7 @@ NSPoint cursor(NSView *view, NSEvent *event) {
     };
     if (!(_ground=pipeline(background,paper)) || !(_solid=pipeline(surface,colorize)) || !(_coil=pipeline(coilFn,colorize)) ||
         !(_line=pipeline(outlineFn,colorize)) || !(_shadow=pipeline(shadowFn,colorize)) ||
-        !(_pressure=pipeline(chamberFn,pressureFn,true)) || !(_jet=pipeline(packetFn,streakFn,true))) return nil;
+        !(_pressure=pipeline(chamberFn,pressureFn,true)) || !(_air=pipeline(airFn,airFragmentFn,true))) return nil;
     auto descriptor=[MTLDepthStencilDescriptor new];
     descriptor.depthCompareFunction=MTLCompareFunctionLessEqual;
     descriptor.depthWriteEnabled=YES;
@@ -382,7 +385,7 @@ NSPoint cursor(NSView *view, NSEvent *event) {
     _poses.bodies.assign(_recording?1:bodies.count,matrix_identity_float4x4);
     _bodyStress.clear();
     _fields.clear();
-    _jetSamples=nil;
+    _airCells=nil;
     _springs.clear();
     NSMutableDictionary *coils=[NSMutableDictionary dictionary];
     for (NSDictionary *spec in mechanism[coilsKey]) if (spec[nameKey]) coils[spec[nameKey]]=spec;
@@ -449,11 +452,17 @@ NSPoint cursor(NSView *view, NSEvent *event) {
     _fields=fields;
     if (_pressureMode!=PressureMode::Off) self.needsDisplay=YES;
 }
-- (void)applyJet:(const std::vector<JetSample>&)samples {
-    if (samples.empty() && !_jetSamples) return;
-    // An in-flight draw keeps its own immutable snapshot until the GPU finishes.
-    _jetSamples=samples.empty() ? nil : [self.device newBufferWithBytes:samples.data()
-        length:samples.size()*sizeof(JetSample) options:MTLResourceStorageModeShared];
+- (void)applyAir:(const cad::air::State *)state range:(float)range {
+    if (state) {
+        _airGrid=state->grid;
+        _ambient=float(state->ambient);
+        _airRange=range;
+    }
+    const auto count=std::size_t(_airGrid.width)*_airGrid.width*_airGrid.depth;
+    // Preserve an immutable snapshot while a previous frame is on the GPU.
+    const bool valid=state && count && state->field.size()==count*viewer::air::fieldsPerCell;
+    _airCells=valid ? [self.device newBufferWithBytes:state->field.data()
+        length:state->field.size()*sizeof(float) options:MTLResourceStorageModeShared] : nil;
     if (_pressureMode!=PressureMode::Off) self.needsDisplay=YES;
 }
 - (void)updateCoils {
@@ -619,21 +628,23 @@ NSPoint cursor(NSView *view, NSEvent *event) {
                         vertexCount:verticesPerQuad*(volume ? sides*bands : 1)];
         }
     }
-    if (_pressureMode!=PressureMode::Off && _jetSamples) {
+    if (_pressureMode!=PressureMode::Off && _airCells) {
         V4 plane{};
         if (_pressureMode==PressureMode::Slice && !_fields.empty()) {
             const auto &field=_fields.front();
             const float scale=field.sliceRadius>0 ? field.sliceRadius : field.radius;
             plane=simd_make_float4(field.normal,-simd_dot(field.normal,field.base)-_sliceFraction*scale);
         }
-        [encoder setRenderPipelineState:_jet];
+        const auto display=viewer::air::display(_airGrid,_ambient,_airRange,u.world,plane);
+        [encoder setRenderPipelineState:_air];
         [encoder setDepthStencilState:_readOnlyDepth];
         [encoder setCullMode:MTLCullModeNone];
-        [encoder setVertexBuffer:_jetSamples offset:0 atIndex:0];
+        [encoder setVertexBytes:&display length:sizeof display atIndex:0];
         [encoder setVertexBytes:&u length:sizeof u atIndex:1];
-        [encoder setVertexBytes:&plane length:sizeof plane atIndex:2];
+        [encoder setFragmentBytes:&display length:sizeof display atIndex:0];
+        [encoder setFragmentBuffer:_airCells offset:0 atIndex:1];
         [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:verticesPerQuad
-                 instanceCount:_jetSamples.length/sizeof(JetSample)];
+                 instanceCount:display.shape.w];
     }
     [encoder endEncoding];
     [cmd presentDrawable:self.currentDrawable];

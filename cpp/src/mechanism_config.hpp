@@ -2,6 +2,7 @@
 #include "cad/mechanism.hpp"
 #include "scene_ir.hpp"
 #include <cmath>
+#include <limits>
 #include <stdexcept>
 
 namespace cad::mechanism {
@@ -12,7 +13,9 @@ inline Config readConfig(std::span<const double> data) {
     constexpr std::size_t chamberStart=18;
     // A valve record follows all coils. Its width is distinct modulo coilWidth,
     // so mechanisms without valves keep their original representation.
-    constexpr std::size_t valveWidth=11, outletWidth=8;
+    constexpr std::size_t valveWidth=11, outletWidth=9;
+    constexpr std::size_t origin=0, axis=3, spacing=6, widthCells=7, depthCells=8;
+    static_assert((valveWidth+outletWidth)%coilWidth!=0 && outletWidth%coilWidth!=0);
     constexpr double valveTag=-1;
     if (data.size()<header || data.size()>header+(width+coilWidth)*maxLinks+valveWidth+outletWidth)
         throw std::invalid_argument(invalid);
@@ -28,8 +31,17 @@ inline Config readConfig(std::span<const double> data) {
     Config config{{data[0],data[1],data[2]},{},{}};
     const auto remaining=data.size()-firstCoil;
     if (remaining>=valveWidth+outletWidth && (remaining-valveWidth-outletWidth)%coilWidth==0) {
-        const auto jet=data.last(outletWidth);
-        config.outlet=cad::jet::Outlet{{jet[0],jet[1],jet[2]},{jet[3],jet[4],jet[5]},jet[6],jet[7]};
+        const auto outlet=data.last(outletWidth);
+        const auto triple=[&](std::size_t offset) {
+            return Vec3{outlet[offset],outlet[offset+1],outlet[offset+2]};
+        };
+        const auto extent=[&](double n) {
+            if (n<1 || n>std::numeric_limits<unsigned>::max() || std::trunc(n)!=n)
+                throw std::invalid_argument(invalid);
+            return static_cast<unsigned>(n);
+        };
+        config.outlet=air::Outlet{triple(origin),triple(axis),outlet[spacing],
+                                  extent(outlet[widthCells]),extent(outlet[depthCells])};
         data=data.first(data.size()-outletWidth);
     }
     if ((data.size()-firstCoil)%coilWidth==valveWidth) {

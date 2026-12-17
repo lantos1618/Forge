@@ -27,7 +27,7 @@ For npm, use `npm run --silent agent -- --jobs 2` so npm's command banner stays 
 
 ## Protocol
 
-The input requires an `id` (string or safe integer) and an `op`. Give each job a distinct ID. Optional `values` maps control names to numbers. Check `describe` for each control’s `unit`. Dimensions use mm, counts are whole numbers and choices are zero-based indices into `options`. Repeat a patch on every job that needs it. The CLI never applies an earlier job's settings to a later job.
+The input requires an `id` (string or safe integer) and an `op`. Give each job a distinct ID. Optional `values` maps control names to numbers. Check `describe` for each control’s `unit`. Dimensions use mm, pressures use bar, counts are whole numbers and choices are zero-based indices into `options`. Repeat a patch on every job that needs it. The CLI never applies an earlier job's settings to a later job.
 
 | Operation | Request options | Successful result |
 | --- | --- | --- |
@@ -82,7 +82,7 @@ Each sample contains `time` in seconds and the following fields. The last two de
 | `coils` | Keyed by name. `span` and `compression` in metres, elastic `force` in N, current `stress` and running `peakStress` in Pa, and `bound` at solid height. |
 | `contacts` | An array of detected solid pairs. Each item has path arrays `a` and `b`, a world `point` in metres, a unit `normal` from A to B and a signed penetration `depth` in metres. Small negative depths can result from the solver’s contact tolerance. |
 | `quickExhaust` | Valve models expose `supplying`, `pilotMass` and `cylinderMass` in kg, and `lipGap` in metres. The mean rates `inletFlow`, `ventFlow`, `transferFlow` and `exhaustFlow` cover the previous sample interval in kg/s. The initial sample gives instantaneous rates. `peakVentFlow` and `peakExhaustFlow` track maxima since the last selector change. |
-| `jet` | Models with an outlet report cumulative `emittedMass`, `hitMass`, `escapedMass` in kg and `hitImpulse` in N·s. `packetCount` and `inFlightMass` in kg describe packets still travelling. Use `engine.mechanism.state().jet.packets` in TypeScript for individual positions and velocities. |
+| `air` | A free-air grid reports `ambient`, `outletPressure` and the highest outlet pressure since reset (`peakPressure`) in absolute Pa. `peakSpeed` is the current maximum speed in m/s across all cells. `portMass` is net inflow from the valve and `boundaryMass` is net outflow to the surroundings, both cumulative since reset. The mass balance in kg is `mass = initialMass + portMass − boundaryMass`. |
 
 For job `contact`, look for paths `["lever","pin"]` and `["carriage"]` in either order. Compare `joints.guide.position` and `joints.guide.springForce` at 0.6 s and 0.9 s to see the return after release. In job `miss`, the lever turns freely and the carriage stays at its starting position.
 
@@ -97,16 +97,18 @@ Run `node agent.ts --model examples/pneumatic.ts --jobs 2`. With the default cha
 
 Compare `joints.stroke.gasForce` with `coils.returnSpring.force` at rest. The initial atmospheric charge has no net gas force. The higher charge reaches an equilibrium near 16.44 mm. Playback speed has no effect on these samples.
 
-### Cycle a valve and measure jet impact
+### Measure outlet pressure during a valve cycle
 
-Run `node agent.ts --model examples/qev.ts --jobs 1`. The `describe` response includes `mechanism.quickExhaust` with the pilot and cylinder joint names and supply pressure in absolute Pa. An optional `outlet` gives the world origin and range in mm, unit axis and radial growth per unit distance.
+Run `node agent.ts --model examples/qev.ts --jobs 1`. Set `values.supplyBarAbs` to a number from 1 to 300 in absolute bar. The `describe` response includes `mechanism.quickExhaust` with the pilot and cylinder joint names and supply pressure in absolute Pa. Its optional `outlet` gives the outlet centre (`origin`) and cell `spacing` in mm, a unit `axis` and integer grid dimensions `width × width × depth`.
 
 ```jsonl
 {"id":"valve","op":"describe"}
-{"id":"cycle","op":"mechanism","actions":[{"ms":35},{"supply":false},{"ms":4},{"ms":26},{"supply":true},{"ms":5}]}
+{"id":"cycle","op":"mechanism","actions":[{"ms":18},{"supply":false},{"ms":2},{"supply":true},{"ms":1}]}
 ```
 
-Compare the charged sample at 35 ms with the sample at 39 ms. Check `joints.pilot.pressure`, `quickExhaust.exhaustFlow`, `jet.hitImpulse` and the sheet's vertical displacement in `bodies.sheet.translation[2]`. At 65 ms check the ram’s return using `joints.cylinder.position`. The last 5 ms show the start of recharge. Supply changes appear in the next time sample. To inspect faster transients, split a time action into 1 ms steps.
+Compare the charged sample at 18 ms with the vented sample at 20 ms. Check `joints.pilot.pressure`, `quickExhaust.exhaustFlow`, `air.portMass` and the peak rise above ambient, `air.peakPressure - air.ambient`. The last millisecond shows the start of recharge. Supply changes appear in the next time sample.
+
+Samples include `air.grid` in SI units. Its `first` point is the world centre of cell (0, 0, 0), `axes` are the three unit directions and `spacing` is in metres. The CLI skips transferring the large cell buffers. To inspect specific cells in TypeScript, pass the full air snapshot to [`airCell(air, x, y, z)`](../DSL.md#inspecting-air-cells).
 
 ## Save binary output
 

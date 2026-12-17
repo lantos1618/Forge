@@ -17,6 +17,15 @@ struct Spec {
     double deadVolume{}; // fixed downstream annulus and connecting passages
 };
 
+// A local finite gas volume at the valve face. A missing boundary means
+// discharge into the original, infinite atmospheric reservoir.
+struct Port {
+    double pressure{}, temperature{}, volume{}, fraction{1};
+};
+struct Flux {
+    double mass{}, energy{}, momentum{}; // kg, J, outward axial N s
+};
+
 class Valve {
     static constexpr double airR=287.05; // J/(kg K)
     static constexpr double pi=std::numbers::pi;
@@ -73,15 +82,13 @@ class Valve {
     }
 
     enum class Path { Port, Lip };
-    struct Discharge { double mass{}, momentum{}; };
     // Return transferred kg, or the instantaneous kg/s for a zero-time probe.
     // Use energy as the common transfer coordinate. Its equilibrium bound
     // prevents the square-root pressure law from overshooting and chattering.
     double exchange(Cell &a,Cell &b,double port,double dt,Path path=Path::Port,
-                    Discharge *exit=nullptr) const {
+                    Flux *exit=nullptr,double sign=1) const {
         const double dp=a.pressure-b.pressure;
-        // Reverse flow consumes ambient gas and never creates a jet.
-        if (dp<0 && path==Path::Port) return -exchange(b,a,port,dt);
+        if (dp<0 && path==Path::Port) return -exchange(b,a,port,dt,path,exit,-sign);
         if (dp<=pressureRoundoff*a.pressure) return 0;
         if (path==Path::Lip) port=lipArea(dp);
         if (!port) return 0;
@@ -105,13 +112,13 @@ class Valve {
             mass=-a.mass*std::expm1(std::log1p(-fraction)/p.gamma);
         }
         if (exit && mass>0) {
-            // During this fixed-volume discharge the donor stays on one
-            // isentrope, so each kg has the same enthalpy when expanded to
-            // ambient. Only the remainder can become free-jet kinetic energy.
-            const double enthalpy=cp*a.temperature*std::pow(b.pressure/a.pressure,(p.gamma-1)/p.gamma);
-            const double kinetic=std::max(0.,energy-mass*enthalpy);
-            exit->mass+=mass;
-            exit->momentum+=std::sqrt(2*mass*kinetic);
+            exit->mass+=sign*mass;
+            exit->energy+=sign*energy;
+            // Inject the momentum at the throat. Total enthalpy includes
+            // this kinetic energy. Further expansion happens on the grid.
+            const double ratio=std::max(criticalRatio,low/high);
+            const double kinetic=energy*(1-std::pow(ratio,(p.gamma-1)/p.gamma));
+            exit->momentum+=sign*std::sqrt(2*mass*std::max(0.,kinetic));
         }
         auto add=[&](Cell &gas,double sign) {
             if (!gas.sensitivity) return;
@@ -145,11 +152,11 @@ class Valve {
 public:
     // The Gas objects expose the same measurements as a closed slide. Only
     // Valve::advance updates them. Positive fluxes run supply -> pilot,
-    // pilot -> ambient, pilot -> cylinder, and cylinder -> ambient.
+    // pilot -> ambient, pilot -> cylinder, and cylinder -> outlet.
     chamber::Gas pilot, cylinder;
     double inletFlow{}, ventFlow{}, transferFlow{}, exhaustFlow{}; // mean kg/s (instantaneous if dt=0)
     double lipGap{}, pilotMass{}, cylinderMass{}; // m, kg, kg
-    double outgoingMass{}, exhaustSpeed{}; // outward kg and mass-weighted ideal jet m/s
+    Flux flux{};
 
     Valve(Spec s,chamber::Spec pilotGas,chamber::Spec cylinderGas)
         :spec(s), p(pilotGas), c(cylinderGas), pilotArea(area(p.bore)), ramArea(area(c.bore)),
@@ -173,9 +180,20 @@ public:
         advance(0,0,0,false);
     }
 
+    void setSupplyPressure(double pressure) {
+        if (!positive(pressure) || pressure<p.backPressure) throw std::invalid_argument(invalidSpec);
+        spec.supply=pressure;
+    }
+
+    void pressureLoad(double nozzlePressure) {
+        // The seat disk feels the local nozzle pressure, even when closed.
+        pilot.force=(pilot.pressure-p.backPressure)*pilotArea-(cylinder.pressure-p.backPressure)*annulus
+            -(nozzlePressure-p.backPressure)*seatArea;
+    }
+
     // Absolute displacements from the seated design pose. The mechanism
     // supplies the stroke limits. Negative pilot travel opens the exhaust.
-    void advance(double pilotTravel,double ramTravel,double dt,bool supplying) {
+    void advance(double pilotTravel,double ramTravel,double dt,bool supplying,const Port* port=nullptr) {
         if (!std::isfinite(pilotTravel) || !(dt>=0 && std::isfinite(dt)))
             throw std::invalid_argument(invalidStep);
         const double nextLift=std::max(0.,-pilotTravel);
@@ -188,20 +206,28 @@ public:
         Cell b{cylinder.pressure,cylinder.temperature,cylinderMass,(p.gamma-1)/cylinder.volume};
         // Reservoir temperatures are their respective initial gas temperatures.
         Cell feed{spec.supply,p.temperature}, ambient{p.backPressure,c.temperature};
+        auto downstream=ambient;
+        if (port) {
+            if (!positive(port->pressure) || !positive(port->temperature) ||
+                !positive(port->volume) || !(port->fraction>=0 && port->fraction<=1))
+                throw std::invalid_argument(invalidState);
+            downstream={port->pressure,port->temperature,
+                port->volume*port->pressure/(airR*port->temperature),(p.gamma-1)/port->volume};
+        }
         const unsigned count=dt ? intervals(nextPilot,nextCylinder,nextLift,dt,supplying) : 1;
         const double h=dt/count;
         if (dt>0 && h/2==0) throw std::invalid_argument(invalidStep);
         double in=0, vent=0, transfer=0, out=0;
-        Discharge exit;
+        flux={};
         for (unsigned i=0;i<count;++i) {
             const double t=dt ? (i+0.5)/count : 1;
             a=sweep(a,std::lerp(pilot.volume,nextPilot,t));
             b=sweep(b,std::lerp(cylinder.volume,nextCylinder,t));
-            const double exhaust=curtain(std::lerp(lift,nextLift,t));
+            const double exhaust=curtain(std::lerp(lift,nextLift,t))*(port ? port->fraction : 1.);
             auto boundaries=[&] {
                 if (supplying) in+=exchange(feed,a,inletArea,h/2);
                 else vent+=exchange(a,ambient,ventArea,h/2);
-                out+=exchange(b,ambient,exhaust,h/2,Path::Port,&exit);
+                out+=exchange(b,downstream,exhaust,h/2,Path::Port,&flux);
             };
             // Symmetric splitting: half port step, full internal exchange,
             // half port step. Both volumes see the same transfer.
@@ -230,16 +256,7 @@ public:
         ventFlow=vent/duration;
         transferFlow=transfer/duration;
         exhaustFlow=out/duration;
-        outgoingMass=exit.mass;
-        exhaustSpeed=exit.mass ? exit.momentum/exit.mass : 0;
-        if (!dt && out>0) {
-            const double ratio=ambient.pressure/b.pressure;
-            exhaustSpeed=std::sqrt(2*cp*b.temperature*(1-std::pow(ratio,(p.gamma-1)/p.gamma)));
-        }
-
-        // Pressure forces are conjugate to the swept volumes above. Only
-        // the seat disk sees ambient pressure on the front of the pilot.
-        pilot.force=(a.pressure-p.backPressure)*pilotArea-(b.pressure-p.backPressure)*annulus;
+        pressureLoad(downstream.pressure);
         cylinder.force=(b.pressure-c.backPressure)*ramArea;
         pilot.stiffness=p.gamma*(a.pressure*pilotArea*pilotArea/nextPilot+
                                  b.pressure*annulus*annulus/nextCylinder);

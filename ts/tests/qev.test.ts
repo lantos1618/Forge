@@ -7,7 +7,9 @@ import { Axis, b, createEngine, u, type Mechanism, type QuickExhaustSpec,
   type Seconds, type ValvePassage } from "../src/index.ts"
 
 const ATM = u.bar(1), SUPPLY = u.bar(3), AIR_R = 287.05, INITIAL_K = 293.15, GAMMA = 1.4
-const ATM_OPTION = 0, LOWER_SUPPLY_OPTION = 2
+const ATM_BAR = 1, LOWER_SUPPLY_BAR = 2
+const MAX_BAR = 300, MID_BAR = 60, FRACTIONAL_BAR = 60.25, BAR = "bar"
+const CHARGE = u.ms(24), VENT_INTERVAL = u.ms(2)
 const FILL = u.ms(80), CRACK = u.ms(0.3), OPEN = u.ms(0.8), RETURN = u.ms(30)
 const MASS_TOL = 1e-14, VOLUME_TOL = 1e-15, FORCE_TOL = 1e-8, FLOW_TOL = 1e-11
 const PRESSURE_TOL = u.Pa(5), FILL_TOL = u.bar(0.05), TRAVEL_TOL = u.mm(0.05)
@@ -58,7 +60,8 @@ function advance(live: Mechanism, duration: Seconds) {
   near(cylinder.volume, RAM_AREA*(u.mm(ramLength)+cylinder.position)
     + DEAD_MM3*CUBIC_MM + ANNULAR_AREA*opening, VOLUME_TOL)
   near(cylinder.gasForce, RAM_AREA*(cylinder.pressure-ATM), FORCE_TOL)
-  near(pilot.gasForce, PILOT_AREA*(pilot.pressure-ATM)-ANNULAR_AREA*(cylinder.pressure-ATM), FORCE_TOL)
+  const outletLoad = (PILOT_AREA-ANNULAR_AREA)*((state.air?.outletPressure??ATM)-ATM)
+  near(pilot.gasForce, PILOT_AREA*(pilot.pressure-ATM)-ANNULAR_AREA*(cylinder.pressure-ATM)-outletLoad, FORCE_TOL)
   return state
 }
 
@@ -151,19 +154,62 @@ test("pilot pressure opens the lip, venting lifts the shuttle and the coil retur
   assert.deepEqual(live.state().quickExhaust,initial.quickExhaust)
 })
 
+test("the pressure slider uses bar directly, including fractional values and the upper limit", () => {
+  const engine=createQev()
+  const {unit,min,max,options}=engine.controls.supplyBarAbs
+  assert.equal(unit,BAR)
+  assert.equal(options,undefined)
+  assert.equal(min,ATM_BAR)
+  assert.equal(max,MAX_BAR)
+  engine.set({supplyBarAbs:FRACTIONAL_BAR})
+  assert.equal(engine.mechanism!.description.quickExhaust!.supply,u.bar(FRACTIONAL_BAR))
+  for (const supplyBarAbs of [MID_BAR,MAX_BAR]) {
+    engine.set({supplyBarAbs})
+    const live=engine.mechanism!
+    const charged=live.step(CHARGE)
+    near(charged.joints.cylinder.pressure,u.bar(supplyBarAbs),FILL_TOL)
+    live.setSupply(false)
+    const vented=live.step(VENT_INTERVAL)
+    assert.ok(vented.air!.boundaryMass>0 && vented.joints.cylinder.pressure<charged.joints.cylinder.pressure)
+    assert.ok(vented.air!.field.every(Number.isFinite))
+  }
+  assert.throws(()=>engine.set({supplyBarAbs:MAX_BAR+1}),RangeError)
+  assert.throws(()=>engine.set({supplyBarAbs:0}),RangeError)
+  assert.equal(engine.settings.supplyBarAbs,MAX_BAR)
+})
+
+test("changing live supply preserves the mechanism and takes effect on the next inlet step", () => {
+  const live=createQev().mechanism!
+  live.step(CHARGE)
+  live.setSupply(false)
+  const paused=live.step(OPEN)
+  live.setSupplyPressure(u.bar(MAX_BAR))
+  assert.deepEqual(live.state(),paused)
+  assert.throws(()=>live.setSupplyPressure(u.bar(0)))
+  live.setSupply(true)
+  const full=live.step(CHARGE)
+  near(full.joints.pilot.pressure,u.bar(MAX_BAR),FILL_TOL)
+  live.setSupplyPressure(u.bar(FRACTIONAL_BAR))
+  live.reset()
+  near(live.step(CHARGE).joints.pilot.pressure,u.bar(FRACTIONAL_BAR),FILL_TOL)
+})
+
 test("an atmospheric supply leaves the ram at rest and an intermediate pressure gives a partial stroke", () => {
   const engine = createQev()
-  engine.set({supplyBarAbs:ATM_OPTION})
+  engine.set({supplyBarAbs:ATM_BAR})
   const idle = advance(engine.mechanism!,FILL)
   // The unsupported shuttle falls under gravity, displacing pilot air
   // back through the inlet and drawing ambient air into the cylinder.
   assert.ok(idle.joints.pilot.position<0 && idle.quickExhaust!.inletFlow<0)
   assert.ok(idle.quickExhaust!.exhaustFlow<0)
   near(idle.joints.pilot.pressure,ATM,PRESSURE_TOL)
-  near(idle.joints.cylinder.pressure,ATM,PRESSURE_TOL)
-  near(idle.joints.cylinder.gasForce,0,RAM_AREA*PRESSURE_TOL)
+  // Intake through the open bore creates a small local pressure drop.
+  const nozzle = idle.air!.outletPressure
+  assert.ok(nozzle<ATM)
+  near(idle.joints.cylinder.pressure,nozzle,PRESSURE_TOL)
+  near(idle.joints.cylinder.gasForce,RAM_AREA*(nozzle-ATM),RAM_AREA*PRESSURE_TOL)
   near(idle.joints.cylinder.position,0,TRAVEL_TOL)
-  engine.set({supplyBarAbs:LOWER_SUPPLY_OPTION})
+  engine.set({supplyBarAbs:LOWER_SUPPLY_BAR})
   const partial = advance(engine.mechanism!,FILL)
   near(partial.joints.cylinder.pressure,u.bar(2),FILL_TOL)
   const rate = engine.mechanism!.description.coils[0].rate

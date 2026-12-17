@@ -1,5 +1,5 @@
 import { createRequire } from "node:module"
-import type { Kilograms, Newtons, Seconds, Vec3, Acceleration } from "./Units.ts"
+import type { Kilograms, Newtons, Seconds, Vec3, Acceleration, Pascals } from "./Units.ts"
 import type { Motion, StressResult } from "./Studies.ts"
 import type { NativeState } from "./Mechanism.ts"
 
@@ -54,8 +54,9 @@ interface Bindings {
     grab(body:number, x:number, y:number, z:number): void
     drag(x:number, y:number, z:number): void
     setSupply(supplying:boolean): void
-    step(seconds: Seconds): NativeState
-    state(): NativeState
+    setSupplyPressure(pressure:Pascals): void
+    step<Field extends boolean = true>(seconds: Seconds, airField?: Field): NativeState<Field>
+    state<Field extends boolean = true>(airField?: Field): NativeState<Field>
     release(): void
     reset(): void
   }

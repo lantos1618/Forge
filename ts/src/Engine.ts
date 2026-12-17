@@ -3,7 +3,7 @@ import { coilMesh } from "./CoilMesh.ts"
 import { createMechanism, type MechanismSpec } from "./Mechanism.ts"
 import { native, type Body, type SolidMesh } from "./Native.ts"
 import { sampleMotion, simulate, type Trace } from "./Simulation.ts"
-import { u, type Controls, type Infer, type Millimeters, type Parts } from "./ModelBuilders.ts"
+import { u, type Controls, type Infer, type Scalar, type Parts } from "./ModelBuilders.ts"
 import type { Model, PhysicsStudy, StressStudy, StressResult, Search, Candidate } from "./Studies.ts"
 
 const BAD_MODEL = "All studies must use the engine's model function"
@@ -15,7 +15,7 @@ const BAD_SEARCH = "Build the optimization with the engine's controls and b.opti
 const BAD_OBJECTIVE = "Expected a finite objective"
 const INFEASIBLE = "No feasible candidate within the evaluation budget"
 const ASSEMBLY = "assembly"
-const LENGTH = "mm"
+const discrete = (unit:Controls[string]["unit"]) => unit==="count" || unit==="choice"
 const AMBIGUOUS_MOTION = "Use one motion model per engine"
 
 /** One solid at its solved assembly pose. Flat xyz in metres, grouped into
@@ -125,7 +125,7 @@ export function createEngine<C extends Controls, M extends Model, S extends Stud
     for (const [name, value] of Object.entries(patch)) {
       const spec = controls[name]
       if (!Object.hasOwn(controls, name) || typeof value !== "number" || !Number.isFinite(value) ||
-          value < spec.min || value > spec.max || (spec.unit!==LENGTH && !Number.isSafeInteger(value)))
+          value < spec.min || value > spec.max || (discrete(spec.unit) && !Number.isSafeInteger(value)))
         throw new RangeError(BAD_CONTROL + " · " + name)
       if (current[name] !== value) changed = true
     }
@@ -150,7 +150,7 @@ export function createEngine<C extends Controls, M extends Model, S extends Stud
       maxEvaluations, point => {
         ++evaluations
         const changes = Object.fromEntries(vary.map((name, i) =>
-          [name, (controls[name].unit===LENGTH ? point[i] : Math.round(point[i])) as Millimeters]))
+          [name, (discrete(controls[name].unit) ? Math.round(point[i]) : point[i]) as Scalar]))
         const settings = Object.freeze({ ...start, ...changes }) as Infer<C>
         const trial = design(settings)
         const context: Candidate<C> = {

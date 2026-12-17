@@ -6,6 +6,7 @@
 @interface Interaction : NSObject
 - (instancetype)initWithViewport:(Viewport *)view readout:(NSTextField *)label;
 - (void)load:(NSDictionary *)model;
+- (BOOL)updateSupplyFrom:(NSDictionary *)previous to:(NSDictionary *)next;
 - (void)reset:(id)sender;
 - (NSArray *)pose;
 @property(nonatomic,readonly) BOOL active;

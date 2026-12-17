@@ -14,7 +14,8 @@
 #include <Jolt/Physics/Constraints/DistanceConstraint.h>
 #include <Jolt/Physics/Constraints/HingeConstraint.h>
 #include <Jolt/Physics/Constraints/SliderConstraint.h>
-#include "jet.hpp"
+#include "cad/air_solver.hpp"
+#include "air_mask.hpp"
 #include <algorithm>
 #include <cmath>
 #include <numbers>
@@ -33,7 +34,7 @@ constexpr double maxFlexureStep=0.000125;
 constexpr double maxValveStep=50.e-6;
 constexpr auto invalidValve="Quick exhaust needs separate pilot and cylinder slides. Pilot travel opens toward the negative stop";
 constexpr auto noValve="This mechanism has no quick exhaust valve";
-constexpr auto invalidOutlet="An exhaust jet needs a valve on a fixed housing";
+constexpr auto invalidOutlet="A free air domain needs a valve on a fixed housing";
 constexpr unsigned maxBodies=128, maxPairs=8192, maxContacts=16384, mutexes=1;
 constexpr unsigned velocityIterations=20, positionIterations=6;
 constexpr float hullTolerance=1e-5f, penetrationSlop=0.0002f, speculativeDistance=0.01f;
@@ -204,7 +205,8 @@ struct System::World {
     std::vector<Wire> wires;
     std::vector<std::optional<chamber::Gas>> chambers;
     std::optional<qev::Valve> valve;
-    std::optional<jet::Stream> stream;
+    std::optional<air::Domain> domain;
+    std::optional<air::Mask> mask;
     bool supplying=true;
     double peakVentFlow{}, peakExhaustFlow{};
     double timeLimit=maxStep;
@@ -276,6 +278,8 @@ struct System::World {
         state.contacts.clear();
     }
     void build() {
+        previousPilot=previousRam=0;
+        timeLimit=maxStep;
         if (config.outlet && !config.quickExhaust) throw std::invalid_argument(invalidOutlet);
         if (const auto& v=config.quickExhaust) {
             if (v->pilot>=config.joints.size() || v->cylinder>=config.joints.size())
@@ -289,7 +293,8 @@ struct System::World {
             valve.emplace(*v,*p.chamber,*c.chamber);
             if (config.outlet) {
                 if (p.a>=initial.size() || !initial[p.a].fixed) throw std::invalid_argument(invalidOutlet);
-                stream.emplace(*config.outlet,v->exhaustBore);
+                domain.emplace(*config.outlet,v->exhaustBore,*c.chamber);
+                mask.emplace(domain->state.grid,scale);
             }
             supplying=true;
             peakVentFlow=peakExhaustFlow=0;
@@ -321,6 +326,7 @@ struct System::World {
         for (std::size_t i=0;i<wires.size();++i) attachWire(i);
         state.bodies.resize(initial.size());
         state.joints.assign(config.joints.size(),{});
+        if (mask && mask->update(bodies)) domain->geometry(mask->solid,mask->walls);
         sample();
     }
 
@@ -392,6 +398,24 @@ struct System::World {
         }
     }
 
+    // Bound the mechanical timestep by the stiffest attainable gas spring.
+    // Reuse the same estimate when the supply changes during a run.
+    double chamberStep(const Link& l,double supply) const {
+        const auto& c=*l.chamber;
+        const auto area=std::numbers::pi*c.bore*c.bore/4;
+        const auto minLength=c.initialLength+l.lower;
+        const auto pressure=std::max(supply,c.pressure)*std::pow(c.initialLength/minLength,c.gamma)
+            +(c.gamma-1)*c.heatJ/(area*minLength)*std::pow((c.initialLength+l.upper)/minLength,c.gamma-1);
+        const auto rate=c.gamma*pressure*area/minLength+l.stiffness;
+        const auto inverseMass=[](const JPH::Body& body){
+            return body.IsStatic()?0.f:body.GetMotionProperties()->GetInverseMass();
+        };
+        const auto omega=std::sqrt(rate*(inverseMass(*bodies[l.a])+inverseMass(*bodies[l.b])));
+        if (!std::isfinite(omega)) throw std::invalid_argument(invalidJoint);
+        const auto limit=maxPhaseStep/omega;
+        if (limit<minSpringStep) throw std::invalid_argument(stiffSpring);
+        return limit;
+    }
     void attach(const Link& l) {
         if (l.a>=bodies.size() || l.b>=bodies.size() || l.a==l.b ||
             (initial[l.a].fixed && initial[l.b].fixed) ||
@@ -408,25 +432,11 @@ struct System::World {
             const auto& c=*l.chamber;
             if (l.kind!=Kind::Slide || !(l.lower+c.initialLength>0))
                 throw std::invalid_argument(invalidJoint);
-            auto& gas=chambers.back().emplace(c);
-            // Maximum compression, including heat that could have been added
-            // at the largest volume. Estimate an upper bound on gas stiffness.
-            const auto minLength=c.initialLength+l.lower;
-            const auto area=gas.volume/c.initialLength;
+            chambers.back().emplace(c);
             const auto& q=config.quickExhaust;
             const auto i=chambers.size()-1;
             const bool connected=q && (q->pilot==i || q->cylinder==i);
-            const auto peakCharge=connected?std::max(q->supply,c.pressure):c.pressure;
-            const auto pressure=peakCharge*std::pow(c.initialLength/minLength,c.gamma)
-                +(c.gamma-1)*c.heatJ/(area*minLength)*std::pow((c.initialLength+l.upper)/minLength,c.gamma-1);
-            const auto rate=c.gamma*pressure*area/minLength+l.stiffness;
-            const auto inverseMass=[](const JPH::Body& body){
-                return body.IsStatic()?0.f:body.GetMotionProperties()->GetInverseMass();
-            };
-            const auto omega=std::sqrt(rate*(inverseMass(a)+inverseMass(b)));
-            if (!std::isfinite(omega)) throw std::invalid_argument(invalidJoint);
-            timeLimit=std::min(timeLimit,maxPhaseStep/omega);
-            if (timeLimit<minSpringStep) throw std::invalid_argument(stiffSpring);
+            timeLimit=std::min(timeLimit,chamberStep(l,connected?q->supply:c.pressure));
             // The open-system energy and mass balance owns connected volumes.
             if (connected) chambers.back().reset();
         }
@@ -519,7 +529,7 @@ struct System::World {
     }
 
     void sample() {
-        if (stream) state.jet=stream->state;
+        if (domain) state.air=domain->snapshot();
         if (valve) state.quickExhaust=ValveState{supplying,valve->inletFlow,valve->ventFlow,
             valve->transferFlow,valve->exhaustFlow,valve->lipGap,valve->pilotMass,valve->cylinderMass,
             peakVentFlow,peakExhaustFlow};
@@ -535,6 +545,48 @@ struct System::World {
         for (std::size_t i=0;i<config.joints.size();++i) state.joints[i]=joint(i,false);
         for (std::size_t i=0;i<wires.size();++i) wireForce(i,false);
     }
+    void stepAir(double pilot,double ram,double h) {
+        auto& air=*domain;
+        const auto& grid=air.state.grid;
+        if (mask->update(bodies)) air.geometry(mask->solid,mask->walls);
+        for (auto& w:air.walls) {
+            if (w.id>=bodies.size() || bodies[w.id]->IsStatic()) continue;
+            const auto velocity=bodies[w.id]->GetPointVelocity(lengthUnits(air.center(w.cell)));
+            w.velocity=dot(xyz(velocity),grid.axes[w.axis])/scale;
+        }
+        air.begin();
+        // Integrate valve and grid on the same acoustic substeps. Interpolate
+        // the displacement actually resolved by the constraints for P dV work.
+        double elapsed=0,in=0,vent=0,lip=0,out=0;
+        while (elapsed<h) {
+            const double dt=std::min(h-elapsed,air.stableStep());
+            elapsed+=dt;
+            const auto port=air.port();
+            valve->advance(std::lerp(previousPilot,pilot,elapsed/h),std::lerp(previousRam,ram,elapsed/h),
+                           dt,supplying,&port);
+            air.advance(dt,valve->flux);
+            in+=dt*valve->inletFlow;
+            vent+=dt*valve->ventFlow;
+            lip+=dt*valve->transferFlow;
+            out+=dt*valve->exhaustFlow;
+            peakVentFlow=std::max(peakVentFlow,valve->ventFlow);
+            peakExhaustFlow=std::max(peakExhaustFlow,valve->exhaustFlow);
+        }
+        previousPilot=pilot;
+        previousRam=ram;
+        valve->pressureLoad(air.state.outletPressure);
+        valve->inletFlow=in/h;
+        valve->ventFlow=vent/h;
+        valve->transferFlow=lip/h;
+        valve->exhaustFlow=out/h;
+        // The exact opposite of each face's accumulated pressure impulse
+        // acts on its owner, at the same line of action (including torque).
+        for (const auto& w:air.walls) {
+            if (!w.impulse || w.id>=bodies.size() || bodies[w.id]->IsStatic()) continue;
+            bodies[w.id]->AddImpulse(lengthUnits(grid.axes[w.axis]*w.impulse),lengthUnits(air.center(w.cell)));
+        }
+    }
+    double previousPilot{},previousRam{};
     void update(float h) {
         if (held) {
             const auto point=held->GetCenterOfMassPosition()+held->GetRotation()*local;
@@ -556,9 +608,8 @@ struct System::World {
             chambers[i]->advance(travel(i),h);
         if (valve) {
             const auto& q=*config.quickExhaust;
-            valve->advance(travel(q.pilot),travel(q.cylinder),h,supplying);
-            if (stream) stream->step(physics,bodies,config.joints[q.pilot].a,scale,h,
-                                     valve->outgoingMass,valve->exhaustSpeed);
+            if (domain) stepAir(travel(q.pilot),travel(q.cylinder),h);
+            else valve->advance(travel(q.pilot),travel(q.cylinder),h,supplying);
             peakVentFlow=std::max(peakVentFlow,valve->ventFlow);
             peakExhaustFlow=std::max(peakExhaustFlow,valve->exhaustFlow);
         }
@@ -571,12 +622,26 @@ System::System(Assembly assembly, Config config) {
 }
 System::~System()=default;
 void System::reset() { world_->clear(); world_->build(); }
+void System::setSupplyPressure(double pressure) {
+    auto& w=*world_;
+    if (!w.valve) throw std::logic_error(noValve);
+    auto& v=*w.config.quickExhaust;
+    // A lower regulator setting cannot instantly empty a charged cylinder.
+    // Retain the tighter step bound until the next reset.
+    const auto limit=std::min({w.timeLimit,w.chamberStep(w.config.joints[v.pilot],pressure),
+                               w.chamberStep(w.config.joints[v.cylinder],pressure)});
+    w.valve->setSupplyPressure(pressure);
+    w.timeLimit=limit;
+    v.supply=pressure;
+}
 void System::setSupply(bool supplying) {
     auto& w=*world_;
     if (!w.valve) throw std::logic_error(noValve);
     if (supplying==w.supplying) return;
     const auto& v=*w.config.quickExhaust;
-    w.valve->advance(w.state.joints[v.pilot].position,w.state.joints[v.cylinder].position,0,supplying);
+    const auto port=w.domain ? w.domain->port() : qev::Port{};
+    w.valve->advance(w.state.joints[v.pilot].position,w.state.joints[v.cylinder].position,0,supplying,
+                     w.domain ? &port : nullptr);
     w.supplying=supplying;
     w.peakVentFlow=w.peakExhaustFlow=0;
     w.sample();

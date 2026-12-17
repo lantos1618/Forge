@@ -25,11 +25,20 @@ struct PressureVertex {
     float toCap, inner;
     uint square [[flat]];
 };
-struct JetSample { float3 position, velocity; float mass; };
-struct JetVertex {
+// Shared layout with AirDisplay.hpp and the solver's five-float cell output.
+struct AirSample { float pressure; packed_float3 velocity; float density; };
+struct AirDisplay {
+    float4x4 world;
+    float3 corner,du,dv,layer;
+    uint4 shape;
+    float4 scale; // ambient Pa, pitch mm, asinh knee Pa, asinh limit
+    float3 right,up,normal;
+    float3 colours[3];
+};
+struct AirVertex {
     float4 position [[position]];
-    float2 offset;
-    float span, weight;
+    float3 cell;
+    uint layer [[flat]];
 };
 struct Vertex { float4 position [[position]]; float3 color; };
 struct Plane { float4 position [[position]]; float2 ndc; };
@@ -57,12 +66,16 @@ constant float turnRadians = 6.28318530718;
 constant float rayTolerance = 1e-6f;
 constant float opticalDepthPerRadius = 0.8f;
 constant float sliceMarker = -1.f;
-constant float jetMassScaleKg = 2.e-8f;
-constant float jetExposureSeconds = 8.e-6f, mmPerMetre = 1000.f;
-constant float maxTrailPoints = 18.f, minDotPoints = 0.75f, maxDotPoints = 1.65f;
-constant float sliceCoreMM = 0.75f, sliceEdgeMM = 1.5f;
-constant float jetTailOpacity = 0.12f, jetHeadOpacity = 0.84f, jetEdge = 0.36f;
-constant float3 jetTail = {0.04f,0.78f,0.92f}, jetHead = {0.015f,0.36f,0.79f};
+constant float airSpeedKnee = 25.f, airMinSpeed = 0.1f; // m/s
+constant float airPressureOpacityMM = 0.24f, airFlowOpacityMM = 0.035f;
+constant float sliceAmbientAlpha = 0.24f, sliceFullAlpha = 0.98f;
+constant float arrowFullSpeed = 5.f; // m/s
+constant float arrowMinSpan = 0.19f, arrowMaxSpan = 0.43f;
+constant float arrowRadius = 0.045f, arrowHeadWidth = 0.18f;
+constant float arrowHeadShare = 0.75f, arrowMinPixels = 3.f;
+constant float arrowVolumeAlpha = 0.32f, arrowSliceAlpha = 0.97f;
+constant uint arrowLayerStride = 3;
+constant float3 arrowTint = {0.015f,0.075f,0.12f};
 constant uint panelVertices = 6;
 constant float2 portCorners[] = {{-1,-1},{1,-1},{1,1},{-1,1}};
 constant uint ringTriangle[] = {0,0,1,0,1,1};
@@ -238,42 +251,64 @@ fragment float4 pressure(PressureVertex v [[stage_in]]) {
     return float4(v.color,1-exp(-max(path,0.f)*opticalDepthPerRadius));
 }
 
-// One capsule per live sample. Its head is the simulated position. Only
-// the glyph length uses a short exposure, independent of playback rate.
-vertex JetVertex packet(uint vertexID [[vertex_id]], uint sampleID [[instance_id]],
-                        const device JetSample *samples [[buffer(0)]], constant Camera &cam [[buffer(1)]],
-                        constant float4 &slice [[buffer(2)]]) {
-    const auto sample=samples[sampleID];
-    const float4 world=float4(sample.position,1);
-    const float distanceMM=abs(dot(slice,world));
-    const float slab=1-smoothstep(sliceCoreMM,sliceEdgeMM,distanceMM);
-    const float mass=max(sample.mass,0.f);
-    const float weight=sqrt(sqrt(mass/(mass+jetMassScaleKg)));
-    const float radius=mix(minDotPoints,maxDotPoints,weight);
-
-    const float4 head=cam.clip*world;
-    const float4 travel=cam.clip*float4(sample.velocity*(jetExposureSeconds*mmPerMetre),0);
-    const float2 points=travel.xy*cam.viewport.xy*0.5f;
-    const float projected=length(points);
-    const float2 along=projected>rayTolerance ? points/projected : float2(1,0);
-    const float2 across=float2(-along.y,along.x);
-    const float span=min(projected,maxTrailPoints);
+// Each layer sits at actual cell centres. A slice is a single oblique
+// plane, aligned with the chamber cutaway in world space.
+vertex AirVertex airLayer(uint vertexID [[vertex_id]], uint layer [[instance_id]],
+                          constant AirDisplay &air [[buffer(0)]], constant Camera &cam [[buffer(1)]]) {
     const float2 corner=corners[vertexID];
-    const float2 offset=float2(mix(-span-radius,radius,corner.x),radius*corner.y);
-    float4 position=head;
-    position.xy+=(along*offset.x+across*offset.y)*2/cam.viewport.xy;
-    // End-on packets collapse to dots, retaining the head's depth.
-    position.z-=travel.z*(1-corner.x)*span/max(projected,radius);
-    return {position,offset/radius,span/radius,weight*slab};
+    const float3 cell=air.corner+air.du*corner.x+air.dv*(0.5f+0.5f*corner.y)+air.layer*float(layer);
+    return {cam.clip*(air.world*float4(cell,1)),cell,layer};
 }
 
-fragment float4 streak(JetVertex v [[stage_in]]) {
-    const float back=clamp(-v.offset.x,0.f,v.span);
-    const float2 delta=v.offset+float2(back,0);
-    const float coverage=1-smoothstep(jetEdge,1.f,dot(delta,delta));
-    const float head=1-back/max(1.f,v.span);
-    const float alpha=coverage*v.weight*mix(jetTailOpacity,jetHeadOpacity,head);
-    return float4(mix(jetTail,jetHead,head),alpha);
+float2 projectAir(constant AirDisplay &air,float3 t) {
+    const float3 tangent=t-air.normal*dot(air.normal,t);
+    return float2(dot(tangent,air.right),dot(tangent,air.up));
+}
+
+// Draw a screen-facing arrow anchored to this cell. In a section only
+// in-plane velocity contributes. A vanishing projection has no arrow.
+float airArrow(constant AirDisplay &air,float3 cell,float3 velocity,float pixel) {
+    const float2 projected=projectAir(air,velocity);
+    const float speed=length(projected);
+    if (speed<airMinSpeed || pixel>1.f/arrowMinPixels) return 0;
+    const float2 direction=projected/speed;
+    const float3 local=(air.world*float4(fract(cell)-0.5f,0)).xyz/air.scale.y;
+    const float2 p=projectAir(air,local);
+    const float x=dot(p,direction), y=abs(dot(p,float2(-direction.y,direction.x)));
+    const float span=mix(arrowMinSpan,arrowMaxSpan,sqrt(speed/(speed+airSpeedKnee)));
+    const float along=abs(x)-span;
+    const float shaft=max(along,y-arrowRadius);
+    const float head=span*arrowHeadShare;
+    const float triangle=max(span-head-x,y-(span-x)*arrowHeadWidth/head);
+    const float coverage=1-smoothstep(-pixel/2,pixel/2,min(shaft,triangle));
+    return coverage*smoothstep(airMinSpeed,arrowFullSpeed,speed);
+}
+
+fragment float4 airCell(AirVertex v [[stage_in]], constant AirDisplay &air [[buffer(0)]],
+                        const device AirSample *field [[buffer(1)]]) {
+    const float pixel=max(length(dfdx(v.cell)),length(dfdy(v.cell)));
+    if (any(v.cell<0) || any(v.cell>=float3(air.shape.xyz))) discard_fragment();
+    const auto i=uint3(v.cell);
+    const auto sample=field[i.x+air.shape.x*(i.y+air.shape.y*i.z)];
+    if (sample.density<=0) discard_fragment();
+
+    const float gauge=sample.pressure-air.scale.x;
+    const float weight=saturate(asinh(abs(gauge)/air.scale.z)/air.scale.w);
+    const float3 colour=mix(air.colours[1],air.colours[gauge>0 ? 2 : 0],weight);
+    const bool sliced=air.shape.w==1;
+    const float3 velocity=sample.velocity;
+    const float speed=length(velocity);
+    // Equivalent absorption per millimetre keeps volume visibility stable
+    // under refinement. The cut plane shows the local cell independently.
+    const float absorption=airPressureOpacityMM*weight*weight+airFlowOpacityMM*speed/(speed+airSpeedKnee);
+    const float alpha=sliced ? mix(sliceAmbientAlpha,sliceFullAlpha,sqrt(weight))
+                             : 1-exp(-air.scale.y*absorption);
+    float arrow=0;
+    if (sliced || v.layer%arrowLayerStride==(air.shape.w/2)%arrowLayerStride)
+        arrow=airArrow(air,v.cell,velocity,pixel)*(sliced ? arrowSliceAlpha : arrowVolumeAlpha);
+    const float total=alpha+(1-alpha)*arrow;
+    if (total<=rayTolerance) discard_fragment();
+    return float4(mix(colour,arrowTint,arrow/total),total);
 }
 
 // Expand a feature edge to a screen-space strip so its weight stays

@@ -16,8 +16,11 @@ const BAD_PASSAGES = "Expected positive bores and lip gap with an exhaust smalle
 const BAD_PASSAGE_SIZE = "Expected positive passage length and radius with a smaller, nonnegative inner radius"
 const BAD_PASSAGE_AXIS = "Passage axis must be nonzero and perpendicular to the cylinder slice normal"
 const BAD_PASSAGE_FLAGS = "Passage flags must be boolean and a square passage has no inner radius"
-const BAD_OUTLET = "Expected a nonnegative jet spread and positive range in mm"
+const AIR_GRID = {minWidth:7, maxWidth:63, minDepth:5, maxDepth:96, minBore:2, margin:1} as const
+const BAD_OUTLET = `Expected positive air cell spacing in mm, odd width ${AIR_GRID.minWidth}–${AIR_GRID.maxWidth} and depth ${AIR_GRID.minDepth}–${AIR_GRID.maxDepth} cells`
+const BAD_OUTLET_BORE = "The exhaust bore must span at least two cells and leave one cell of air on each side"
 const BAD_OUTLET_AXIS = "Exhaust axis must be a nonzero finite direction"
+const BAD_CELL = "Expected three integer cell coordinates inside the air grid"
 const BAD_HOUSING = "A world-space exhaust outlet requires a fixed pilot housing"
 const PERPENDICULAR_TOLERANCE = 1e-8
 const BAD_VALVE = "Expected positive lip stiffness, discharge in (0, 1] and nonnegative dead volume"
@@ -48,12 +51,15 @@ export interface ValvePassage {
   /** Move the base with the pilot, keeping the far end fixed. */
   readonly followPilot?: boolean
 }
-/** Fixed exhaust exit in design-world mm. Spread is radial growth per distance. */
-export interface JetOutlet {
+/** Outlet centre and cubic cell spacing in design-world mm. Cell counts are dimensionless. */
+export interface AirOutlet {
   readonly origin: XYZ
   readonly axis: Vec3
-  readonly spread: number
-  readonly range: Millimeters
+  readonly spacing: Millimeters
+  /** Odd number of cells across each transverse dimension. */
+  readonly width: number
+  /** Number of cells along the outlet axis. */
+  readonly depth: number
 }
 export interface QuickExhaustSpec {
   readonly pilot: SlideJoint
@@ -68,7 +74,7 @@ export interface QuickExhaustSpec {
   /** Additional volume of the downstream passages in mm³. */
   readonly deadVolume?: number
   readonly passages?: readonly ValvePassage[]
-  readonly outlet?: JetOutlet
+  readonly outlet?: AirOutlet
 }
 export interface MechanismSpec {
   readonly timeScale?: number
@@ -105,19 +111,53 @@ export interface ValveState {
   readonly pilotMass: Kilograms
   readonly cylinderMass: Kilograms
 }
-/** World position in m, velocity in m/s and mass in kg. */
-export interface JetPacket {
-  readonly position: Vec3<Length>
-  readonly velocity: Vec3<Velocity>
-  readonly mass: Kilograms
+/** World-space cell centre at (0,0,0) and spacing in metres. */
+export interface AirGrid {
+  readonly first: Vec3<Length>
+  readonly axes: readonly [Vec3,Vec3,Vec3]
+  readonly width: number
+  readonly depth: number
+  readonly spacing: Length
 }
-export interface JetState {
-  readonly packets: readonly JetPacket[]
-  readonly emittedMass: Kilograms
-  readonly hitMass: Kilograms
-  readonly escapedMass: Kilograms
-  /** Impulse transferred to bodies, in N·s. */
-  readonly hitImpulse: number
+export interface AirDiagnostics {
+  readonly grid: AirGrid
+  readonly ambient: Pascals
+  readonly outletPressure: Pascals
+  /** Peak outlet pressure since reset. */
+  readonly peakPressure: Pascals
+  /** Current maximum speed anywhere in the grid. */
+  readonly peakSpeed: Velocity
+  /** Net mass through the valve into the grid since reset. */
+  readonly portMass: Kilograms
+  /** Net mass leaving through atmospheric boundaries since reset. */
+  readonly boundaryMass: Kilograms
+  readonly mass: Kilograms
+  readonly initialMass: Kilograms
+  readonly active: boolean
+}
+export const AirChannel = Object.freeze({pressure:0, velocityX:1, velocityY:2, velocityZ:3, density:4, stride:5})
+export interface AirState extends AirDiagnostics {
+  /** Interleaved Pa, world velocity in m/s and kg/m³. A solid cell contains only zeros.
+   * Offset = AirChannel.stride * (x + width * (y + width * z)). */
+  readonly field: Float32Array
+}
+
+/** Inspect a single grid cell. All returned values use world coordinates and SI units. */
+export function airCell({grid,field}: Pick<AirState,"grid"|"field">, x:number, y:number, z:number) {
+  const {first, axes, spacing, width, depth} = grid
+  if (!Number.isInteger(x) || !Number.isInteger(y) || !Number.isInteger(z) ||
+      x<0 || x>=width || y<0 || y>=width || z<0 || z>=depth) throw new RangeError(BAD_CELL)
+  const i = AirChannel.stride * (x + width * (y + width * z))
+  const [a,b,c] = axes
+  const centre = (d:number) => u.m(first[d] + spacing * (x*a[d] + y*b[d] + z*c[d]))
+  const density = u.kgPerM3(field[i+AirChannel.density])
+  return {
+    position:[centre(0),centre(1),centre(2)] as const,
+    pressure:u.Pa(field[i+AirChannel.pressure]),
+    velocity:[u.mPerS(field[i+AirChannel.velocityX]),u.mPerS(field[i+AirChannel.velocityY]),
+              u.mPerS(field[i+AirChannel.velocityZ])] as const,
+    density, solid:density===0,
+  }
 }
 
 export interface RigidPose {
@@ -146,17 +186,17 @@ interface Patch {
   readonly normal: Vec3
   readonly depth: number
 }
-export interface NativeState {
+export interface NativeState<Field extends boolean = true> {
   readonly quickExhaust?: ValveState
-  readonly jet?: JetState
+  readonly air?: Field extends true ? AirState : AirDiagnostics
   readonly coils:readonly CoilState[]
   readonly bodies: readonly RigidState[]
   readonly joints: readonly JointState[]
   readonly contacts: readonly (Patch & {a:number; b:number; childA:number; childB:number})[]
 }
-export interface MechanismState {
+export interface MechanismState<Field extends boolean = true> {
   readonly quickExhaust?: ValveState
-  readonly jet?: JetState
+  readonly air?: Field extends true ? AirState : AirDiagnostics
   readonly coils:Readonly<Record<string,CoilState>>
   readonly bodies: Readonly<Record<string,RigidState>>
   readonly joints: Readonly<Record<string,JointState>>
@@ -196,13 +236,17 @@ function displayPassage(passage: ValvePassage, normal: Vec3) {
     length,radius,innerRadius,square,followPilot})
 }
 
-function outletSettings(outlet: JetOutlet, parameters: number[]): JetOutlet {
-  const {origin, spread, range} = outlet
-  if (!Number.isFinite(spread) || spread<0 || !Number.isFinite(range) || range<=0)
+function outletSettings(outlet: AirOutlet, bore: Millimeters, parameters: number[]): AirOutlet {
+  const {origin, spacing, width, depth} = outlet
+  if (!Number.isFinite(spacing) || spacing<=0 ||
+      !Number.isInteger(width) || width<AIR_GRID.minWidth || width>AIR_GRID.maxWidth || width%2===0 ||
+      !Number.isInteger(depth) || depth<AIR_GRID.minDepth || depth>AIR_GRID.maxDepth)
     throw new RangeError(BAD_OUTLET)
+  if (bore<AIR_GRID.minBore*spacing || bore>(width-2*AIR_GRID.margin)*spacing)
+    throw new RangeError(BAD_OUTLET_BORE)
   const axis = unitAxis(outlet.axis,BAD_OUTLET_AXIS)
-  parameters.push(...metres(origin), ...axis, spread, u.mm(range))
-  return Object.freeze({origin:Object.freeze([...origin] as const),axis,spread,range})
+  parameters.push(...metres(origin), ...axis, u.mm(spacing), width, depth)
+  return Object.freeze({origin:Object.freeze([...origin] as const),axis,spacing,width,depth})
 }
 
 function valveSettings(valve: QuickExhaustSpec, links: readonly [string, LiveJoint][], parameters: number[]) {
@@ -229,7 +273,7 @@ function valveSettings(valve: QuickExhaustSpec, links: readonly [string, LiveJoi
   parameters.push(QUICK_EXHAUST_TAG, pilotIndex, cylinderIndex, supply,
     u.mm(inletBore), u.mm(ventBore), u.mm(exhaustBore), u.mm(maxLipGap),
     lipStiffness, discharge, deadVolume*CUBIC_MM_TO_CUBIC_M)
-  const outlet = valve.outlet === undefined ? undefined : outletSettings(valve.outlet,parameters)
+  const outlet = valve.outlet === undefined ? undefined : outletSettings(valve.outlet,exhaustBore,parameters)
   return Object.freeze({pilot:pilotIndex, cylinder:cylinderIndex, supply, inletBore, ventBore,
     exhaustBore, maxLipGap, lipStiffness, discharge, deadVolume, passages, ...(outlet && {outlet})})
 }
@@ -294,9 +338,9 @@ export function createMechanism(model: Model, spec: MechanismSpec, ir: EncodedSc
   const description = Object.freeze({bodies,fixed,children,joints,coils,parameters,timeScale,travel,
     ...(quickExhaust && {quickExhaust}),
     scene: Buffer.from(ir.bytes).toString("base64")})
-  const named = (s: NativeState): MechanismState => ({
+  const named = <Field extends boolean>(s: NativeState<Field>): MechanismState<Field> => ({
     ...(s.quickExhaust && {quickExhaust:s.quickExhaust}),
-    ...(s.jet && {jet:s.jet}),
+    ...(s.air && {air:s.air}),
     coils: Object.fromEntries(coils.map(({name},i) => [name,s.coils[i]])),
     bodies: Object.fromEntries(bodies.map((name,i) => [name,s.bodies[i]])),
     joints: Object.fromEntries(joints.map(({name},i) => [name,s.joints[i]])),
@@ -308,7 +352,7 @@ export function createMechanism(model: Model, spec: MechanismSpec, ir: EncodedSc
     wireStress(name:string) {
       const i=coils.findIndex(coil=>coil.name===name)
       if (i<0) throw new Error(NO_COIL)
-      const {compression}=system.state().coils[i]
+      const {compression}=system.state(false).coils[i]
       const {inner,outer}=coils[i]
       return inner.map((value,j)=>({fraction:j/(inner.length-1),inner:value*compression,outer:outer[j]*compression}))
     },
@@ -319,10 +363,13 @@ export function createMechanism(model: Model, spec: MechanismSpec, ir: EncodedSc
     },
     drag: (world: XYZ) => system.drag(...metres(world)),
     setSupply: (supplying:boolean) => system.setSupply(supplying),
+    setSupplyPressure: (pressure:Pascals) => system.setSupplyPressure(pressure),
     release: () => system.release(),
     reset: () => system.reset(),
-    step: (dt: Seconds) => named(system.step(dt)),
-    state: () => named(system.state()),
+    step: <Field extends boolean = true>(dt: Seconds, options?: {airField:Field}) =>
+      named(system.step<Field>(dt,options?.airField)),
+    state: <Field extends boolean = true>(options?: {airField:Field}) =>
+      named(system.state<Field>(options?.airField)),
   }
 }
 

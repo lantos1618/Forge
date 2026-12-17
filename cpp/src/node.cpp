@@ -33,12 +33,15 @@ constexpr auto springTorque = "springTorque";
 constexpr auto pressure = "pressure", temperature = "temperature", volume = "volume";
 constexpr auto gasForce = "gasForce", heatAdded = "heatAdded";
 constexpr auto quickExhaust = "quickExhaust", setSupply = "setSupply", supplying = "supplying";
+constexpr auto setSupplyPressure = "setSupplyPressure";
 constexpr auto inletFlow = "inletFlow", ventFlow = "ventFlow", transferFlow = "transferFlow";
 constexpr auto exhaustFlow = "exhaustFlow", lipGap = "lipGap";
 constexpr auto pilotMass = "pilotMass", cylinderMass = "cylinderMass";
 constexpr auto peakVentFlow = "peakVentFlow", peakExhaustFlow = "peakExhaustFlow";
-constexpr auto jet = "jet", packets = "packets", emittedMass = "emittedMass";
-constexpr auto hitMass = "hitMass", escapedMass = "escapedMass", hitImpulse = "hitImpulse";
+constexpr auto air = "air", grid = "grid", width = "width", spacing = "spacing", first = "first", axes = "axes";
+constexpr auto ambient = "ambient", outletPressure = "outletPressure", peakPressure = "peakPressure";
+constexpr auto portMass = "portMass", boundaryMass = "boundaryMass", initialMass = "initialMass";
+constexpr auto peakSpeed = "peakSpeed", active = "active";
 constexpr auto wave = "waveBenchmark", time = "time", front = "front", reacted = "reacted";
 constexpr auto xMin = "xMin", xMax = "xMax", frames = "frames";
 constexpr auto energy = "energy", initial = "initial", finalValue = "final", inflow = "netInflow";
@@ -53,6 +56,7 @@ constexpr auto invalidVector = "Expected a Float64Array";
 constexpr auto invalidBatch = "A batch must contain at least one step";
 constexpr auto invalidWave = "Expected a boolean reaction switch";
 constexpr auto invalidSupply = "Expected a boolean supply switch";
+constexpr auto invalidAirField = "Expected a boolean air field option";
 constexpr uint32_t activeStudy = 0; // TS owns a copy of each completed study.
 
 double scalar(Value v) {
@@ -80,7 +84,7 @@ Float64Array numbers(Env env, const Container& values) {
     std::copy(std::begin(values),std::end(values),array.Data());
     return array;
 }
-Float32Array coordinates(Env env, const float* data, uint32_t count) {
+Float32Array coordinates(Env env, const float* data, std::size_t count) {
     auto array = Float32Array::New(env, count);
     if (count) std::copy_n(data, count, array.Data());
     return array;
@@ -208,6 +212,9 @@ class Mechanism : public ObjectWrap<Mechanism> {
         if (!info[0].IsBoolean()) throw std::invalid_argument(invalidSupply);
         system.setSupply(info[0].As<Boolean>().Value());
     }
+    void setSupplyPressure(const CallbackInfo& info) {
+        system.setSupplyPressure(scalar(info[0]));
+    }
     void release(const CallbackInfo&) { system.release(); }
     void reset(const CallbackInfo&) { system.reset(); }
     Napi::Value coilProperties(const CallbackInfo& info) {
@@ -222,12 +229,47 @@ class Mechanism : public ObjectWrap<Mechanism> {
         row.Set(key::outer,numbers(env,c.outer));
         return row;
     }
+    static bool withField(Napi::Value option) {
+        if (option.IsUndefined()) return true;
+        if (!option.IsBoolean()) throw std::invalid_argument(invalidAirField);
+        return option.As<Boolean>().Value();
+    }
+    static Object airSample(Napi::Env env, const cad::air::State& air, bool includeField) {
+        const auto& grid=air.grid;
+        auto axes=Array::New(env,grid.axes.size());
+        for (unsigned i=0;i<grid.axes.size();++i) axes.Set(i,triple(env,grid.axes[i]));
+        auto layout=Object::New(env);
+        layout.Set(key::width,grid.width);
+        layout.Set(key::depth,grid.depth);
+        layout.Set(key::spacing,grid.spacing);
+        layout.Set(key::first,triple(env,grid.first));
+        layout.Set(key::axes,axes);
+        auto row=Object::New(env);
+        row.Set(key::grid,layout);
+        row.Set(key::ambient,air.ambient);
+        row.Set(key::outletPressure,air.outletPressure);
+        row.Set(key::peakPressure,air.peakPressure);
+        row.Set(key::portMass,air.portMass);
+        row.Set(key::boundaryMass,air.boundaryMass);
+        row.Set(key::mass,air.mass);
+        row.Set(key::initialMass,air.initialMass);
+        row.Set(key::peakSpeed,air.peakSpeed);
+        row.Set(key::active,air.active);
+        // A full snapshot owns its buffer, so the next native step cannot
+        // invalidate it. Compact agent samples skip the allocation entirely.
+        if (includeField)
+            row.Set(key::field,coordinates(env,air.field.data(),air.field.size()));
+        return row;
+    }
     Napi::Value step(const CallbackInfo& info) {
+        const bool includeField=withField(info[1]);
         system.step(scalar(info[0]));
-        return state(info);
+        return snapshot(info.Env(),includeField);
     }
     Napi::Value state(const CallbackInfo& info) {
-        auto env=info.Env();
+        return snapshot(info.Env(),withField(info[0]));
+    }
+    Napi::Value snapshot(Napi::Env env, bool includeField) {
         const auto& s=system.state();
         auto result=Object::New(env);
         auto bodies=Array::New(env,s.bodies.size());
@@ -301,25 +343,7 @@ class Mechanism : public ObjectWrap<Mechanism> {
             row.Set(key::peakExhaustFlow,valve.peakExhaustFlow);
             result.Set(key::quickExhaust,row);
         }
-        if (s.jet) {
-            const auto& jet=*s.jet;
-            auto row=Object::New(env);
-            auto packets=Array::New(env,jet.packets.size());
-            for (unsigned i=0;i<jet.packets.size();++i) {
-                const auto& packet=jet.packets[i];
-                auto item=Object::New(env);
-                item.Set(key::position,triple(env,packet.position));
-                item.Set(key::velocity,triple(env,packet.velocity));
-                item.Set(key::mass,packet.mass);
-                packets.Set(i,item);
-            }
-            row.Set(key::packets,packets);
-            row.Set(key::emittedMass,jet.emittedMass);
-            row.Set(key::hitMass,jet.hitMass);
-            row.Set(key::escapedMass,jet.escapedMass);
-            row.Set(key::hitImpulse,jet.hitImpulse);
-            result.Set(key::jet,row);
-        }
+        if (s.air) result.Set(key::air,airSample(env,*s.air,includeField));
         return result;
     }
 public:
@@ -329,6 +353,7 @@ public:
         return DefineClass(env,key::mechanism,{
             InstanceMethod(key::properties,&Mechanism::coilProperties),
             InstanceMethod(key::setSupply,&Mechanism::setSupply),
+            InstanceMethod(key::setSupplyPressure,&Mechanism::setSupplyPressure),
             InstanceMethod(key::grab,&Mechanism::grab), InstanceMethod(key::drag,&Mechanism::drag),
             InstanceMethod(key::release,&Mechanism::release), InstanceMethod(key::reset,&Mechanism::reset),
             InstanceMethod(key::step,&Mechanism::step), InstanceMethod(key::state,&Mechanism::state),
