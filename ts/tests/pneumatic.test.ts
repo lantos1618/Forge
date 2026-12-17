@@ -1,17 +1,69 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import createPneumatic from "../examples/pneumatic.ts"
+import createPneumatic, { model } from "../examples/pneumatic.ts"
 import createPowerStroke from "../examples/power-stroke.ts"
-import { u } from "../src/index.ts"
+import { Axis, b, createEngine, u, type Chamber, type Vec3 } from "../src/index.ts"
 
 const AMBIENT = u.bar(1), CHARGED = u.bar(2.5), GAMMA = 1.4
 const SETTLE = u.ms(200), EARLY = u.ms(6), HALF_PULSE = u.ms(10)
 const PULSE_J = 4, Z = 2
 const RELATIVE_ERROR = 1e-6, TRAVEL_TOLERANCE = u.mm(0.001), BALANCE = u.N(0.01)
+const ORIGIN = [0,0,0] as const, OFFSET = [2,-4,7] as const
+const CHARGE = { bore:24, initialLength:28, pressure:CHARGED, backPressure:AMBIENT,
+  gamma:GAMMA, temperature:293.15 } as const
+const LIMITS = [0,30] as const
+const AXES = [...Object.values(Axis), [2,-3,4]] as const
 
 function near(actual:number, expected:number, tolerance = RELATIVE_ERROR * Math.abs(expected)) {
   assert.ok(Math.abs(actual-expected)<=tolerance, actual+" differs from "+expected)
 }
+
+test("chambers share the cutaway plane and provide a unit slide axis without changing the solver input", () => {
+  for (const study of [createPneumatic(), createPowerStroke()]) {
+    const [stroke] = study.mechanism!.description.joints
+    assert.deepEqual(stroke.axis, Axis.Z)
+    assert.deepEqual(stroke.chamber!.base, ORIGIN)
+    assert.deepEqual(stroke.chamber!.sliceNormal, Axis.NegY)
+  }
+  const {controls} = createPneumatic()
+  const describe = (chamber: Chamber) => createEngine({
+    controls, model,
+    mechanism: ({cylinder, piston}) => ({joints:{
+      stroke:b.joint.slide(cylinder, piston, {axis:Axis.Z.scale(3), limits:LIMITS, chamber}),
+    }}),
+  }).mechanism!.description
+  const placed = describe({...CHARGE, base:OFFSET, sliceNormal:Axis.X.scale(5)})
+  const [joint] = placed.joints
+  assert.deepEqual(joint.axis, Axis.Z)
+  assert.deepEqual(joint.chamber!.base, OFFSET)
+  assert.deepEqual(joint.chamber!.sliceNormal, Axis.X)
+  assert.deepEqual(placed.parameters, describe(CHARGE).parameters)
+})
+
+test("default chamber cuts are perpendicular to every slide direction", () => {
+  const {cylinder,piston} = createPneumatic().resolve().parts
+  for (const axis of AXES) {
+    const joint = b.joint.slide(cylinder, piston, {axis, limits:LIMITS, chamber:CHARGE})
+    const {base, sliceNormal} = joint.chamber!
+    assert.deepEqual(base, ORIGIN)
+    near(Math.hypot(...sliceNormal), 1)
+    near(sliceNormal.reduce((dot,n,i) => dot + n*joint.axis[i], 0), 0, RELATIVE_ERROR)
+  }
+})
+
+test("malformed chamber vectors and oblique cuts are rejected", () => {
+  const {cylinder,piston} = createPneumatic().resolve().parts
+  const mount = (axis:Vec3, chamber:Chamber) => b.joint.slide(cylinder, piston, {axis, limits:LIMITS, chamber})
+  for (const vector of [[0,1], [1,0,0,0], [NaN,1,0], [1,0,Infinity]]) {
+    const invalid = vector as unknown as Vec3
+    assert.throws(() => b.chamber({...CHARGE, base:invalid}), RangeError)
+    assert.throws(() => b.chamber({...CHARGE, sliceNormal:invalid}), RangeError)
+    assert.throws(() => mount(invalid, CHARGE), RangeError)
+  }
+  assert.throws(() => mount(ORIGIN, CHARGE), RangeError)
+  assert.throws(() => mount(Axis.Z, {...CHARGE, sliceNormal:ORIGIN}), RangeError)
+  assert.throws(() => mount(Axis.Z, {...CHARGE, sliceNormal:[0,1,1]}), RangeError)
+})
 
 test("the sealed charge expands, cools and settles against its physical coil", () => {
   const engine = createPneumatic()

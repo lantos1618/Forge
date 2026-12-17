@@ -3,6 +3,14 @@
 #include "Camera.hpp"
 #include <vector>
 
+enum class PressureMode { Off, Volume, Slice };
+// Chamber pose in current world coordinates (mm). The slice normal is
+// perpendicular to the bore axis. Color is the uniform pressure legend RGB.
+struct PressureField {
+    simd_float3 base, axis, normal, color;
+    float radius, length;
+};
+
 @interface Viewport : MTKView
 @property(nonatomic,copy) void (^picked)(NSInteger);
 @property(nonatomic,copy) void (^orbited)(void);
@@ -14,6 +22,8 @@
 @property(nonatomic) BOOL showEdges, showGrid;
 // Color solved wire and flexure stresses relative to the material's yield.
 @property(nonatomic) BOOL showStress;
+@property(nonatomic) PressureMode pressureMode;
+@property(nonatomic) float sliceFraction; // signed offset in bore radii
 @property(nonatomic) NSEdgeInsets fitInsets;
 @property(nonatomic) NSInteger selection;
 - (instancetype)initWithFrame:(NSRect)frame error:(NSError **)error;
@@ -24,6 +34,7 @@
 - (void)applyTransforms:(const std::vector<simd_float4x4>&)transforms;
 // Peak bending stress / yield by rigid root. A negative value means no data.
 - (void)applyBodyStress:(const std::vector<float>&)ratios;
+- (void)applyPressure:(const std::vector<PressureField>&)fields;
 - (void)cancelGrab;
 - (void)orient:(viewer::View)view;
 - (void)fitSelection:(BOOL)selection;

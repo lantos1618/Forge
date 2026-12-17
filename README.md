@@ -43,7 +43,7 @@ Try setting `leverLift` to **6 mm** and dragging again. The pin passes over the 
 | File menu | What to try |
 | --- | --- |
 | [Flexure](ts/examples/flexure.ts) | Press **2** and pull the orange tip. Turn on **Bend stress** to find the most loaded section. |
-| [Air piston](ts/examples/pneumatic.ts) | Press **3** and **R** to watch a sealed charge expand against a steel coil. Compare 1 and 2.5 bar absolute. |
+| [Air piston](ts/examples/pneumatic.ts) | Choose **3D** or **Slice** under **Pressure** and press **R** to watch a sealed charge expand against a steel coil. Compare 1 and 2.5 bar absolute. |
 | [Power stroke (heat input)](ts/examples/power-stroke.ts) | Keep the initial pressure at ambient. Compare zero heat with the 4 J pulse. The chamber uses prescribed heat release. |
 | [Reactive wave benchmark](docs/motion.md#reactive-wave-benchmark) | Scrub the computed 1D pressure and reaction curves. Switch off reactions to compare fronts. |
 

@@ -80,6 +80,8 @@ Pass `flexure: b.flexure(material, {width, thickness, length})` to a live hinge.
 
 Pass `chamber: b.chamber({bore, initialLength, pressure, backPressure, gamma, temperature, heatJ, heatDuration})` to a live slide. The circular bore diameter and gas length at zero travel are in mm. Use absolute pressures in `u.Pa` or `u.bar`, initial temperature in kelvin and heat capacity ratio `gamma > 1`. Optional nonnegative `heatJ` is an energy in joules. A positive value requires a positive `heatDuration` in `u.ms` or `u.s`.
 
+The optional `base` is the centre of the closed end in initial world mm, defaulting to the origin. The cylinder extends along the positive slide axis. Give `sliceNormal` a nonzero direction perpendicular to the axis or omit it for an automatic perpendicular. Both follow the first body. These fields place the pressure overlay and its longitudinal slice. They do not alter the slide force or add a printable part.
+
 Positive travel expands the chamber. The lower limit must leave a positive gas length. The solver recomputes volume from actual slide position, updates gas energy for volume work and any prescribed heat, and applies the pressure difference times bore area along the slide. Back pressure stays constant. The chamber assumes a perfect seal, uniform ideal gas and constant specific heats. It does not infer a pressure boundary from the mesh or resolve ports, chemical kinetics or spatial flow.
 
 ### Interactive state

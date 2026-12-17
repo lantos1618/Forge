@@ -56,6 +56,12 @@ The blade consists of short rigid sections joined by elastic hinges. Each hinge 
 
 Choose **File → Air piston**. Press **3** for a front view and **R** to repeat the stroke. **Playback** defaults to 0.02× to make the first few milliseconds visible. Choose 1× for wall-clock playback. Each change to a model parameter rebuilds the initial state.
 
+**Pressure** shows the gas between the end cap and the piston. The chamber solver supplies one absolute pressure per chamber. Both views use the same colour scale in bar absolute. The marker follows the first chamber. The scale expands if a new peak exceeds its range.
+
+- **3D** shows a translucent cylinder sized from the solved volume and bore. Press **1** to orbit from an isometric view. Greater viewing depth makes the gas more opaque.
+- **Slice** shows the pressure colour without translucency. Move the slider to offset the longitudinal section across the bore. Click the offset in mm to centre it.
+- **Off** hides the overlay. Switching views and moving the slice leave the simulation running. These views show the uniform chamber state and cannot reveal local jets or pressure waves.
+
 The [cutaway cylinder](../ts/examples/pneumatic.ts) has a 24 mm bore, 28 mm initial gas length and 30 mm travel. The open side is for inspection. The solver assumes a full sealed bore, with a constant 1 bar absolute acting on the other side. Compare these two starting conditions.
 
 | Charge, absolute | Initial net gas force | Settled travel | Settled gas force |

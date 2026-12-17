@@ -1,6 +1,6 @@
 #pragma once
 #import <Cocoa/Cocoa.h>
-@class Viewport;
+@class Viewport, PressureBar;
 
 // Uses the resolved model in memory for the entire drag, including coast-down.
 @interface Interaction : NSObject
@@ -11,5 +11,5 @@
 @property(nonatomic,readonly) BOOL active;
 @property(nonatomic,readonly) BOOL hasStress;
 @property(nonatomic,weak) NSTextField *wireReadout;
-@property(nonatomic,weak) NSTextField *gasReadout;
+@property(nonatomic,strong) PressureBar *pressureBar;
 @end

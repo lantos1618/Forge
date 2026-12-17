@@ -1,4 +1,5 @@
 #include "Camera.hpp"
+#include "PressureScale.hpp"
 
 #include <iostream>
 #include <stdexcept>
@@ -72,6 +73,24 @@ void navigation() {
     check(std::isfinite(c.project(box).x) && c.unitsPerPoint() > 0);
 }
 
+void chamberPlacement() {
+    using namespace viewer::pressure;
+    constexpr float radius=12, length=28, travel=16;
+    constexpr simd_float3 axis{0,0,1}, normal{0,-1,0};
+    const Cylinder bore{0,0,offset,axis,normal,radius};
+    const double area=std::numbers::pi*std::pow(radius/mmPerMetre,2);
+    near(bore.length(area*length/mmPerMetre),length);
+    near(bore.length(area*(length+travel)/mmPerMetre),length+travel);
+    auto pose=simd_matrix4x4(simd_quaternion(float(std::numbers::pi/2),axis));
+    pose.columns[3]=simd_make_float4(box,1);
+    const simd_float3 rotated{-offset.y,offset.x,offset.z}, alongX{1,0,0};
+    near(simd_distance(bore.origin(pose),rotated+box),0);
+    near(simd_distance(bore.direction(pose,bore.axis),axis),0);
+    near(simd_distance(bore.direction(pose,bore.normal),alongX),0);
+    for (std::size_t i=0;i<palette.size();++i)
+        near(simd_distance(color(double(i)/(palette.size()-1)),palette[i]/channelMax),0);
+}
+
 void fitAroundControls() {
     constexpr float top=56, bottom=152;
     const simd_float3 rod={5,5,80};
@@ -109,6 +128,7 @@ int main() {
     presets();
     navigation();
     fitAroundControls();
+    chamberPlacement();
     fitAndOrbit();
     std::cout << success << '\n';
 }

@@ -20,6 +20,8 @@ constexpr float noStress = -1;
 constexpr NSUInteger stressBufferIndex = 3;
 // Keep the sweep and triangulation in step with the manufacturing mesh.
 constexpr unsigned ringsPerTurn = 48, tubeSides = 16, verticesPerQuad = 6;
+constexpr unsigned boreSectors = 128;
+constexpr unsigned pressureVertices = boreSectors * (verticesPerQuad + 2*triangleSize);
 constexpr float turnRadians = 2*std::numbers::pi_v<float>;
 constexpr float minSpan = 1e-6f, verticalThreshold = 0.9f;
 constexpr V3 poleZ{0,0,1}, poleY{0,1,0};
@@ -31,6 +33,7 @@ NSString *const missingDevice = @"This computer has no Metal device available.";
 NSString *const background = @"background", *const paper = @"paper", *const colorize = @"colorize";
 NSString *const surface = @"surface", *const outlineFn = @"outline", *const shadowFn = @"shadow";
 NSString *const coilFn = @"coil", *const mechanismKey = @"mechanism";
+NSString *const chamberFn = @"chamber", *const pressureFn = @"pressure";
 NSString *const bodiesKey = @"bodies", *const fixedKey = @"fixed", *const coilsKey = @"coils";
 NSString *const travelKey = @"travel";
 NSString *const firstBodyKey = @"a", *const secondBodyKey = @"b";
@@ -57,6 +60,7 @@ struct Part {
     bool draggable = false;
 };
 struct Uniforms { Matrix clip, world; V4 viewport; Matrix model; };
+struct PressureDisplay { unsigned sectors; float fraction; };
 struct Coil {
     V4 startRadius, endWire, axisSpan, radial, paint;
     simd_uint4 detail;
@@ -287,8 +291,9 @@ NSPoint cursor(NSView *view, NSEvent *event) {
     Poses _poses;
     std::vector<float> _bodyStress;
     std::vector<Spring> _springs;
+    std::vector<PressureField> _fields;
     id<MTLCommandQueue> _queue;
-    id<MTLRenderPipelineState> _ground, _solid, _line, _shadow, _coil;
+    id<MTLRenderPipelineState> _ground, _solid, _line, _shadow, _coil, _pressure;
     id<MTLDepthStencilState> _depth;
     Axes *_axes;
     NSPoint _dragStart, _previous;
@@ -316,17 +321,25 @@ NSPoint cursor(NSView *view, NSEvent *event) {
     if (!source) return nil;
     auto lib=[device newLibraryWithSource:source options:nil error:error];
     if (!lib) return nil;
-    auto pipeline=[&](NSString *vertex,NSString *fragment) {
+    auto pipeline=[&](NSString *vertex,NSString *fragment,bool translucent=false) {
         auto d=[MTLRenderPipelineDescriptor new];
         d.vertexFunction=[lib newFunctionWithName:vertex];
         d.fragmentFunction=[lib newFunctionWithName:fragment];
         d.colorAttachments[0].pixelFormat=self.colorPixelFormat;
+        if (translucent) {
+            auto color=d.colorAttachments[0];
+            color.blendingEnabled=YES;
+            color.sourceRGBBlendFactor=MTLBlendFactorSourceAlpha;
+            color.destinationRGBBlendFactor=MTLBlendFactorOneMinusSourceAlpha;
+            color.destinationAlphaBlendFactor=MTLBlendFactorOneMinusSourceAlpha;
+        }
         d.depthAttachmentPixelFormat=self.depthStencilPixelFormat;
         d.rasterSampleCount=self.sampleCount;
         return [device newRenderPipelineStateWithDescriptor:d error:error];
     };
     if (!(_ground=pipeline(background,paper)) || !(_solid=pipeline(surface,colorize)) || !(_coil=pipeline(coilFn,colorize)) ||
-        !(_line=pipeline(outlineFn,colorize)) || !(_shadow=pipeline(shadowFn,colorize))) return nil;
+        !(_line=pipeline(outlineFn,colorize)) || !(_shadow=pipeline(shadowFn,colorize)) ||
+        !(_pressure=pipeline(chamberFn,pressureFn,true))) return nil;
     auto descriptor=[MTLDepthStencilDescriptor new];
     descriptor.depthCompareFunction=MTLCompareFunctionLessEqual;
     descriptor.depthWriteEnabled=YES;
@@ -348,6 +361,7 @@ NSPoint cursor(NSView *view, NSEvent *event) {
     _recording=!mechanism && motion;
     _poses.bodies.assign(_recording?1:bodies.count,matrix_identity_float4x4);
     _bodyStress.clear();
+    _fields.clear();
     _springs.clear();
     NSMutableDictionary *coils=[NSMutableDictionary dictionary];
     for (NSDictionary *spec in mechanism[coilsKey]) if (spec[nameKey]) coils[spec[nameKey]]=spec;
@@ -410,6 +424,10 @@ NSPoint cursor(NSView *view, NSEvent *event) {
     else _bodyStress.clear();
     if (_showStress) self.needsDisplay=YES;
 }
+- (void)applyPressure:(const std::vector<PressureField>&)fields {
+    _fields=fields;
+    if (_pressureMode!=PressureMode::Off) self.needsDisplay=YES;
+}
 - (void)updateCoils {
     for (auto &s:_springs) _parts[s.part].bounds=s.update(_poses);
 }
@@ -449,6 +467,11 @@ NSPoint cursor(NSView *view, NSEvent *event) {
 - (void)setShowEdges:(BOOL)on { _showEdges=on; self.needsDisplay=YES; }
 - (void)setShowGrid:(BOOL)on { _showGrid=on; self.needsDisplay=YES; }
 - (void)setShowStress:(BOOL)on { _showStress=on; self.needsDisplay=YES; }
+- (void)setPressureMode:(PressureMode)mode { _pressureMode=mode; self.needsDisplay=YES; }
+- (void)setSliceFraction:(float)fraction {
+    _sliceFraction=std::isfinite(fraction) ? std::clamp(fraction,-1.f,1.f) : 0;
+    if (_pressureMode==PressureMode::Slice) self.needsDisplay=YES;
+}
 - (void)toggleHidden:(NSInteger)i {
     if (i<0 || i>=(NSInteger)_parts.size()) return;
     if (i==_grabIndex) [self cancelGrab];
@@ -532,6 +555,30 @@ NSPoint cursor(NSView *view, NSEvent *event) {
     [encoder setDepthStencilState:_depth];
     draw(_solid,Pass::Surface);
     if (_showEdges) draw(_line,Pass::Outline);
+    // Overlay the gas after the opaque parts, retaining their depth buffer.
+    // The chamber data never enters the CAD mesh, fit or picking paths.
+    if (_pressureMode!=PressureMode::Off && !_fields.empty()) {
+        const bool volume=_pressureMode==PressureMode::Volume;
+        const PressureDisplay display{volume ? boreSectors : 0, _sliceFraction};
+        if (volume) {
+            auto depth=[&](const PressureField &f) {
+                return _camera.project(f.base+f.axis*(f.length*0.5f)).z;
+            };
+            std::sort(_fields.begin(),_fields.end(),[&](const auto &a,const auto &b){ return depth(a)>depth(b); });
+            // Each ray through this convex volume needs just the entry surface.
+            [encoder setFrontFacingWinding:MTLWindingCounterClockwise];
+            [encoder setCullMode:MTLCullModeBack];
+        }
+        [encoder setRenderPipelineState:_pressure];
+        [encoder setVertexBytes:&u length:sizeof u atIndex:1];
+        [encoder setVertexBytes:&display length:sizeof display atIndex:2];
+        for (const auto &field:_fields) {
+            if (!(field.radius>0 && field.length>0)) continue;
+            [encoder setVertexBytes:&field length:sizeof field atIndex:0];
+            [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0
+                        vertexCount:volume ? pressureVertices : verticesPerQuad];
+        }
+    }
     [encoder endEncoding];
     [cmd presentDrawable:self.currentDrawable];
     [cmd commit];

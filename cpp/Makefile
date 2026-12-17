@@ -69,7 +69,7 @@ ifeq ($(shell uname),Darwin)
 APP := ../Forge.app
 CONTENTS := $(APP)/Contents
 NODE ?= $(shell command -v node)
-VIEWER_OBJECTS := $(addprefix $(BUILD)/viewer_,App.o Viewport.o ModelSession.o AssemblyTree.o MotionBar.o SourceEditor.o Interaction.o WaveStudy.o)
+VIEWER_OBJECTS := $(addprefix $(BUILD)/viewer_,App.o Viewport.o ModelSession.o AssemblyTree.o MotionBar.o SourceEditor.o Interaction.o WaveStudy.o PressureBar.o)
 VIEWER_LIBS := -framework Cocoa -framework Metal -framework MetalKit -framework QuartzCore -framework UniformTypeIdentifiers
 VIEWER_FLAGS := -std=c++20 -Wall -Wextra -fobjc-arc -MMD -MP -Iinclude
 

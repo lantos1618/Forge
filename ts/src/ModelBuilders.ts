@@ -21,6 +21,11 @@ const INVALID_OPTIONS = "Expected distinct, nonempty option labels and a valid i
 const INVALID_COUNT = "Expected integer input, minimum and maximum"
 const INVALID_GAS = "Expected a positive chamber, absolute pressures, gamma > 1, Kelvin temperature and timed nonnegative heat"
 const INVALID_TRAVEL = "The travel limits must leave a positive gas volume"
+const INVALID_SLIDE = "Invalid slide axis, limits or damping"
+const INVALID_BASE = "Expected a chamber base in world millimetres"
+const INVALID_NORMAL = "Expected a nonzero chamber slice normal perpendicular to the slide axis"
+const PERPENDICULAR_TOLERANCE = 1e-8
+const ORIGIN = [0, 0, 0] as const
 const INVALID_COIL = "Expected a round compression coil with positive free pitch clearance and 1–128 whole turns"
 const MAX_COIL_TURNS = 128
 const COUNT = "count", CHOICE = "choice", BEAM = "beam", QUICK = "quick"
@@ -252,6 +257,10 @@ export const Mate = Object.freeze({
 
 export interface Spring { readonly rate: Stiffness; readonly freeLength: Length }
 export interface Chamber {
+  /** Centre of the end cap on the gas side at zero travel, in design world mm. */
+  readonly base?: XYZ
+  /** Direction of the cutaway in design world coordinates, perpendicular to the slide. */
+  readonly sliceNormal?: Vec3
   readonly bore: Millimeters
   readonly initialLength: Millimeters
   readonly pressure: Pascals
@@ -261,13 +270,36 @@ export interface Chamber {
   readonly heatJ?: number
   readonly heatDuration?: Seconds
 }
-function chamber(c: Chamber): Chamber {
+function checkVector(v: Vec3, error: string) {
+  if (!Array.isArray(v) || v.length !== ORIGIN.length) throw new RangeError(error)
+  finite(...v)
+}
+function unitDirection(v: Vec3, error: string): Vec3 {
+  checkVector(v, error)
+  const magnitude = Math.hypot(...v)
+  if (!Number.isFinite(magnitude) || magnitude === 0) throw new RangeError(error)
+  return Object.freeze([v[0]/magnitude, v[1]/magnitude, v[2]/magnitude] as const)
+}
+function chamber(c: Chamber) {
+  const {base = ORIGIN, sliceNormal} = c
+  checkVector(base, INVALID_BASE)
   const {bore, initialLength, pressure, backPressure, gamma, temperature, heatJ=0, heatDuration=0}=c
   finite(bore,initialLength,pressure,backPressure,gamma,temperature,heatJ,heatDuration)
   if (bore<=0 || initialLength<=0 || pressure<=0 || backPressure<0 || gamma<=1 ||
       temperature<=0 || heatJ<0 || heatDuration<0 || (heatJ>0 && !heatDuration))
     throw new RangeError(INVALID_GAS)
-  return Object.freeze({...c})
+  return Object.freeze({...c, base:Object.freeze([...base] as const),
+    ...(sliceNormal !== undefined && {sliceNormal:unitDirection(sliceNormal, INVALID_NORMAL)})})
+}
+function placeChamber(c: Chamber, axis: Vec3) {
+  const gas = chamber(c)
+  const [x,y,z] = axis
+  // Use whichever of X and Z is less parallel to the slide for a stable cross product.
+  const sliceNormal = gas.sliceNormal ?? unitDirection(
+    Math.abs(x) > Math.abs(z) ? [y,-x,0] : [0,-z,y], INVALID_NORMAL)
+  if (Math.abs(x*sliceNormal[0] + y*sliceNormal[1] + z*sliceNormal[2]) > PERPENDICULAR_TOLERANCE)
+    throw new RangeError(INVALID_NORMAL)
+  return Object.freeze({...gas, sliceNormal})
 }
 export interface SlideOptions {
   readonly axis: Vec3
@@ -276,7 +308,8 @@ export interface SlideOptions {
   readonly spring?: Spring
   readonly chamber?: Chamber
 }
-export type SlideJoint = Readonly<SlideOptions & {
+export type SlideJoint = Readonly<Omit<SlideOptions, "chamber"> & {
+  chamber?: ReturnType<typeof placeChamber>
   kind: "slide"; a: Node3D; b: Node3D; damping: Damping
 }>
 export type FixedJoint = Readonly<{ kind: "fixed"; a: Node3D; b: Node3D }>
@@ -284,22 +317,20 @@ export type Joint = SlideJoint | FixedJoint
 
 function slide(a: Node3D, b: Node3D, options: SlideOptions): SlideJoint {
   const { axis, limits, damping = NO_DAMPING, spring } = options
-  finite(...axis, ...limits, damping)
-  const norm = Math.hypot(...axis)
-  if (!Number.isFinite(norm) || norm === 0 || limits[0] > limits[1] || damping < 0)
-    throw new RangeError("Invalid slide axis, limits or damping")
+  const direction = unitDirection(axis, INVALID_SLIDE)
+  finite(...limits, damping)
+  if (limits[0] > limits[1] || damping < 0) throw new RangeError(INVALID_SLIDE)
   if (spring) {
     positive(spring.rate)
     finite(spring.freeLength)
     if (spring.freeLength < 0) throw new RangeError("Negative spring length")
   }
   if (options.chamber && options.chamber.initialLength+limits[0]<=0) throw new RangeError(INVALID_TRAVEL)
-  const direction: Vec3 = [axis[0] / norm, axis[1] / norm, axis[2] / norm]
   return Object.freeze({
     kind: "slide", a, b, damping,
-    axis: Object.freeze(direction), limits: Object.freeze([...limits] as const),
+    axis: direction, limits: Object.freeze([...limits] as const),
     ...(spring && { spring: Object.freeze({ ...spring }) }),
-    ...(options.chamber && { chamber:chamber(options.chamber) }),
+    ...(options.chamber && { chamber:placeChamber(options.chamber, direction) }),
   })
 }
 

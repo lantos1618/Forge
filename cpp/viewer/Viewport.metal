@@ -12,6 +12,17 @@ struct Coil {
     uint4 detail; // lengthwise rings, wire sides, turns, stress intervals
     uint2 display; // shadow pass, stress enabled
 };
+struct PressureField {
+    float3 base, axis, normal, color;
+    float radius, length;
+};
+struct PressureDisplay { uint sectors; float fraction; };
+struct PressureVertex {
+    float4 position [[position]];
+    float3 color;
+    float3 radial, radialRay;
+    float toCap;
+};
 struct Vertex { float4 position [[position]]; float3 color; };
 struct Plane { float4 position [[position]]; float2 ndc; };
 constant float3 sky = {0.963, 0.973, 0.984};
@@ -35,6 +46,9 @@ constant float wireDiffuse = 0.57;
 constant float wireShine = 0.65;
 constant float wireGloss = 26;
 constant float turnRadians = 6.28318530718;
+constant float rayTolerance = 1e-6f;
+constant float opticalDepthPerRadius = 0.8f;
+constant float sliceMarker = -1.f;
 constant uint ringTriangle[] = {0,0,1,0,1,1};
 constant uint sideTriangle[] = {0,1,1,0,1,0};
 constant uint capTriangle[] = {0,1,0,0,0,1};
@@ -143,6 +157,44 @@ vertex Vertex coil(uint id [[vertex_id]], constant Coil &wire [[buffer(0)]],
     const float shine=wireShine*pow(saturate(dot(n,normalize(light+eye))),wireGloss);
     const float3 tint=mix(wire.paint.rgb,selectionBlue,wire.paint.a)*(wireAmbient+wireDiffuse*diffuse)+shine;
     return {cam.clip*float4(p,1),tint};
+}
+
+// Generate a capped chamber directly from the current world-space seal
+// positions. A section cuts the same cylinder at a signed radial offset.
+vertex PressureVertex chamber(uint id [[vertex_id]], constant PressureField &gas [[buffer(0)]],
+                              constant Camera &cam [[buffer(1)]], constant PressureDisplay &view [[buffer(2)]]) {
+    const float3 across=cross(gas.axis,gas.normal);
+    if (!view.sectors) {
+        const float2 corner=corners[id];
+        const float halfChord=sqrt(saturate(1-view.fraction*view.fraction));
+        const float3 chord=gas.normal*view.fraction+across*(corner.y*halfChord);
+        const float3 p=gas.base+gas.radius*chord+gas.axis*(gas.length*corner.x);
+        return {cam.clip*float4(p,1), gas.color, float3(0), float3(0), sliceMarker};
+    }
+    const uint panel=id/6;
+    const bool cap=panel>=view.sectors;
+    const uint side=(panel+(cap ? capTriangle[id%6] : sideTriangle[id%6]))%view.sectors;
+    const float t=cap ? float(id%6>=3) : float(ringTriangle[id%6]);
+    const float theta=turnRadians*float(side)/float(view.sectors);
+    const float3 radial=cap && id%3==0 ? float3(0) : cos(theta)*gas.normal+sin(theta)*across;
+    const float3 p=gas.base+gas.radius*radial+gas.axis*(gas.length*t);
+    const float3 ray=normalize(cam.world[2].xyz);
+    const float axial=dot(ray,gas.axis);
+    const float remaining=axial>0 ? 1-t : t;
+    const float toCap=abs(axial)>rayTolerance ? remaining*gas.length/(gas.radius*abs(axial)) : MAXFLOAT;
+    return {cam.clip*float4(p,1), gas.color, radial, ray-gas.axis*axial, toCap};
+}
+
+fragment float4 pressure(PressureVertex v [[stage_in]]) {
+    if (v.toCap<0) return float4(v.color,1);
+    // The solver reports one pressure per chamber. Only opacity varies
+    // with the distance travelled to the nearer of the wall and end cap.
+    const float a=dot(v.radialRay,v.radialRay);
+    const float b=dot(v.radial,v.radialRay);
+    const float c=saturate(1-dot(v.radial,v.radial));
+    const float toWall=a>rayTolerance*rayTolerance ? (sqrt(b*b+a*c)-b)/a : MAXFLOAT;
+    const float path=min(toWall,v.toCap);
+    return float4(v.color,1-exp(-path*opticalDepthPerRadius));
 }
 
 // Expand a feature edge to a screen-space strip so its weight stays

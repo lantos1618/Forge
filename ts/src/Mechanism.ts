@@ -105,7 +105,7 @@ export function createMechanism(model: Model, spec: MechanismSpec, ir: EncodedSc
   }
   const links = Object.entries(spec.joints ?? {})
   const joints = links.map(([name,j]) => ({ name, kind:j.kind, a:index(j.a), b:index(j.b),
-    ...(j.kind===SLIDE && j.chamber ? {chamber:j.chamber} : {}),
+    ...(j.kind===SLIDE && j.chamber ? {axis:j.axis, chamber:j.chamber} : {}),
     ...(j.kind===HINGE && j.flexure ? {yieldStrength:j.flexure.material.yieldStrength} : {}) }))
   const parameters: number[] = [...(spec.gravity ?? ZERO),links.length]
   // A slide relative to ground has known travel in world mm. Include both

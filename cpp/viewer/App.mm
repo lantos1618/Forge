@@ -8,6 +8,7 @@
 #import "Viewport.h"
 #import "SourceEditor.h"
 #import "Interaction.h"
+#import "PressureBar.h"
 #import "WaveStudy.h"
 #include <cmath>
 
@@ -320,11 +321,7 @@ NSString *readable(NSString *key) {
     stresses.alignment=NSTextAlignmentCenter;
     _interaction.wireReadout=stresses;
     auto gasPanel=palette(canvas,liveWidth,NO);
-    gasPanel.hidden=YES;
-    auto gas=label(gasPanel,emptyString,NSMakeRect(spacing,11,liveWidth-2*spacing,18),12,text);
-    gas.font=readout.font;
-    gas.alignment=NSTextAlignmentCenter;
-    _interaction.gasReadout=gas;
+    _interaction.pressureBar=[[PressureBar alloc] initWithPanel:gasPanel viewport:_view];
     auto legend=[CAGradientLayer layer];
     const CGFloat left=stressButtonWidth+spacing+stressLabelWidth;
     legend.frame=NSMakeRect(left+14,17,legendWidth,6);
@@ -481,7 +478,7 @@ NSString *readable(NSString *key) {
     [_view load:scene fit:changed];
     [_interaction load:scene[ui::mechanism]];
     _wirePanel.hidden=!_interaction.active || !_interaction.hasStress;
-    NSView *gasPanel=_interaction.gasReadout.superview;
+    NSView *gasPanel=_interaction.pressureBar.panel;
     const CGFloat row=_wirePanel.hidden?1:2;
     [gasPanel setFrameOrigin:NSMakePoint(gasPanel.frame.origin.x,ui::inset+row*(ui::panel+ui::spacing))];
     const auto bottom=gasPanel.hidden ? (_wirePanel.hidden ? ui::inset+ui::panel : NSMaxY(_wirePanel.frame))

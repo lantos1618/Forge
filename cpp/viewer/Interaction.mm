@@ -1,5 +1,6 @@
 #import "Interaction.h"
 #import "Viewport.h"
+#import "PressureBar.h"
 #import <QuartzCore/QuartzCore.h>
 #include "../src/mechanism_config.hpp"
 #include <algorithm>
@@ -12,10 +13,9 @@ namespace {
 using cad::mechanism::System;
 constexpr double mmPerMetre=1000, degreesPerRad=180/std::numbers::pi;
 constexpr double paPerMPa=1.e6;
-constexpr double paPerBar=1.e5, cubicCmPerCubicM=1.e6, msPerSecond=1.e3;
+constexpr double msPerSecond=1.e3;
 NSString *const playbackKey=@"timeScale";
-NSString *const gasFormat=@"%@     %.2f bar abs     %.2f cm³     %.0f K     Gas %.2f N";
-NSString *const heatFormat=@"    +%.2f J", *const timeFormat=@"%.1f ms  ·  %g×";
+NSString *const timeFormat=@"%.1f ms  ·  %g×";
 constexpr double tickInterval=1.0/120, maxCatchUp=0.1;
 constexpr double quietAngularSpeed=0.001, quietSpeed=2e-5, quietDuration=0.06;
 constexpr auto invalid="Missing rigid assembly data";
@@ -134,16 +134,16 @@ cad::Vec3 metres(simd_float3 point) {
         self.wireReadout.toolTip=[lines componentsJoinedByString:lineBreak];
     }
     [_view applyTransforms:transforms];
+    [self.pressureBar update:state poses:transforms];
     for (const auto& c:state.contacts) {
         NSArray *a=_children[c.a][c.childA], *b=_children[c.b][c.childB];
         auto pair=[NSString stringWithFormat:pairFormat,a.lastObject,b.lastObject];
         if (!details.count) [summary insertObject:pair atIndex:0];
         [details addObject:pair];
     }
-    if (!self.gasReadout.superview.hidden)
+    if (!self.pressureBar.panel.hidden)
         [summary insertObject:[NSString stringWithFormat:timeFormat,_simulated*msPerSecond,_scale] atIndex:0];
     else if (!details.count) [summary insertObject:freeMotion atIndex:0];
-    NSMutableArray *gasLines=[NSMutableArray array];
     for (NSUInteger i=0;i<state.joints.size();++i) {
         const auto& j=state.joints[i];
         NSString *type=_joints[i][kind];
@@ -152,17 +152,7 @@ cad::Vec3 metres(simd_float3 point) {
         if ([type isEqual:slide]) {
             [summary addObject:[NSString stringWithFormat:travelFormat,j.position*mmPerMetre]];
             [summary addObject:[NSString stringWithFormat:springFormat,std::abs(j.springForce)]];
-            if (j.volume>0) {
-                NSString *line=[NSString stringWithFormat:gasFormat,_joints[i][coilName],j.pressure/paPerBar,
-                    j.volume*cubicCmPerCubicM,j.temperature,j.gasForce];
-                if (j.heatAdded>0) line=[line stringByAppendingFormat:heatFormat,j.heatAdded];
-                [gasLines addObject:line];
-            }
         }
-    }
-    if (gasLines.count) {
-        self.gasReadout.stringValue=gasLines.firstObject;
-        self.gasReadout.toolTip=[gasLines componentsJoinedByString:lineBreak];
     }
     auto text=[summary componentsJoinedByString:separator];
     if (![_label.stringValue isEqual:text]) _label.stringValue=text;
@@ -189,7 +179,7 @@ cad::Vec3 metres(simd_float3 point) {
     _system.reset();
     _coils=nil;
     _hasFlexures=NO;
-    self.gasReadout.superview.hidden=YES;
+    [self.pressureBar clear];
     _simulated=_heatEnd=0;
     _label.superview.hidden=!model;
     if (!model) return;
@@ -212,16 +202,15 @@ cad::Vec3 metres(simd_float3 point) {
             throw std::invalid_argument(invalid);
         _scale=model[playbackKey]?[model[playbackKey] doubleValue]:1;
         if (!(_scale>0 && _scale<=1)) throw std::invalid_argument(invalid);
-        bool gas=false;
+        [self.pressureBar load:config joints:_joints];
         for (auto& link:config.joints) if (link.chamber) {
-            gas=true;
             if (link.chamber->heatJ>0) _heatEnd=std::max(_heatEnd,link.chamber->heatDuration);
         }
         _system=std::make_unique<System>(std::move(assembly.assembly),std::move(config));
-        self.gasReadout.superview.hidden=!gas;
         [self drawState];
         [self start];
     } catch (const std::exception &e) {
+        [self.pressureBar clear];
         _label.stringValue=[NSString stringWithUTF8String:e.what()];
     }
 }

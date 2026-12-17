@@ -60,6 +60,7 @@ export function pistonStudy<C extends Controls>(inputs:C, source:(values:Infer<C
     mechanism: ({cylinder, piston}, settings) => {
       const {bore, initialLength, turns, wireDiameter, playback} = settings
       const chamber = b.chamber({
+        base:[0,0,0], sliceNormal:Axis.NegY,
         bore, initialLength, temperature, gamma, backPressure:ambient, ...source(settings),
       })
       const spring = b.coil(springSteel, { wireDiameter, meanDiameter, turns, freeLength:springLength })
