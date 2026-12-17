@@ -1,112 +1,119 @@
-import { native, type Body, type Scene } from "./Native.ts"
-import { u, type ContactPair, type HingeJoint, type SlideJoint, type Seconds,
-  type Solid3D, type FeatureMap, type Millimeters, type Node3D, type XY, type Vec3 } from "./ModelBuilders.ts"
+import { native } from "./Native.ts"
+import { u, type HingeJoint, type Joint, type Seconds, type Acceleration, type Millimeters,
+  type Node3D, type XYZ, type Vec3 } from "./ModelBuilders.ts"
 import type { EncodedScene } from "./IrEncoder.ts"
 import type { Model } from "./Studies.ts"
 
-const BAD_BODY = "Expected distinct root bodies hinged and sliding on the same fixed frame"
-const BAD_LINKS = "Declare the hinge and slide together in mechanism, without separate motion joints"
-const BAD_PROFILE = "Contact requires a circular pin on the hinge and an uncut rectangular slider face"
-const BAD_AXIS = "The slide must follow +X and its travel range must contain zero"
-const BAD_SEAT = "The spring seat must be on the frame, opposite the slider and clear of its full stroke"
-const BAD_RADIUS = "The spring radius must fit on both faces"
-const AT = "at", DISK = "circle", BOX = "rect", FIX = "fix"
-const MM = 1_000
-const X = 0, Y = 1, Z = 2
-type Solid = Solid3D<FeatureMap>
-
-/** The hinge and slide share a ground. The selected solids supply collision
- * geometry and the spring endpoints come from the two opposing faces. */
+const BAD_BODY = "Expected a root body of this assembly"
+const BAD_PAIR = "A joint needs two different bodies, at least one movable"
+const BAD_COIL = "A spring coil needs two distinct anchors and positive radius"
+const BAD_POINT = "Expected three finite world coordinates in mm"
+const BAD_LINKS = "Declare the live joints together in mechanism"
+const BAD_GRAB = "Choose a movable root body"
+const ASSEMBLY = "assembly", FIX = "fix", SLIDE = "slide", HINGE = "hinge", FIXED = "fixed"
+const ZERO = [0,0,0] as const
+const XYZ_LENGTH = 3
+// Wire order matches cad::mechanism::Kind and readConfig in mechanism_config.hpp.
+const KIND = { hinge: 0, slide: 1, fixed: 2 } as const
+type LiveJoint = Joint | HingeJoint
 export interface MechanismSpec {
-  readonly hinge: HingeJoint
-  readonly slide: SlideJoint
-  readonly contact: ContactPair
-  readonly seat: Solid
-  readonly springRadius: Millimeters
+  readonly joints?: Readonly<Record<string, LiveJoint>>
+  readonly gravity?: Vec3<Acceleration>
+  /** Optional display coils. Each endpoint follows its own rigid body. */
+  readonly coils?: readonly {
+    a: Node3D; b: Node3D; start: XYZ; end: XYZ; radius: Millimeters
+  }[]
 }
 
-export interface ParametersSI {
-  pivotX: number; pivotY: number; rollerX: number; rollerY: number; radius: number
-  minX: number; maxX: number; minY: number; maxY: number
-  inertia: number; mass: number; minAngle: number; maxAngle: number
-  minTravel: number; maxTravel: number; springRate: number; restTravel: number
-  slideDamping: number; hingeDamping: number; friction: number; contactEnabled: number
+export interface RigidPose {
+  readonly translation: Vec3
+  readonly rotation: readonly [number,number,number,number]
+}
+export interface RigidState extends RigidPose {
+  readonly velocity: Vec3
+  readonly angularVelocity: Vec3
+}
+export interface JointState {
+  readonly position: number
+  readonly speed: number
+  readonly springForce: number
+}
+interface Patch {
+  readonly point: Vec3
+  readonly normal: Vec3
+  readonly depth: number
+}
+export interface NativeState {
+  readonly bodies: readonly RigidState[]
+  readonly joints: readonly JointState[]
+  readonly contacts: readonly (Patch & {a:number; b:number; childA:number; childB:number})[]
 }
 export interface MechanismState {
-  readonly angle: number
-  readonly angularVelocity: number
-  readonly travel: number
-  readonly velocity: number
-  readonly springForce: number
-  readonly contactForce: number
-  readonly contactTorque: number
-  readonly gap: number
-  readonly grabTorque: number
+  readonly bodies: Readonly<Record<string,RigidState>>
+  readonly joints: Readonly<Record<string,JointState>>
+  readonly contacts: readonly (Patch & { a: readonly string[]; b: readonly string[] })[]
 }
 
-function base(solid: Solid) {
-  let shape = solid.shape
-  while (shape.op === AT) shape = shape.children[0]
-  return shape.op
+function metres(v: XYZ): Vec3 {
+  if (v.length !== XYZ_LENGTH || !v.every(Number.isFinite)) throw new RangeError(BAD_POINT)
+  return [u.mm(v[0]),u.mm(v[1]),u.mm(v[2])]
+}
+function paths(node: Node3D, path: string[]): string[][] {
+  if (node.kind !== ASSEMBLY) return [path]
+  return Object.entries(node.parts).flatMap(([key,part]) => paths(part,[...path,key]))
 }
 
-export function createMechanism(model: Model, spec: MechanismSpec, ir: EncodedScene,
-                                scene: Scene, bodies: Readonly<Record<string, Body>>) {
-  const { hinge, slide, contact: { roller, face }, seat, springRadius } = spec
+export function createMechanism(model: Model, spec: MechanismSpec, ir: EncodedScene) {
   if (Object.keys(model.jointsMap).length) throw new Error(BAD_LINKS)
-  const name = (node: Node3D) => {
-    const entry = Object.keys(model.parts).find(key => model.parts[key] === node)
-    if (entry === undefined) throw new Error(BAD_BODY)
-    return entry
+  const roots = Object.values(model.parts)
+  const bodies = Object.keys(model.parts)
+  const fixed = roots.map(node => model.constraints.some(m => m.kind === FIX && m.a === node))
+  const children = roots.map((node,i) => paths(node,[bodies[i]]))
+  const index = (node: Node3D) => {
+    const i = roots.indexOf(node)
+    if (i < 0) throw new Error(BAD_BODY)
+    return i
   }
-  const lever = name(hinge.b), carriage = name(slide.b)
-  const frame = name(hinge.a)
-  const grounded = (n: Node3D) => model.constraints.some(c => c.kind === FIX && c.a === n)
-  if (slide.a !== hinge.a || new Set([frame, lever, carriage]).size !== 3 ||
-      !grounded(hinge.a) || grounded(slide.b) || grounded(hinge.b)) throw new Error(BAD_BODY)
-  if (slide.axis[X] !== 1 || slide.axis[Y] || slide.axis[Z] || slide.limits[0] > 0 || slide.limits[1] < 0)
-    throw new Error(BAD_AXIS)
-  if (ir.location(roller).body !== ir.location(hinge.b).body || ir.location(face).body !== ir.location(slide.b).body ||
-      base(roller) !== DISK || base(face) !== BOX) throw new Error(BAD_PROFILE)
-  if (ir.location(seat).body !== ir.location(hinge.a).body || base(seat) !== BOX) throw new Error(BAD_SEAT)
-
-  const [pivotX,pivotY] = hinge.pivot.map(x => u.mm(x))
-  const bounds = (part: Solid) => {
-    const {body,child} = ir.location(part)
-    return scene.planar(body,child,pivotX,pivotY)
+  const links = Object.entries(spec.joints ?? {})
+  const joints = links.map(([name,j]) => ({ name, kind:j.kind, a:index(j.a), b:index(j.b) }))
+  const parameters: number[] = [...(spec.gravity ?? ZERO)]
+  for (const [i,[,j]] of links.entries()) {
+    const {a,b} = joints[i]
+    if (a===b || (fixed[a] && fixed[b])) throw new Error(BAD_PAIR)
+    const axis = j.kind===FIXED ? ZERO : j.axis
+    const pivot = j.kind===HINGE ? metres(j.pivot) : ZERO
+    const limits = j.kind===FIXED ? [0,0] : j.kind===SLIDE ? j.limits.map(u.mm) : j.limits
+    const damping = j.kind===FIXED ? 0 : j.damping
+    const spring = j.kind===SLIDE ? j.spring : undefined
+    parameters.push(KIND[j.kind],a,b,...axis,...pivot,...limits,damping,spring?.rate ?? 0,spring?.freeLength ?? 0)
   }
-  const pin = bounds(roller), block = bounds(face), support = bounds(seat)
-  const [minX,minY,minZ] = block.low, [maxX,maxY,maxZ] = block.high
-  const y = (minY+maxY)/2, z = (minZ+maxZ)/2
-  const [minTravel,maxTravel] = slide.limits.map(x => u.mm(x))
-  const radius = u.mm(springRadius)
-  if (support.low[X] <= maxX+maxTravel) throw new Error(BAD_SEAT)
-  if (!(radius > 0) || radius > Math.min(y-minY,z-minZ,y-support.low[Y],support.high[Y]-y,
-      z-support.low[Z],support.high[Z]-z)) throw new Error(BAD_RADIUS)
-  const parameters = Object.freeze({
-    pivotX, pivotY, minX, minY, maxX, maxY,
-    rollerX: (pin.low[X]+pin.high[X])/2, rollerY: (pin.low[Y]+pin.high[Y])/2,
-    radius: (pin.high[X]-pin.low[X])/2, inertia: pin.moment, mass: bodies[carriage].mass,
-    minAngle: hinge.limits[0], maxAngle: hinge.limits[1], minTravel, maxTravel,
-    springRate: slide.spring?.rate ?? 0, restTravel: slide.spring?.freeLength ?? 0,
-    slideDamping: slide.damping, hingeDamping: hinge.damping,
-    friction: Math.sqrt(roller.mat!.friction * face.mat!.friction),
-    contactEnabled: Number(pin.high[Z] > minZ && pin.low[Z] < maxZ),
+  const coils = (spec.coils ?? []).map(({a,b,start,end,radius}) => {
+    const finish = metres(end)
+    if (!(radius>0 && Number.isFinite(radius)) || metres(start).every((v,i)=>v===finish[i]))
+      throw new Error(BAD_COIL)
+    return {a:index(a),b:index(b),start,end,radius}
   })
-  const point = (x: number): Vec3 => Object.freeze([x*MM,y*MM,z*MM])
-  const description = Object.freeze({
-    lever, carriage, pivot: hinge.pivot, springStart: point(maxX), springEnd: point(support.low[X]),
-    springRadius: slide.spring ? springRadius : 0, maxTravel: slide.limits[1], parameters,
+  const system = new native.Mechanism(ir.bytes,new Float64Array(parameters))
+  const description = Object.freeze({bodies,fixed,children,joints,coils,parameters,
+    scene: Buffer.from(ir.bytes).toString("base64")})
+  const named = (s: NativeState): MechanismState => ({
+    bodies: Object.fromEntries(bodies.map((name,i) => [name,s.bodies[i]])),
+    joints: Object.fromEntries(joints.map(({name},i) => [name,s.joints[i]])),
+    contacts: s.contacts.map(({a,b,childA,childB,point,normal,depth}) =>
+      ({a:children[a][childA], b:children[b][childB], point,normal,depth})),
   })
-  const system = new native.Mechanism(parameters)
   return {
     description,
-    grab: ([x,y]: XY) => system.grab(u.mm(x),u.mm(y)),
-    drag: ([x,y]: XY) => system.drag(u.mm(x),u.mm(y)),
+    grab: (name:string, world: XYZ) => {
+      const i = bodies.indexOf(name)
+      if (i<0 || fixed[i]) throw new Error(BAD_GRAB)
+      system.grab(i,...metres(world))
+    },
+    drag: (world: XYZ) => system.drag(...metres(world)),
     release: () => system.release(),
     reset: () => system.reset(),
-    step: (dt: Seconds) => system.step(dt),
-    state: () => system.state(),
+    step: (dt: Seconds) => named(system.step(dt)),
+    state: () => named(system.state()),
   }
 }
 

@@ -4,13 +4,14 @@ import { createInterface } from "node:readline"
 import { pathToFileURL } from "node:url"
 import { registry, type Plugin } from "./src/Plugins.ts"
 import { builtins } from "./plugins/index.ts"
-import type { Body, Controls, JointMap, Mechanism, MeshPart, Node3D, Parts, SampledTrace, Trace, Vec3 } from "./src/index.ts"
+import type { Body, Controls, JointMap, Mechanism, RigidPose, MeshPart, Node3D, Parts, SampledTrace, Trace, Vec3 } from "./src/index.ts"
 
 const MISSING_MODEL = "Export a default function returning createEngine(...)"
 const MISSING_SLIDE = "Cannot locate the slide in the resolved assembly"
 const BAD_PARAMETERS = "Expected an object of dimensions in millimetres"
 const BAD_SAMPLE = "Select a sample in the current motion study"
-const BAD_POSE = "Expected a finite angle and travel within the mechanism limits"
+const BAD_POSE = "Expected a finite rigid transform for each body"
+const QUATERNION = 4, UNIT_TOLERANCE = 1e-5
 const FIXED = "fixed"
 const SLIDE = "slide"
 const ENCODING = "base64"
@@ -37,26 +38,22 @@ interface ModelEngine {
 type Request = {
   values?: Dimensions; solved?: boolean; reset?: boolean; timeline?: boolean
   tool?: string; part?: number; sample?: number
-  pose?: { angle: number; travel: number }
+  pose?: readonly RigidPose[]
 }
 
-function applyPose(parts: MeshPart[], mechanism: Mechanism | undefined, {angle, travel}: NonNullable<Request["pose"]>) {
-  if (!mechanism || !Number.isFinite(angle) || !Number.isFinite(travel)) throw new Error(BAD_POSE)
-  const { lever, carriage, parameters: p } = mechanism.description
-  if (angle < p.minAngle || angle > p.maxAngle || travel < p.minTravel || travel > p.maxTravel)
-    throw new RangeError(BAD_POSE)
-  const cos = Math.cos(angle), sin = Math.sin(angle)
+function applyPose(parts: MeshPart[], mechanism: Mechanism | undefined, poses: readonly RigidPose[]) {
+  if (!mechanism || poses.length !== mechanism.description.bodies.length) throw new Error(BAD_POSE)
+  for (const { translation, rotation } of poses) {
+    if (translation.length !== XYZ || rotation.length !== QUATERNION ||
+        ![...translation,...rotation].every(Number.isFinite) ||
+        Math.abs(Math.hypot(...rotation)-1) > UNIT_TOLERANCE) throw new RangeError(BAD_POSE)
+  }
   for (const part of parts) {
-    const body = part.path[0]
-    if (body !== carriage && body !== lever) continue
+    const { translation, rotation } = poses[mechanism.description.bodies.indexOf(part.path[0])]
     for (const buffer of [part.triangles, part.edges]) {
-      for (let i = 0; i < buffer.length; i += XYZ) {
-        if (body === carriage) buffer[i] += travel
-        else {
-          const x = buffer[i] - p.pivotX, y = buffer[i+1] - p.pivotY
-          buffer[i] = p.pivotX + cos*x - sin*y
-          buffer[i+1] = p.pivotY + sin*x + cos*y
-        }
+      for (let i=0; i<buffer.length; i+=XYZ) {
+        const v = direction(rotation,[buffer[i],buffer[i+1],buffer[i+2]])
+        for (let j=0; j<XYZ; ++j) buffer[i+j] = translation[j]+v[j]
       }
     }
   }
@@ -67,7 +64,7 @@ function packed(array: Float32Array) {
 }
 
 // Rotate the local guide axis by the C++ resolver's world pose (w, x, y, z).
-function direction(q: Float64Array, [a, b, c]: Vec3) {
+function direction(q: Float64Array | readonly number[], [a, b, c]: Vec3) {
   const [w, x, y, z] = q
   const i = y * c - z * b, j = z * a - x * c, k = x * b - y * a
   return [a + 2 * (w * i + y * k - z * j),

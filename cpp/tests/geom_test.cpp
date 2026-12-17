@@ -23,6 +23,9 @@ constexpr double curvedVolumeTolerance = 0.001;
 constexpr double planarVolumeTolerance = 1e-11;
 constexpr Length displayDepth = 3_mm;
 constexpr std::size_t cornersInRectangle = 4;
+constexpr double collisionVolumeTolerance = 0.002;
+constexpr std::size_t maxHullVertices = 256;
+constexpr int probeCount = 360;
 void near(double got, double want, double rel = 1e-10) {
     const double tolerance = rel * std::abs(want) + 1e-17;
     if (!std::isfinite(got) || std::abs(got-want) > tolerance) {
@@ -104,6 +107,84 @@ void checkMesh(const Solid3D& solid, std::size_t corners, double tolerance = cur
     require(creases == corners);
 }
 
+using Pieces = std::vector<std::vector<Vec3>>;
+Pieces checkPrisms(const Solid3D& solid,double tolerance=collisionVolumeTolerance) {
+    const auto pieces=solid.convexPieces();
+    require(!pieces.empty());
+    double volume=0;
+    for (const auto& vertices : pieces) {
+        const auto n=vertices.size()/2;
+        require(n>=3 && vertices.size()==2*n && vertices.size()<=maxHullVertices);
+        for (std::size_t i=0; i<n; ++i) {
+            const auto a=vertices[i], b=vertices[(i+1)%n], c=vertices[(i+2)%n];
+            require(a.z==solid.bottom().si);
+            require(vertices[i+n]==Vec3{a.x,a.y,solid.top().si});
+            require(cross(b-a,c-b).z>0);
+            volume+=cross(a-vertices[0],b-vertices[0]).z*(solid.top()-solid.bottom()).si/2;
+        }
+    }
+    near(volume,solid.material(aluminum).massProperties().volume,tolerance);
+    return pieces;
+}
+bool occupied(const Pieces& pieces,Vec3 p) {
+    for (const auto& vertices : pieces) {
+        if (p.z<vertices.front().z || p.z>vertices.back().z) continue;
+        const auto n=vertices.size()/2;
+        bool inside=true;
+        for (std::size_t i=0; i<n; ++i) {
+            auto a=vertices[i], b=vertices[(i+1)%n];
+            if (cross(b-a,p-a).z<0) { inside=false; break; }
+        }
+        if (inside) return true;
+    }
+    return false;
+}
+void collisionPrisms() {
+    const auto plate=b::rect(30_mm,20_mm);
+    const auto block=checkPrisms(plate.extrude(displayDepth),planarVolumeTolerance);
+    require(block.size()==1 && block.front().size()==2*cornersInRectangle);
+    const auto disk=b::circle(8_mm);
+    require(checkPrisms(disk.extrude(displayDepth)).size()==1);
+    require(checkPrisms(plate.round(1_mm).extrude(displayDepth)).size()==1);
+    const auto bore=checkPrisms(disk.cut(b::circle(3_mm)).extrude(displayDepth));
+    // The bore must admit the entire shaft, including points halfway
+    // between collision facets, without filling the annulus' empty centre.
+    for (int i=0; i<probeCount; ++i) {
+        const auto angle=i*2*pi/probeCount;
+        const Vec3 direction{std::cos(angle),std::sin(angle),0};
+        const Vec3 origin{0,0,(1_mm).si};
+        require(!occupied(bore,origin+direction*(2.999_mm).si));
+        require(occupied(bore,origin+direction*(4_mm).si));
+    }
+    const auto bracket=b::poly({{0,0},{30,0},{30,5},{5,5},{5,30},{0,30}});
+    const auto pieces=checkPrisms(bracket.extrude(displayDepth).on(4_mm),planarVolumeTolerance);
+    require(pieces.size()==2);
+    require(occupied(pieces,{0.002,0.012,0.005}));
+    require(!occupied(pieces,{0.012,0.012,0.005}));
+    require(!occupied(pieces,{0.002,0.012,0.003}));
+    const auto pair=checkPrisms(disk.at(12_mm,0_mm).symX().extrude(displayDepth));
+    require(pair.size()==2 && !occupied(pair,{0,0,0}));
+    const auto frame=plate.cut(b::rect(18_mm,10_mm)).extrude(displayDepth);
+    require(checkPrisms(frame,planarVolumeTolerance).size()==4);
+    const auto pattern=b::rect(80_mm,50_mm).round(6_mm).cut(mounts(2_mm)).extrude(displayDepth);
+    const auto holes=checkPrisms(pattern.at(35_mm,20_mm,0_mm).flipX());
+    for (double x : {-0.070,0.0}) for (double y : {0.0,0.040}) {
+        require(!occupied(holes,{x,y,0.001}));
+        require(occupied(holes,{x+0.003,y,0.001}));
+    }
+    // Dense sketches have to split before either ring exceeds the hull limit.
+    std::vector<b::PointMM> profile;
+    for (int i=0; i<probeCount; ++i) {
+        const auto angle=i*2*pi/probeCount;
+        profile.push_back({std::cos(angle),std::sin(angle)});
+    }
+    checkPrisms(b::poly(profile).extrude(displayDepth),planarVolumeTolerance);
+    // A bore that meets the outer rim can collapse the local wall at
+    // a single point. Neither adjacent prism may turn inside out.
+    checkPrisms(disk.cut(b::circle(5_mm).at(0_mm,3_mm)).extrude(displayDepth));
+    rejects([&] { plate.cut(plate).extrude(displayDepth).convexPieces(); });
+}
+
 void surfaceMeshes() {
     const auto base = b::rect(80_mm,50_mm);
     const auto ring = base.cut(b::rect(60_mm,30_mm));
@@ -131,6 +212,7 @@ void surfaceMeshes() {
 int main() {
     roundedRectangles();
     surfaceMeshes();
+    collisionPrisms();
     const auto base = b::rect(80_mm,50_mm);
     const auto frame = base.cut(b::rect(60_mm,30_mm)).cut(mounts(2_mm)).extrude(3_mm).material(aluminum);
     const double area = 80*50-60*30-4*pi*4;

@@ -1,50 +1,55 @@
 #pragma once
+#include "cad/assembly.hpp"
+#include <memory>
 
 namespace cad::mechanism {
 
-// Two grounded coordinates in the XY plane. Geometry is in world metres
-// at angle = travel = 0. The follower is rigidly attached to the hinge.
-struct Point { double x{}, y{}; };
-
+// All quantities are SI. Axes and pivots refer to the resolved world pose.
+enum class Kind { Hinge, Slide, Fixed };
+struct Link {
+    Kind kind{};
+    BodyId a{}, b{};
+    Vec3 axis{}, pivot{};
+    double lower{}, upper{}, damping{}, stiffness{}, rest{};
+};
 struct Config {
-    Point pivot{}, roller{}, boxMin{}, boxMax{};
-    double radius{};                     // m
-    double inertia{}, mass{};            // about hinge, kg m²; slider, kg
-    double minAngle{}, maxAngle{};       // rad, positive counterclockwise
-    double minTravel{}, maxTravel{};     // m, positive along world X
-    double springRate{}, restTravel{};   // N/m, m at zero spring force
-    double slideDamping{}, hingeDamping{}; // N s/m, N m s/rad
-    double friction{};                   // Coulomb coefficient at the patch
-    bool contactEnabled{true};           // false for disjoint Z intervals
-    double grabStiffness{1200};          // N/m
-    double grabMaxForce{35};             // N
+    Vec3 gravity{};
+    std::vector<Link> joints;
 };
 
+struct BodyState {
+    // Rigid transform FROM the initial resolved world mesh, not the COM.
+    Vec3 translation{};
+    resolver::Quaternion rotation{};
+    Vec3 velocity{}, angularVelocity{};
+};
+struct JointState { double position{}, speed{}, springForce{}; };
+struct Contact {
+    BodyId a{}, b{};
+    std::size_t childA{}, childB{};
+    Vec3 point{}, normal{};
+    double depth{};
+};
 struct State {
-    double angle{}, angularVelocity{}, travel{}, velocity{};
-    double springForce{};                 // instantaneous, along +X
-    double contactForce{}, contactTorque{}; // mean normal N, total torque on hinge N m
-    double gap{};                         // signed XY clearance in m
-    double grabTorque{};                  // mean pointer torque on hinge N m
+    std::vector<BodyState> bodies;
+    std::vector<JointState> joints;
+    std::vector<Contact> contacts;
 };
 
 class System {
 public:
-    explicit System(Config config);
-    // Attach to the current world position of a point on the rotating body.
-    // Moving the target applies a compliant force, never a direct pose change.
-    void grab(Point world);
-    void drag(Point target);
+    System(Assembly assembly, Config config);
+    ~System();
+    System(const System&) = delete;
+    System &operator=(const System&) = delete;
+    void grab(BodyId body, Vec3 world);
+    void drag(Vec3 world);
     void release();
     void reset();
-    State step(double seconds);
-    [[nodiscard]] State state() const { return state_; }
-
+    const State& step(double seconds);
+    const State& state() const;
 private:
-    Config config_;
-    State state_;
-    Point localGrab_{}, target_{};
-    bool held_{};
+    struct World;
+    std::unique_ptr<World> world_;
 };
-
 } // namespace cad::mechanism

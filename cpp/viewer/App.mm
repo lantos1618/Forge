@@ -24,7 +24,7 @@ constexpr auto text=0xf0f3f7, muted=0xa5b2c4, resolved=0x64d8c2, error=0xffaa8f;
 NSString *const name=@"Forge", *const title=@"Forge   /   %@", *const demo=@"ts/examples/lever.ts";
 NSString *const enclosure=@"ts/examples/enclosure.ts", *const leverTitle=@"Lever", *const enclosureTitle=@"Enclosure";
 NSString *const code=@"Code", *const editSource=@"Edit model source   ⌘E";
-NSString *const drag=@"Drag lever →", *const resetPose=@"Reset mechanism   R", *const mechanism=@"mechanism";
+NSString *const drag=@"Drag a part", *const resetPose=@"Reset mechanism   R", *const mechanism=@"mechanism";
 NSString *const load=@"Resolving geometry…", *const opening=@"Open TypeScript model…", *const refresh=@"Reload from disk";
 NSString *const trust=@"Open a trusted TypeScript model. Forge executes this file with Node.js.";
 NSString *const ts=@"ts", *const reset=@"Reset dimensions", *const home=@"Fit visible parts   ⌘0";
@@ -424,7 +424,7 @@ NSString *readable(NSString *key) {
     _solved=scene[field::motion]!=nil;
     [_view load:scene fit:changed];
     [_interaction load:scene[ui::mechanism]];
-    if (_first) [self orient:_cameras[static_cast<NSInteger>(_interaction.active?viewer::View::Top:viewer::View::Iso)]];
+    if (_first) [self orient:_cameras[static_cast<NSInteger>(viewer::View::Iso)]];
     if (changed) [self buildSidebar];
     _first=NO;
     _tools.enabled=[scene[field::tools] count]>0;

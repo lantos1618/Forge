@@ -7,6 +7,6 @@
 - (instancetype)initWithViewport:(Viewport *)view readout:(NSTextField *)label;
 - (void)load:(NSDictionary *)model;
 - (void)reset:(id)sender;
-- (NSDictionary *)pose;
+- (NSArray *)pose;
 @property(nonatomic,readonly) BOOL active;
 @end

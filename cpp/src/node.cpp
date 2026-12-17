@@ -22,14 +22,13 @@ constexpr auto position = "position", velocity = "velocity", spring = "springFor
 constexpr auto stop = "stopForce", peak = "peakReactionForce";
 constexpr auto safety = "safetyFactor", vm = "maxVonMises", displacement = "maxDisplacement";
 constexpr auto nodes = "nodes", elements = "elements", iterations = "iterations", field = "field";
-constexpr auto planar = "planar", low = "low", high = "high", moment = "moment";
 constexpr auto mechanism = "Mechanism", grab = "grab", drag = "drag", release = "release";
-constexpr auto reset = "reset", state = "state", angle = "angle", omega = "angularVelocity";
-constexpr auto travel = "travel", contact = "contactForce", torque = "contactTorque";
-constexpr auto gap = "gap", grabTorque = "grabTorque";
+constexpr auto reset = "reset", state = "state", omega = "angularVelocity", speed = "speed";
+constexpr auto bodies = "bodies", joints = "joints", contacts = "contacts";
+constexpr auto a = "a", b = "b", childA = "childA", childB = "childB";
+constexpr auto depth = "depth", point = "point", normal = "normal";
 }
 constexpr auto invalidIR = "Expected a CAD scene encoded as Uint8Array";
-constexpr auto invalidConfig = "Expected a resolved mechanism configuration";
 constexpr auto invalidField = "Missing native stress field";
 constexpr auto invalidNumber = "Expected a finite number";
 constexpr auto invalidIndex = "Expected a nonnegative integer within native range";
@@ -111,15 +110,6 @@ class Scene : public ObjectWrap<Scene> {
         out.Set(key::edges, coordinates(info.Env(), data.edges, data.edge_floats));
         return out;
     }
-    Napi::Value planar(const CallbackInfo& info) {
-        CadPlanar data{};
-        check(cad_planar(handle,indexOf(info[0]),indexOf(info[1]),scalar(info[2]),scalar(info[3]),&data));
-        auto out = Object::New(info.Env());
-        out.Set(key::low,numbers(info.Env(), data.low));
-        out.Set(key::high,numbers(info.Env(), data.high));
-        out.Set(key::moment,data.moment_kg_m2);
-        return out;
-    }
     Napi::Value begin(const CallbackInfo& info) {
         CadSlide state{};
         check(cad_slide_begin(handle,indexOf(info[0]),&state));
@@ -172,7 +162,6 @@ public:
         return DefineClass(env,key::scene,{
             InstanceMethod(key::resolve,&Scene::resolve), InstanceMethod(key::body,&Scene::body),
             InstanceMethod(key::mesh,&Scene::mesh),
-            InstanceMethod(key::planar,&Scene::planar),
             InstanceMethod(key::begin,&Scene::begin), InstanceMethod(key::step,&Scene::step),
             InstanceMethod(key::stress,&Scene::stress),
         });
@@ -181,13 +170,21 @@ public:
 
 class Mechanism : public ObjectWrap<Mechanism> {
     cad::mechanism::System system;
-    static cad::mechanism::Config parse(const CallbackInfo& info) {
-        if (!info[0].IsObject()) throw std::invalid_argument(invalidConfig);
-        const auto params = info[0].As<Object>();
-        return cad::mechanism::readConfig([&](const char* name){ return scalar(params.Get(name)); });
+    static cad::Assembly load(const CallbackInfo& info) {
+        if (!info[0].IsTypedArray() || info[0].As<TypedArray>().TypedArrayType()!=napi_uint8_array)
+            throw std::invalid_argument(invalidIR);
+        const auto data=info[0].As<Uint8Array>();
+        return cad::ir::decode({data.Data(),data.ElementLength()}).assembly;
     }
-    void grab(const CallbackInfo& info) { system.grab({scalar(info[0]),scalar(info[1])}); }
-    void drag(const CallbackInfo& info) { system.drag({scalar(info[0]),scalar(info[1])}); }
+    static Array triple(Napi::Env env,cad::Vec3 v) {
+        auto out=Array::New(env,3);
+        for (unsigned i=0;i<3;++i) out.Set(i,v[i]);
+        return out;
+    }
+    void grab(const CallbackInfo& info) {
+        system.grab(indexOf(info[0]),{scalar(info[1]),scalar(info[2]),scalar(info[3])});
+    }
+    void drag(const CallbackInfo& info) { system.drag({scalar(info[0]),scalar(info[1]),scalar(info[2])}); }
     void release(const CallbackInfo&) { system.release(); }
     void reset(const CallbackInfo&) { system.reset(); }
     Napi::Value step(const CallbackInfo& info) {
@@ -195,21 +192,49 @@ class Mechanism : public ObjectWrap<Mechanism> {
         return state(info);
     }
     Napi::Value state(const CallbackInfo& info) {
-        const auto s = system.state();
-        auto result = Object::New(info.Env());
-        result.Set(key::angle,s.angle);
-        result.Set(key::omega,s.angularVelocity);
-        result.Set(key::travel,s.travel);
-        result.Set(key::velocity,s.velocity);
-        result.Set(key::spring,s.springForce);
-        result.Set(key::contact,s.contactForce);
-        result.Set(key::torque,s.contactTorque);
-        result.Set(key::gap,s.gap);
-        result.Set(key::grabTorque,s.grabTorque);
+        auto env=info.Env();
+        const auto& s=system.state();
+        auto result=Object::New(env);
+        auto bodies=Array::New(env,s.bodies.size());
+        auto joints=Array::New(env,s.joints.size());
+        auto contacts=Array::New(env,s.contacts.size());
+        for (unsigned i=0;i<s.bodies.size();++i) {
+            const auto& body=s.bodies[i];
+            auto row=Object::New(env);
+            auto q=Array::New(env,4);
+            q.Set(0u,body.rotation.w); q.Set(1u,body.rotation.x);
+            q.Set(2u,body.rotation.y); q.Set(3u,body.rotation.z);
+            row.Set(key::rotation,q);
+            row.Set(key::translation,triple(env,body.translation));
+            row.Set(key::velocity,triple(env,body.velocity));
+            row.Set(key::omega,triple(env,body.angularVelocity));
+            bodies.Set(i,row);
+        }
+        for (unsigned i=0;i<s.joints.size();++i) {
+            const auto& joint=s.joints[i];
+            auto row=Object::New(env);
+            row.Set(key::position,joint.position);
+            row.Set(key::speed,joint.speed);
+            row.Set(key::spring,joint.springForce);
+            joints.Set(i,row);
+        }
+        for (unsigned i=0;i<s.contacts.size();++i) {
+            const auto& c=s.contacts[i];
+            auto row=Object::New(env);
+            row.Set(key::a,c.a); row.Set(key::b,c.b);
+            row.Set(key::childA,double(c.childA)); row.Set(key::childB,double(c.childB));
+            row.Set(key::point,triple(env,c.point)); row.Set(key::normal,triple(env,c.normal));
+            row.Set(key::depth,c.depth);
+            contacts.Set(i,row);
+        }
+        result.Set(key::bodies,bodies);
+        result.Set(key::joints,joints);
+        result.Set(key::contacts,contacts);
         return result;
     }
 public:
-    explicit Mechanism(const CallbackInfo& info) : ObjectWrap<Mechanism>(info), system(parse(info)) {}
+    explicit Mechanism(const CallbackInfo& info) : ObjectWrap<Mechanism>(info),
+        system(load(info),cad::mechanism::readConfig(vectorOf(info[1]))) {}
     static Function create(Napi::Env env) {
         return DefineClass(env,key::mechanism,{
             InstanceMethod(key::grab,&Mechanism::grab), InstanceMethod(key::drag,&Mechanism::drag),

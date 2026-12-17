@@ -27,8 +27,6 @@ constexpr auto noStudy = "Unknown bar study";
 constexpr auto noResults = "Solve this bar study first";
 constexpr auto invalidField = "Nodal stress exceeds Float32 range";
 constexpr auto invalidVertex = "World coordinate exceeds Float32 range";
-constexpr auto invalidPlanar = "Planar contact requires a finite pivot and an unrotated design pose";
-constexpr double orientationTolerance = 1e-10;
 constexpr auto oversizedMesh = "Mesh exceeds the CAD buffer size limit";
 constexpr uint32_t components = 3;
 constexpr auto unexpected = "Unexpected native CAD error";
@@ -171,30 +169,6 @@ int32_t cad_mesh(EngineHandle* e, uint32_t body_id, uint32_t child, CadMesh* out
         worldVertices(e->edges, mesh.edges, pose);
         *out = {solid.massProperties().mass, e->triangles.data(), e->edges.data(),
                 static_cast<uint32_t>(e->triangles.size()), static_cast<uint32_t>(e->edges.size())};
-    });
-}
-
-int32_t cad_planar(EngineHandle* e, uint32_t body_id, uint32_t child, double px, double py, CadPlanar* out) {
-    return guarded(e, [&] {
-        if (!out) throw std::invalid_argument(noOutput);
-        e->resolve();
-        const auto& assembly = e->scene.assembly;
-        const auto& pose = assembly.poses.at(body_id);
-        const auto& q = pose.rotation;
-        if (!std::isfinite(px) || !std::isfinite(py) || std::hypot(q.x,q.y,q.z)>orientationTolerance)
-            throw std::invalid_argument(invalidPlanar);
-        const auto& solids = assembly.solids(body_id);
-        const auto bounds = solids.at(child).bounds();
-        const auto lo = pose.apply(bounds.min), hi = pose.apply(bounds.max);
-        double moment = 0;
-        for (const auto& solid : solids) {
-            const auto m = solid.massProperties();
-            const auto center = pose.apply(m.center);
-            const double x = center.x-px, y = center.y-py;
-            moment += m.inertia.z + m.mass*(x*x + y*y);
-        }
-        if (!std::isfinite(moment)) throw std::overflow_error(invalidPlanar);
-        *out = {{lo.x,lo.y,lo.z},{hi.x,hi.y,hi.z},moment};
     });
 }
 

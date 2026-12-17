@@ -138,7 +138,7 @@ NSDictionary *failure(NSString *message) {
 
 // A tool always sees the last displayed snapshot. Never merge a file
 // operation with a pending dimension edit or drop a completed export.
-- (void)execute:(NSString *)tool part:(NSInteger)part sample:(NSInteger)sample pose:(NSDictionary *)pose completion:(void (^)(NSDictionary *))completion {
+- (void)execute:(NSString *)tool part:(NSInteger)part sample:(NSInteger)sample pose:(NSArray *)pose completion:(void (^)(NSDictionary *))completion {
     if (_busy || !_receive) { completion(failure(waitForModel)); return; }
     NSMutableDictionary *request = [@{toolKey: tool} mutableCopy];
     if (part != NSNotFound) request[partKey] = @(part);

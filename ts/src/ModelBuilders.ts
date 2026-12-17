@@ -16,7 +16,7 @@ const FACE_NORMALS = Object.freeze({
 const ROOT = 1n
 const NO_DAMPING = u.NsPerM(0)
 const NO_ROTARY_DAMPING = u.NmsPerRad(0)
-const INVALID_HINGE = "Hinge limits must include zero and damping must be nonnegative"
+const INVALID_HINGE = "Expected a nonzero hinge axis, limits within ±π containing zero and nonnegative damping"
 const SKETCH = "sketch"
 const JOINT_ERROR = "Joint endpoints must be distinct parts of this assembly"
 const CONSTRAINT_ERROR = "Mate references must belong to this assembly"
@@ -262,23 +262,23 @@ function slide(a: Node3D, b: Node3D, options: SlideOptions): SlideJoint {
   })
 }
 
-export type XY = readonly [Millimeters, Millimeters]
+export type XYZ = Vec3<Millimeters>
 export interface HingeOptions {
-  readonly pivot: XY
+  readonly pivot: XYZ
+  readonly axis: Vec3
   readonly limits: readonly [Radians, Radians]
   readonly damping?: RotaryDamping
 }
-function hinge(a: Node3D, b: Node3D, { pivot, limits, damping = NO_ROTARY_DAMPING }: HingeOptions) {
-  finite(...pivot, ...limits, damping)
-  if (limits[0] > 0 || limits[1] < 0 || damping < 0) throw new RangeError(INVALID_HINGE)
-  return Object.freeze({ a, b, damping, pivot: Object.freeze([...pivot] as const),
-    limits: Object.freeze([...limits] as const) })
+function hinge(a: Node3D, b: Node3D, { pivot, axis, limits, damping = NO_ROTARY_DAMPING }: HingeOptions) {
+  finite(...pivot, ...axis, ...limits, damping)
+  const length = Math.hypot(...axis)
+  if (!Number.isFinite(length) || !length || limits[0] < -Math.PI || limits[1] > Math.PI ||
+      limits[0] > 0 || limits[1] < 0 || damping < 0) throw new RangeError(INVALID_HINGE)
+  const direction: Vec3 = [axis[0]/length, axis[1]/length, axis[2]/length]
+  return Object.freeze({ kind: "hinge" as const, a, b, damping, axis: Object.freeze(direction),
+    pivot: Object.freeze([...pivot] as const), limits: Object.freeze([...limits] as const) })
 }
 export type HingeJoint = ReturnType<typeof hinge>
-function contact(roller: Solid3D<FeatureMap>, face: Solid3D<FeatureMap>) {
-  return Object.freeze({ roller, face })
-}
-export type ContactPair = ReturnType<typeof contact>
 const joint = Object.freeze({
   hinge,
   slide,
@@ -385,7 +385,7 @@ export class Assembly<P extends Parts, J extends JointMap = {}> {
 
 export const b = Object.freeze({
   inputs: <C extends Controls>(schema: C): Readonly<C> => Object.freeze({ ...schema }),
-  mm, material, joint, contact, physics, stress, optimize,
+  mm, material, joint, physics, stress, optimize,
   rect(width: Millimeters, height: Millimeters) {
     positive(width, height)
     return new Shape2D(RECT, [width, height])

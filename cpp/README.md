@@ -19,11 +19,11 @@ cmake --build build/cmake -j4
 ctest --test-dir build/cmake --output-on-failure
 ```
 
-The core library uses the C++ standard library. `make addon` also needs the development headers installed by `npm ci` in [ts](../ts). On macOS, `make viewer viewer-test` builds the optional Objective-C++ and Metal app and tests its camera and timeline. The viewer uses the Node executable found at build time.
+The first build fetches and verifies [Jolt Physics 5.3.0](../THIRD_PARTY.md). Make needs `curl`, `tar` and either `shasum` or `sha256sum`. `make addon` also needs the development headers installed by `npm ci` in [ts](../ts). On macOS, `make viewer viewer-test` builds the optional Objective-C++ and Metal app and tests its camera and timeline. The viewer uses the Node executable found at build time.
 
 ## Cut a frame
 
-Save as `frame.cpp` in this directory. After `make`, run `c++ -std=c++20 -Iinclude frame.cpp build/libcad.a -o build/frame && build/frame`. The default design weighs about 17.413 g.
+Save as `frame.cpp` in this directory. After `make`, run `c++ -std=c++20 -Iinclude frame.cpp build/libcad.a build/libJolt.a -pthread -o build/frame && build/frame`. The default design weighs about 17.413 g.
 
 ```cpp
 #include "cad/engine.hpp"
@@ -55,7 +55,7 @@ int main() {
 | [assembly.hpp](include/cad/assembly.hpp) | Bodies, groups, geometric mates, fixed links and slide joints. |
 | [resolver.hpp](include/cad/resolver.hpp) | Rigid poses and point, plane, concentric and distance constraints. The local Levenberg–Marquardt solver reports remaining degrees of freedom. It commits poses only on convergence. |
 | [physics.hpp](include/cad/physics.hpp) | [Guided slide dynamics](docs/physics.md), gravity, friction, damping, springs and limit reactions. |
-| [mechanism.hpp](include/cad/mechanism.hpp) | Interactive XY motion with a Z hinge, a sliding body, unilateral pin contact, friction and a spring. The [motion guide](../docs/motion.md) describes the supported geometry. |
+| [mechanism.hpp](include/cad/mechanism.hpp) | 3D rigid bodies with automatic contact, hinges, slides, fixed joints, damping and springs. The [motion guide](../docs/motion.md) describes the supported geometry. |
 | [fea.hpp](include/cad/fea.hpp) | [Linear static elasticity](docs/fea.md) for structured bars or caller-supplied Tet4 meshes with tagged loads. |
 | [optimize.hpp](include/cad/optimize.hpp) | Bounded Nelder–Mead with a caller-provided scalar objective and evaluation budget. |
 | [ffi.h](include/cad/ffi.h) | C handle lifecycle, binary scene import, body poses, slide stepping and axial stress results. |

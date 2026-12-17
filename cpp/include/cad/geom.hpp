@@ -74,6 +74,9 @@ public:
     Length bottom() const;
     Bounds3 bounds() const;
     SurfaceMesh mesh() const;
+    // Disjoint convex collision prisms in body-local metres. Each piece
+    // contains its CCW lower ring followed by the matching upper ring.
+    std::vector<std::vector<Vec3>> convexPieces() const;
     MassProperties massProperties() const;
     bool has(FeatureRef) const;
 private:

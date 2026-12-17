@@ -7,12 +7,16 @@ import { join } from "node:path"
 import { createInterface } from "node:readline"
 import { test, type TestContext } from "node:test"
 import { fileURLToPath } from "node:url"
+import type { MechanismState } from "../src/Mechanism.ts"
 
 const CLI = fileURLToPath(new URL("../agent.ts", import.meta.url))
 const MODEL = new URL("../examples/enclosure.ts", import.meta.url)
+const BUILDERS = new URL("../src/index.ts", import.meta.url)
 const LEVER = fileURLToPath(new URL("../examples/lever.ts", import.meta.url))
-const GRAB = { grab: [0, 90] }, DRAG = { drag: [60, 70] }, RELEASE = { release: true }
-const HOLD_MS = 600, RETURN_MS = 300, SAMPLE_MS = 5, CONTACT_TOLERANCE = 1e-8
+const GRAB = { grab: { body:"lever", point:[0,90,30] } }, DRAG = { drag:[60,70,30] }, RELEASE = { release:true }
+const HOLD_MS = 600, RETURN_MS = 300, SAMPLE_MS = 5, RETURN_TOLERANCE_M = 1e-5
+const FREE_MOVE = [{grab:{body:"cube",point:[0,0,25]}},{drag:[0,0,8]},{ms:200}]
+const HIT_Z_MM = -10, FREE_Z_MM = -17, CONTACT_TOLERANCE_MM = 0.2, Z = 2
 const CYCLE = [GRAB, DRAG, { ms: HOLD_MS }, RELEASE, { ms: RETURN_MS }]
 const DEADLINE = { timeout: 15_000 }
 const EOL = "\n"
@@ -87,6 +91,7 @@ test("two native workers handle studies, packed meshes and plugin bytes", DEADLI
   const [description, motion, stress, mesh, output, trace] = results
   assert.ok(description.operations.includes("trace"))
   assert.equal(description.hasMechanism, false)
+  assert.equal(description.mechanism, undefined)
   assert.ok(!description.operations.includes("mechanism"))
   const { samples, ...traced } = trace
   assert.deepEqual(traced, motion)
@@ -112,6 +117,13 @@ test("agent samples native lever contact and spring return, independently for ea
   input.end()
   const description = (await next()).result
   assert.equal(description.hasMechanism, true)
+  assert.deepEqual(description.mechanism.bodies, [
+    {name:"frame",fixed:true}, {name:"carriage",fixed:false}, {name:"lever",fixed:false},
+  ])
+  assert.deepEqual(description.mechanism.joints, [
+    {name:"pivot",kind:"hinge",a:"frame",b:"lever"},
+    {name:"guide",kind:"slide",a:"frame",b:"carriage"},
+  ])
   assert.ok(description.operations.includes("mechanism"))
   assert.ok(!description.operations.includes("trace"))
   const run = await next()
@@ -119,24 +131,60 @@ test("agent samples native lever contact and spring return, independently for ea
   const { duration, samples } = run.result
   assert.equal(samples.length, 1 + (HOLD_MS + RETURN_MS)/SAMPLE_MS)
   assert.equal(samples[0].time, 0)
-  assert.ok(samples[0].gap > 0)
+  assert.deepEqual(samples[0].contacts, [])
   const held = samples[HOLD_MS/SAMPLE_MS]
   assert.equal(held.time, HOLD_MS/1_000)
-  assert.ok(held.angle < 0 && held.travel > 0)
-  assert.ok(Math.abs(held.gap) < CONTACT_TOLERANCE)
-  assert.ok(held.contactForce > 0 && held.springForce < 0)
-  assert.ok(held.contactTorque > 0 && held.grabTorque < 0)
+  assert.ok(held.joints.pivot.position < 0 && held.joints.guide.position > 0)
+  assert.ok(held.joints.guide.springForce < 0)
+  assert.ok(held.bodies.carriage.translation[0] > 0)
+  assert.equal(held.bodies.lever.rotation.length, 4)
+  assert.ok(samples.some((sample: MechanismState) => sample.contacts.some(({a,b}) =>
+    [a,b].some(path => path.join("/") === "lever/pin") && [a,b].some(path => path.join("/") === "carriage"))))
   assert.equal(duration, (HOLD_MS + RETURN_MS)/1_000)
   assert.equal(samples.at(-1).time, duration)
-  assert.equal(samples.at(-1).travel, 0)
-  assert.equal(samples.at(-1).grabTorque, 0)
+  assert.ok(Math.abs(samples.at(-1).joints.guide.position) < RETURN_TOLERANCE_M)
   const missed = await next()
   assert.ok(missed.ok, missed.error)
   for (const sample of missed.result.samples) {
-    assert.equal(sample.contactForce, 0)
-    assert.equal(sample.travel, 0)
+    assert.deepEqual(sample.contacts, [])
+    assert.ok(Math.abs(sample.joints.guide.position) < RETURN_TOLERANCE_M)
   }
   await finish()
+})
+
+test("two workers discover a Z collision or pass freely from geometry alone", DEADLINE, async t => {
+  const dir = await mkdtemp(join(tmpdir(), "forge-contact-"))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const source = join(dir, "cube.mjs")
+  await writeFile(source, `
+    import { b, createEngine, Mate, u } from ${JSON.stringify(BUILDERS.href)}
+    const mat = b.material({density:u.kgPerM3(2700), youngsModulus:u.GPa(69), poissonsRatio:0.33,
+      yieldStrength:u.MPa(250), friction:0.1, restitution:0.1, color:"#333333"})
+    const controls = b.inputs({offset:b.mm(0).range(0,42)})
+    function model({offset}) {
+      const pad = b.rect(32,32).extrude(10).material(mat).at(offset,0,0)
+      const cube = b.rect(10,10).extrude(10).material(mat).at(0,0,20)
+      return b.assembly({pad,cube}).resolve(p => [Mate.fix(p.pad)])
+    }
+    export default () => createEngine({model, controls, mechanism:() => ({})})
+  `)
+  const {send,next,finish,input} = start(t,"--model",source,"--jobs","2")
+  for (const offset of [0,42]) send({id:offset,op:"mechanism",values:{offset},actions:FREE_MOVE})
+  input.end()
+  const results = new Map<number, MechanismState[]>()
+  for (let i=0; i<2; i++) {
+    const reply = await next()
+    assert.ok(reply.ok, reply.error)
+    results.set(reply.id, reply.result.samples)
+  }
+  await finish()
+  const hit = results.get(0)!, free = results.get(42)!
+  assert.deepEqual(hit[0].joints,{})
+  assert.ok(hit.some(sample => sample.contacts.some(c => Math.abs(c.normal[Z])>0.99 &&
+      Math.abs(c.point[Z]*TO_MM-10) < CONTACT_TOLERANCE_MM && Number.isFinite(c.depth))))
+  assert.ok(free.every(sample => sample.contacts.length===0))
+  assert.ok(Math.abs(hit.at(-1)!.bodies.cube.translation[Z]*TO_MM-HIT_Z_MM) < CONTACT_TOLERANCE_MM)
+  assert.ok(Math.abs(free.at(-1)!.bodies.cube.translation[Z]*TO_MM-FREE_Z_MM) < CONTACT_TOLERANCE_MM)
 })
 
 test("agent rejects malformed or excessive gestures and preserves the next request", DEADLINE, async t => {
@@ -144,8 +192,11 @@ test("agent rejects malformed or excessive gestures and preserves the next reque
   const wait = { ms: 1 }
   const invalid = [
     undefined, {}, [], [null], [GRAB], [DRAG, wait], [RELEASE, wait], [GRAB, GRAB, wait],
-    [GRAB, { release: false }, wait], [{ grab: [0] }, wait], [{ grab: [0, "90"] }, wait],
-    [GRAB, { drag: [1_001, 0] }, wait], [GRAB, { ms: 1, release: true }], [{ step: 1 }, wait],
+    [GRAB, { release: false }, wait], [{ grab: [0,90] }, wait],
+    [{ grab: {body:"frame",point:[0,0,0]} }, wait], [{ grab: {body:"missing",point:[0,0,0]} }, wait],
+    [{ grab: {body:"lever",point:[0,90]} }, wait], [{ grab: {body:"lever",point:[0,90,"30"]} }, wait],
+    [{ grab: { ...GRAB.grab, extra:1 } }, wait], [GRAB, {drag:[0,0]}, wait],
+    [GRAB, { drag: [0,0,-1_001] }, wait], [GRAB, { ms: 1, release: true }], [{ step: 1 }, wait],
     [{ ms: -1 }], [{ ms: 0 }], [{ ms: 0.5 }], [wait, { ms: 10_000 }], Array(129).fill(wait),
   ]
   invalid.forEach((actions, id) => send({ id, op: "mechanism", actions }))
@@ -160,7 +211,7 @@ test("agent rejects malformed or excessive gestures and preserves the next reque
   const ready = await next()
   assert.ok(ready.ok, ready.error)
   assert.deepEqual(ready.result.samples.map(({time}: {time: number}) => time), [0, 0.005, 0.007])
-  assert.equal(ready.result.samples.at(-1).angle, 0)
+  assert.equal(ready.result.samples.at(-1).joints.pivot.position, 0)
   await finish()
 })
 

@@ -8,7 +8,7 @@ struct Camera {
     float4x4 model;
 };
 struct Coil {
-    float4 startRadius, endWire;
+    float4 startRadius, endWire, axisSpan, radial;
     uint4 detail; // lengthwise rings, wire sides, turns, shadow flag
 };
 struct Vertex { float4 position [[position]]; float3 color; };
@@ -83,7 +83,7 @@ vertex Vertex shadow(uint id [[vertex_id]], const device float3 *points [[buffer
 
 // Sweep a round wire around the line between the two solver anchors. The
 // end turns stay nearly closed. The pitch of the active turns takes up the
-// change in span. Only the start anchor changes between solver updates.
+// change in span. Both anchors follow their bodies in world space.
 vertex Vertex coil(uint id [[vertex_id]], constant Coil &wire [[buffer(0)]],
                    constant Camera &cam [[buffer(1)]]) {
     const uint rings=wire.detail.x, sides=wire.detail.y;
@@ -98,15 +98,17 @@ vertex Vertex coil(uint id [[vertex_id]], constant Coil &wire [[buffer(0)]],
     const float angle=turnRadians*t;
     const float phi=turnRadians*float(side)/float(sides);
     const float endPitch=2*gauge;
-    const float span=wire.endWire.x-wire.startRadius.x;
+    const float3 axis=wire.axisSpan.xyz;
+    const float span=wire.axisSpan.w;
     const float pitch=(span-2*gauge-2*endPitch)/(turns-2);
     const float activeTurns=clamp(t-1,0.f,turns-2);
     const float advance=gauge+(t-activeTurns)*endPitch+activeTurns*pitch;
-    const float3 radial=float3(0,cos(angle),sin(angle));
+    const float3 reference=wire.radial.xyz;
+    const float3 radial=cos(angle)*reference + sin(angle)*cross(axis,reference);
     const float localPitch=(t<1 || t>turns-1) ? endPitch : pitch;
-    const float3 tangent=normalize(float3(localPitch, -radial.z*turnRadians*radius, radial.y*turnRadians*radius));
+    const float3 tangent=normalize(axis*localPitch+cross(axis,radial)*turnRadians*radius);
     const float3 normal=radial*cos(phi)+cross(tangent,radial)*sin(phi);
-    const float3 center=wire.startRadius.xyz+float3(advance,0,0)+radius*radial;
+    const float3 center=wire.startRadius.xyz+axis*advance+radius*radial;
     const float3 p=cap && id%3==0 ? center : center + normal*gauge;
     if (wire.detail.w) return onGround(p,cam);
     const float3 n=cap ? (last?tangent:-tangent) : normal;

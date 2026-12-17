@@ -19,6 +19,8 @@ constexpr double gauss2 = 0.5773502691896257645;
 constexpr int circleSegments = 128;
 constexpr double maxArcAngle = 2 * std::numbers::pi / circleSegments;
 constexpr double tangentTolerance = 1e-10;
+constexpr int convexSegments = 96, boreSegments = 48;
+constexpr std::size_t maxRingPoints = 120; // leave room for both rings in a 256-vertex hull
 constexpr auto emptyProfile = "Empty or degenerate extrusion";
 constexpr auto rectangleKey = "rect";
 constexpr auto roundingSourceError = "Round requires a plain rectangle before transforms or booleans";
@@ -279,6 +281,119 @@ Integrals integrate(const Profile& root) {
 }
 
 namespace {
+using Chain = std::vector<Point>;
+using Pieces = std::vector<std::vector<Vec3>>;
+
+// An extrusion is a union of vertical bands between consecutive sweep
+// events. Approximate outside arcs with chords. Use *tangents* for the
+// concave side of a bore, so a shaft of the nominal radius can rotate.
+Chain boundary(const Crossing& cut, double a, double b, double eps, bool inward) {
+    const auto& [center,unused,r] = *cut.edge;
+    if (!r) return {{a,cut.height(a)},{b,cut.height(b)}};
+    const auto angle = [&](double x) {
+        const double dx=x-center.x;
+        return std::asin(r-std::abs(dx)<=eps ? std::copysign(1.,dx) : dx/r);
+    };
+    const double start=angle(a), span=angle(b)-start;
+    const double samples=span*(inward ? boreSegments : convexSegments)/(2*std::numbers::pi);
+    const int n=std::max(1,int(std::ceil(samples-roundoff)));
+    const double step=span/n;
+    Chain points{{a,center.y+cut.side*r*std::cos(start)}};
+    Point last{b,center.y+cut.side*r*std::cos(angle(b))};
+    const double radius=inward ? r/std::cos(step/2) : r;
+    for (int i=1; i<=(inward ? n : n-1); ++i) {
+        const double t=start+step*(inward ? i-0.5 : i);
+        const Point p{center.x+radius*std::sin(t),center.y+cut.side*radius*std::cos(t)};
+        if (p.x-a<=eps) points.front().y=p.y;
+        else if (b-p.x<=eps) last.y=p.y;
+        else points.push_back(p);
+    }
+    points.push_back(last);
+    return points;
+}
+
+double ordinate(const Chain& chain,double x) {
+    auto it=std::lower_bound(chain.begin(),chain.end(),x,[](Point p,double v) { return p.x<v; });
+    if (it==chain.end()) return chain.back().y;
+    if (it==chain.begin() || it->x==x) return it->y;
+    const auto p=*(it-1);
+    return std::lerp(p.y,it->y,(x-p.x)/(it->x-p.x));
+}
+
+// The exact sweep guarantees an ordered pair of crossings. If chords and
+// tangents would erase a thin wall, sample both curves at common stations.
+struct Section { Point low, high; };
+std::vector<Section> sections(const Crossing& lo,const Crossing& hi,double a,double b,double eps) {
+    const auto low=boundary(lo,a,b,eps,lo.side>0);
+    const auto high=boundary(hi,a,b,eps,hi.side<0);
+    std::vector<double> xs;
+    for (Point p : low) xs.push_back(p.x);
+    for (Point p : high) xs.push_back(p.x);
+    std::sort(xs.begin(),xs.end());
+    std::vector<Section> result;
+    bool thin=false;
+    for (double x : xs) {
+        if (!result.empty() && x-result.back().low.x<=eps) continue;
+        const double y0=ordinate(low,x), y1=ordinate(high,x);
+        result.push_back({{x,y0},{x,y1}});
+        thin |= y1<y0-eps || (x>a && x<b && y1-y0<=eps);
+    }
+    const auto exact=[&](double x) {
+        const auto y=[&](const Crossing& c) {
+            const auto& [center,unused,r]=*c.edge;
+            return r && r-std::abs(x-center.x)<=eps ? center.y : c.height(x);
+        };
+        return Section{{x,y(lo)},{x,y(hi)}};
+    };
+    if (thin) for (auto& s : result) s=exact(s.low.x);
+    if (result.size()==2 && result.front().high.y-result.front().low.y<=eps &&
+        result.back().high.y-result.back().low.y<=eps)
+        result.insert(result.begin()+1,exact(std::midpoint(a,b)));
+    // Near an intersection an ulp of X error can swap the two Y values.
+    // Collapse that tip before passing it to the convexity test.
+    for (auto& s : result) if (s.low.y>s.high.y)
+        s.low.y=s.high.y=std::midpoint(s.low.y,s.high.y);
+    return result;
+}
+
+struct Band {
+    Chain low, high;
+    // Widen an existing hull only if both ends meet and the two chains
+    // still turn outwards. This cannot bridge a void at a fork or join.
+    bool extend(Section left,Section right,double eps) {
+        if (low.back().x!=left.low.x || std::abs(low.back().y-left.low.y)>eps ||
+            std::abs(high.back().y-left.high.y)>eps) return false;
+        const auto bend=[](const Chain& a,Point b) {
+            const Point v=a.back()-a[a.size()-2], w=b-a.back();
+            return cross2(v,w)/std::hypot(v.x+w.x,v.y+w.y);
+        };
+        const double lo=bend(low,right.low), hi=bend(high,right.high);
+        if (lo < -eps || hi > eps) return false;
+        if (lo<=eps) low.pop_back();
+        if (hi>=-eps) high.pop_back();
+        low.push_back(right.low);
+        high.push_back(right.high);
+        return true;
+    }
+};
+
+void prism(Pieces& pieces,std::span<const Point> ring,double bottom,double top) {
+    if (ring.size()>maxRingPoints) {
+        // Split a large convex polygon along a diagonal. No change in
+        // occupied volume, and no oversize input for a convex hull.
+        const auto middle=ring.size()/2;
+        prism(pieces,ring.first(middle+1),bottom,top);
+        Chain rest(ring.begin()+middle,ring.end());
+        rest.push_back(ring.front());
+        prism(pieces,rest,bottom,top);
+        return;
+    }
+    auto& vertices=pieces.emplace_back();
+    vertices.reserve(2*ring.size());
+    for (double z : {bottom,top})
+        for (Point p : ring) vertices.push_back({p.x,p.y,z});
+}
+
 // A shared set of ordinates makes adjacent cap triangles meet exactly,
 // including the point where a hole starts inside another interval.
 struct Station {
@@ -552,6 +667,40 @@ SurfaceMesh Solid3D::mesh() const {
     }
     if (builder.result.triangles.empty()) throw std::domain_error(emptyProfile);
     return std::move(builder.result);
+}
+std::vector<std::vector<Vec3>> Solid3D::convexPieces() const {
+    const auto& profile=*shape_.profile_;
+    const auto [events,eps,origin]=sweep(profile);
+    std::vector<Band> bands;
+    std::vector<std::size_t> active,next;
+    for (std::size_t i=1; i<events.size(); ++i) {
+        const double a=events[i-1], b=events[i];
+        const auto cuts=slice(profile,std::midpoint(a,b),eps);
+        next.clear();
+        for (std::size_t k=0; k<cuts.size(); k+=2) {
+            const auto spans=sections(cuts[k],cuts[k+1],a,b,eps);
+            std::size_t index=bands.size();
+            for (std::size_t j=1; j<spans.size(); ++j) {
+                const auto left=spans[j-1], right=spans[j];
+                if (j==1) {
+                    for (auto id : active) if (bands[id].extend(left,right,eps)) { index=id; break; }
+                } else if (!bands[index].extend(left,right,eps)) index=bands.size();
+                if (index==bands.size()) bands.push_back({{left.low,right.low},{left.high,right.high}});
+            }
+            next.push_back(index);
+        }
+        active.swap(next);
+    }
+    Pieces pieces;
+    for (auto& [low,high] : bands) {
+        if (std::abs(low.back().y-high.back().y)<=eps) high.pop_back();
+        auto end=high.rend();
+        if (!high.empty() && std::abs(low.front().y-high.front().y)<=eps) --end;
+        low.insert(low.end(),high.rbegin(),end);
+        if (low.size()>=3) prism(pieces,low,bottom().si,top().si);
+    }
+    if (pieces.empty()) throw std::domain_error(emptyProfile);
+    return pieces;
 }
 MassProperties Solid3D::massProperties() const {
     const double density = material().density.si;

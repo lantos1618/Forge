@@ -1,4 +1,5 @@
 import type { Mechanism } from "./Mechanism.ts"
+import type { XYZ } from "./ModelBuilders.ts"
 import { u } from "./Units.ts"
 
 const ACTION = { grab: "grab", drag: "drag", release: "release", ms: "ms" } as const
@@ -6,15 +7,24 @@ const MAX_ACTIONS = 128
 const MAX_MS = 10_000
 const SAMPLE_MS = 5
 const MAX_COORD_MM = 1_000
-const XY = 2
+const POINT_SIZE = 3
+const GRAB_FIELDS = 2
 const NO_MECHANISM = "This model has no mechanism"
 const BAD_ACTIONS = `Expected 1 to ${MAX_ACTIONS} actions`
 const BAD_ACTION = "Each action must specify only grab, drag, release or ms"
-const BAD_POINT = `Expected [x,y] coordinates within ±${MAX_COORD_MM} mm`
+const BAD_POINT = `Expected [x,y,z] coordinates within ±${MAX_COORD_MM} mm`
+const BAD_TARGET = "Expected grab to name a body and a world point"
 const BAD_GRAB = "Release the current grab before grabbing again"
 const BAD_DRAG = "Grab before dragging"
 const BAD_RELEASE = "Expected release: true during a grab"
 const BAD_TIME = `Use positive integer ms actions totalling 1 to ${MAX_MS} ms`
+
+function point(value: unknown): XYZ {
+  if (!Array.isArray(value) || value.length !== POINT_SIZE ||
+      !value.every(x => Number.isFinite(x) && Math.abs(x) <= MAX_COORD_MM))
+    throw new RangeError(BAD_POINT)
+  return [value[0], value[1], value[2]]
+}
 
 /** Pointer events set the native constraint. Only elapsed time advances motion. */
 export function runMechanism(system: Mechanism | undefined, actions: unknown) {
@@ -29,14 +39,16 @@ export function runMechanism(system: Mechanism | undefined, actions: unknown) {
     const [key, value] = Object.entries(action)[0]
     switch (key) {
       case ACTION.grab:
-      case ACTION.drag:
-        if (!Array.isArray(value) || value.length !== XY ||
-            !value.every(x => Number.isFinite(x) && Math.abs(x) <= MAX_COORD_MM))
-          throw new RangeError(BAD_POINT)
-        if (key === ACTION.grab && held) throw new Error(BAD_GRAB)
-        if (key === ACTION.drag && !held) throw new Error(BAD_DRAG)
-        system[key]([value[0], value[1]])
+        if (held) throw new Error(BAD_GRAB)
+        if (!value || typeof value !== "object" || Array.isArray(value) ||
+            Object.keys(value).length !== GRAB_FIELDS || !("body" in value) ||
+            typeof value.body !== "string" || !("point" in value)) throw new TypeError(BAD_TARGET)
+        system.grab(value.body, point(value.point))
         held = true
+        break
+      case ACTION.drag:
+        if (!held) throw new Error(BAD_DRAG)
+        system.drag(point(value))
         break
       case ACTION.release:
         if (value !== true || !held) throw new Error(BAD_RELEASE)

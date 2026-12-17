@@ -27,16 +27,16 @@ import { u } from "./src/index.ts"
 
 const engine = createLever()
 const mechanism = engine.mechanism!
-mechanism.grab([0, 90])
-mechanism.drag([60, 70])
+mechanism.grab("lever", [0, 90, 30])
+mechanism.drag([60, 70, 30])
 mechanism.step(u.ms(600))
 const held = mechanism.step(u.ms(30))
-console.log(held.travel / u.mm(1), held.springForce)
+console.log(held.joints.guide.position / u.mm(1), held.joints.guide.springForce, held.contacts)
 mechanism.release()
-console.log(mechanism.step(u.ms(500)).travel / u.mm(1))
+console.log(mechanism.step(u.ms(500)).joints.guide.position / u.mm(1))
 ```
 
-The inputs are world XY points in mm. The first output gives the held travel in mm and the signed spring force in N. The second gives travel after release. See [interactive contact](../DSL.md#interactive-contact) for supported shapes and units.
+The grab names the body you pull. Both points are world XYZ coordinates in mm. The first output gives held travel in mm, signed spring force in N and the contacts Forge detected from the solids. The second gives travel after release. See [interactive contact](../DSL.md#interactive-contact) for supported shapes and units.
 
 ## A complete first study
 

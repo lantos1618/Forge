@@ -16,9 +16,6 @@ typedef struct {
     uint32_t triangle_floats, edge_floats;
 } CadMesh;
 typedef struct {
-    double low[3], high[3], moment_kg_m2;
-} CadPlanar;
-typedef struct {
     double position, velocity, spring_force, stop_force, peak_reaction;
 } CadSlide;
 typedef struct {
@@ -36,9 +33,6 @@ int32_t cad_body(EngineHandle*, uint32_t body_id, CadBody* out);
 // grouped as CCW triangles and feature line segments. Counts are floats.
 // Borrowed arrays expire at the next mesh call, scene reload or destruction.
 int32_t cad_mesh(EngineHandle*, uint32_t body_id, uint32_t child, CadMesh* out);
-// World bounds of a particular child and total body inertia about the
-// world Z axis through (px, py). Restricted to axis-aligned design poses.
-int32_t cad_planar(EngineHandle*, uint32_t body_id, uint32_t child, double px, double py, CadPlanar* out);
 int32_t cad_slide_begin(EngineHandle*, uint32_t joint_id, CadSlide* out);
 int32_t cad_slide_load(EngineHandle*, double axial_n, double gx, double gy, double gz);
 int32_t cad_physics_step(EngineHandle*, double dt, int32_t substeps);

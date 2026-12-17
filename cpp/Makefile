@@ -7,6 +7,12 @@ SUITES := geom assembly resolver physics mechanism fea optimize ffi
 OBJECTS := $(addprefix $(BUILD)/,$(addsuffix .o,$(CORE)))
 TESTS := $(addprefix $(BUILD)/,$(addsuffix _test,$(SUITES)))
 REPLAY := tests/data/light-ram-0.19.0.csv
+JOLT_ROOT := $(BUILD)/deps/JoltPhysics-5.3.0
+# Match Forge's C++ exception ABI in both the adapter and Jolt. Disabling
+# RTTI in just one archive breaks standard exception catches on macOS.
+JOLT_FLAGS := -isystem $(JOLT_ROOT) -DNDEBUG -pthread
+JOLT_LIB := $(BUILD)/libJolt.a
+LIBRARIES := $(BUILD)/libcad.a $(JOLT_LIB)
 NODE_MODULES := ../ts/node_modules
 NODE_FLAGS := -isystem $(NODE_MODULES)/node-api-headers/include -isystem $(NODE_MODULES)/node-addon-api
 NODE_LINK := -shared
@@ -15,7 +21,7 @@ NODE_LINK := -bundle -undefined dynamic_lookup
 endif
 
 .PHONY: all test bench addon
-all: $(BUILD)/libcad.a
+all: $(LIBRARIES)
 test: $(TESTS)
 	set -e; for suite in $(TESTS); do \
 		if [ "$$suite" = "$(BUILD)/physics_test" ]; then "$$suite" $(REPLAY); else "$$suite"; fi; \
@@ -26,16 +32,34 @@ addon: $(BUILD)/cad.node
 
 $(BUILD):
 	mkdir -p $@
+# The dependency is immutable once verified. Read its source list in a
+# sub-make after extraction, sharing the caller's parallel job limit.
+$(JOLT_ROOT)/.verified: fetch-jolt.sh | $(BUILD)
+	sh fetch-jolt.sh "$(BUILD)/deps"
+$(JOLT_LIB): $(JOLT_ROOT)/.verified Makefile
+	$(MAKE) jolt-archive
+ifeq ($(MAKECMDGOALS),jolt-archive)
+JOLT_SOURCES := $(shell find $(JOLT_ROOT)/Jolt -name '*.cpp' | LC_ALL=C sort)
+JOLT_OBJECTS := $(patsubst $(JOLT_ROOT)/Jolt/%.cpp,$(BUILD)/jolt/%.o,$(JOLT_SOURCES))
+.PHONY: jolt-archive
+jolt-archive: $(JOLT_OBJECTS)
+	$(AR) rcs $(JOLT_LIB) $^
+$(BUILD)/jolt/%.o: $(JOLT_ROOT)/Jolt/%.cpp $(JOLT_ROOT)/.verified Makefile
+	@mkdir -p $(@D)
+	$(CXX) -std=c++20 -fPIC -O3 $(JOLT_FLAGS) -c $< -o $@
+endif
+$(BUILD)/mechanism.o: src/mechanism.cpp $(JOLT_ROOT)/.verified Makefile | $(BUILD)
+	$(CXX) $(COMMON) $(CXXFLAGS) $(JOLT_FLAGS) -c $< -o $@
 $(BUILD)/%.o: src/%.cpp | $(BUILD)
 	$(CXX) $(COMMON) $(CXXFLAGS) -c $< -o $@
 $(BUILD)/libcad.a: $(OBJECTS)
 	$(AR) rcs $@ $^
-$(BUILD)/%_test: tests/%_test.cpp $(BUILD)/libcad.a
-	$(CXX) $(COMMON) $(CXXFLAGS) $(filter %.cpp %.a,$^) -o $@
-$(BUILD)/benchmark: bench/benchmark.cpp $(BUILD)/libcad.a
-	$(CXX) $(COMMON) $(CXXFLAGS) $(filter %.cpp %.a,$^) -o $@
-$(BUILD)/cad.node: src/node.cpp $(BUILD)/libcad.a
-	$(CXX) $(COMMON) $(CXXFLAGS) $(NODE_FLAGS) $(NODE_LINK) $(filter %.cpp %.a,$^) -o $@
+$(BUILD)/%_test: tests/%_test.cpp $(LIBRARIES)
+	$(CXX) $(COMMON) $(CXXFLAGS) $(filter %.cpp %.a,$^) -pthread -o $@
+$(BUILD)/benchmark: bench/benchmark.cpp $(LIBRARIES)
+	$(CXX) $(COMMON) $(CXXFLAGS) $(filter %.cpp %.a,$^) -pthread -o $@
+$(BUILD)/cad.node: src/node.cpp $(LIBRARIES)
+	$(CXX) $(COMMON) $(CXXFLAGS) $(NODE_FLAGS) $(NODE_LINK) $(filter %.cpp %.a,$^) -pthread -o $@
 
 -include $(wildcard $(BUILD)/*.d)
 
@@ -56,11 +80,12 @@ viewer: addon $(BUILD)/Forge
 	cp $(BUILD)/Forge "$(CONTENTS)/MacOS/"
 	cp viewer/Info.plist "$(CONTENTS)/"
 	cp viewer/Viewport.metal "$(CONTENTS)/Resources/"
+	cp $(JOLT_ROOT)/LICENSE "$(CONTENTS)/Resources/Jolt-LICENSE.txt"
 	printf '%s\n' "$(NODE)" > "$(CONTENTS)/Resources/node-path"
 	codesign --force --sign - "$(APP)"
 $(BUILD)/viewer_%.o: viewer/%.mm | $(BUILD)
 	$(CXX) $(VIEWER_FLAGS) $(CXXFLAGS) -c $< -o $@
-$(BUILD)/Forge: $(VIEWER_OBJECTS) $(BUILD)/libcad.a
+$(BUILD)/Forge: $(VIEWER_OBJECTS) $(LIBRARIES)
 	$(CXX) $(VIEWER_FLAGS) $(CXXFLAGS) $^ $(VIEWER_LIBS) -o $@
 camera-test: $(BUILD)/camera_test
 	$(BUILD)/camera_test

@@ -76,7 +76,12 @@ async function execute({ op, values = {}, study, tool, part, solved, maxSamples,
       const scene = await update({ solved }, op === OP.mesh)
       if (!("parts" in scene)) throw new Error(BAD_SCENE)
       if (op === OP.mesh) return { ...scene, encoding: ENCODING, coordinates: COORDINATES }
-      const hasMechanism = !!scene.mechanism
+      const live = scene.mechanism
+      const hasMechanism = !!live
+      const mechanism = live && {
+        bodies: live.bodies.map((name, i) => ({ name, fixed: live.fixed[i] })),
+        joints: live.joints.map(({name, kind, a, b}) => ({ name, kind, a: live.bodies[a], b: live.bodies[b] })),
+      }
       const studies = Object.keys(engine.stress)
       const operations = Object.values(OP).filter(name => {
         if (name === OP.mechanism) return hasMechanism
@@ -85,7 +90,7 @@ async function execute({ op, values = {}, study, tool, part, solved, maxSamples,
         return true
       })
       return {
-        operations, controls: scene.controls, hasPhysics: scene.hasPhysics, hasMechanism,
+        operations, controls: scene.controls, hasPhysics: scene.hasPhysics, hasMechanism, mechanism,
         studies, tools: scene.tools,
         parts: scene.parts.map(({ path, color, grams }, index) => ({ index, path, color, grams })),
       }

@@ -1,14 +1,15 @@
 #pragma once
 #import <MetalKit/MetalKit.h>
 #include "Camera.hpp"
+#include <vector>
 
 @interface Viewport : MTKView
 @property(nonatomic,copy) void (^picked)(NSInteger);
 @property(nonatomic,copy) void (^orbited)(void);
-// XY millimetres. The grab point is in the original design pose. The
-// target is in the current world frame, at the picked triangle's height.
-@property(nonatomic,copy) void (^grabBegan)(simd_float2 local, simd_float2 target);
-@property(nonatomic,copy) void (^grabMoved)(simd_float2 target);
+// The grab and its target are world points in millimetres. Body indices
+// correspond to the ordered list of rigid roots in the resolved scene.
+@property(nonatomic,copy) void (^grabBegan)(NSUInteger body, simd_float3 worldPoint);
+@property(nonatomic,copy) void (^grabMoved)(simd_float3 worldPoint);
 @property(nonatomic,copy) void (^grabEnded)(void);
 @property(nonatomic) BOOL showEdges, showGrid;
 @property(nonatomic) NSInteger selection;
@@ -16,7 +17,8 @@
 - (void)load:(NSDictionary *)scene fit:(BOOL)fit;
 // Absolute world-space translation in millimetres from the design pose.
 - (void)applySlideOffset:(simd_float3)offset;
-- (void)applyAngle:(double)radians travel:(double)mm;
+// Each matrix maps design world coordinates to current world coordinates in mm.
+- (void)applyTransforms:(const std::vector<simd_float4x4>&)transforms;
 - (void)cancelGrab;
 - (void)orient:(viewer::View)view;
 - (void)fitSelection:(BOOL)selection;

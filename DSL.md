@@ -37,30 +37,42 @@ Define a material with `b.material({ density, youngsModulus, poissonsRatio, yiel
 
 ## Interactive contact
 
-Declare `mechanism: (parts, settings) => ({ hinge, slide, contact, seat, springRadius })` in the engine configuration. The callback receives the current typed root parts and input values. The dynamics use the resolved assembly. Keep the assembly's separate `.joints()` map empty for this mode.
+Set `mechanism: (parts, settings) => ({ joints, gravity, coils })` in `createEngine`. All three fields are optional. Use `mechanism: () => ({})` for free bodies. Leave the assembly's separate `.joints()` map empty in this mode.
 
-| Field | Definition |
+Each root part is one rigid body. Nested parts move together. `Mate.fix` grounds a root. Other geometric mates establish the initial pose. A free root can translate and rotate in all three dimensions. The live solver uses the solids and their materials to compute mass, centre of mass and inertia.
+
+Forge finds contacts automatically between solids on different bodies whenever at least one body is movable. It splits extrusions into convex pieces to preserve openings and concavities. Curves are faceted. Leave running clearance where surfaces should move freely. Contact uses the geometric mean of the materials' friction coefficients and the higher restitution.
+
+### Connections and loads
+
+`joints` is a map from a name to a joint between two distinct root parts. Specify axes in the initial world frame. An axis follows the first body as it moves. Both hinge and slide limits must include zero, the design pose.
+
+| Field or builder | Definition |
 | --- | --- |
-| `hinge` | `b.joint.hinge(ground, rotating, { pivot, limits, damping })` rotates around world Z at `[x, y]` in mm. Supply angle limits with `u.deg` or `u.rad` and optional rotary damping with `u.NmsPerRad`. |
-| `slide` | `b.joint.slide(ground, moving, { axis: Axis.X, limits, damping, spring })` translates in world X. Both joint ranges must include zero. Use `u.NsPerM` for damping. |
-| `contact` | `b.contact(roller, face)` pairs a circular extrusion on the rotating body with a rectangular extrusion on the translating body. Separation permits free motion. Compression transfers a reaction to both bodies. Their friction coefficients combine by geometric mean. |
-| `seat` | A rectangular solid on the fixed body facing the translating solid on its +X side. Leave space at maximum travel. |
-| `springRadius` | Outer coil radius in mm. It must fit on both faces. The optional slide spring determines the force. |
+| `b.joint.fixed(a, b)` | Keep the initial relative pose. |
+| `b.joint.hinge(a, b, { axis, pivot, limits, damping })` | Rotate around a 3D axis through a world point `[x, y, z]` in mm. Use `u.deg` or `u.rad` within ±π radians. Optional rotary damping uses `u.NmsPerRad`. |
+| `b.joint.slide(a, b, { axis, limits, damping, spring })` | Translate along a 3D axis. Supply limits in mm and optional damping in `u.NsPerM`. |
+| `spring: { rate, freeLength }` | Optional slide spring. Use `u.NPerM` and the unloaded slide coordinate in `u.mm`. Signed force in N is `rate * (freeLength - position)` in SI. |
+| `gravity` | World acceleration vector, default zero. Use `Axis.NegZ.scale(u.mPerS2(9.81))` for downward gravity along Z. |
+| `coils` | Optional display array of `{ a, b, start, end, radius }`. Initial world endpoints in mm follow their respective bodies. Radius is in mm. The coil contributes no mass, collision geometry or force and is omitted from exports. |
 
-Use three distinct root bodies. Fix the shared ground with `Mate.fix`. The initial solids must be axis-aligned and the contact profiles uncut. Mass and hinge inertia include rigid children and their material densities. The contact pair must overlap in Z to transmit force. Only the declared pair participates in contact.
+### Interactive state
 
-For `spring: { rate, freeLength }`, supply `rate` in `u.NPerM` and the unloaded slide coordinate `freeLength` in `u.mm`. The signed force is `rate * (freeLength - travel)` in SI. The coil depicts the distance between the moving face and the fixed seat. It has no wire mesh in manufacturing exports.
-
-Access the live system through `engine.mechanism`. Read this property again after changing a dimension, since the new assembly starts at the design pose.
+Read `engine.mechanism` again after editing a dimension. Rebuilding starts the new assembly at its design pose.
 
 | Method | Result |
 | --- | --- |
-| `grab([x, y])`, `drag([x, y])` | Attach at a current world point on the rotating body and move the damped force target. Both inputs use XY millimetres. |
-| `step(u.ms(dt))` | Advance by a positive interval up to 10 seconds using adaptive substeps of at most 0.25 ms. Return the resulting state. |
+| `grab(rootName, [x, y, z])` | Apply a bounded, damped pointer force at a current world point in mm on a movable root. |
+| `drag([x, y, z])` | Move the target in world mm. The solver determines the body's response. |
+| `step(u.ms(dt))` | Advance a positive interval of at most 10 seconds in substeps no longer than 0.25 ms and return the resulting state. |
 | `release()` | Remove the pointer force. Continue stepping for free motion. |
 | `state()`, `reset()` | Read the state without advancing or restore the design pose and zero velocities. |
 
-State includes `angle` (rad), `angularVelocity` (rad/s), `travel` and projected `gap` (m), `velocity` (m/s), and instantaneous `springForce` (N). The last step averages `contactForce` (normal N), `contactTorque` and `grabTorque` (N·m). The desktop applies the same C++ solver to pointer events. Use the [agent protocol](ts/AGENTS_API.md) for scripted input and sampled results.
+- `bodies[name]` maps design-world points to current-world points using quaternion `rotation` in [w, x, y, z] order, then `translation` in metres. `velocity` is centre-of-mass velocity in m/s and `angularVelocity` is in rad/s.
+- `joints[name]` reports `position` and `speed` in radians and rad/s for hinges or metres and m/s for slides. `springForce` is the signed elastic force in N.
+- `contacts` records the first encounter per solid pair during the last step, including brief impacts. Each entry gives assembly paths `a` and `b`, a world `point` in metres, a unit `normal` from A to B and signed penetration `depth` in metres. Small negative depths within 2 µm count as touching.
+
+The desktop and [agent protocol](ts/AGENTS_API.md) use the same native solver. The current world supports up to 128 root bodies. Interactive solids remain rigid.
 
 ## Units and results
 

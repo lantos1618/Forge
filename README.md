@@ -18,7 +18,7 @@ The peak depends on the simulation timestep. This example demonstrates how to co
 
 ## Run the example
 
-Use Node 24, npm, Make and a C++20 compiler.
+Use Node 24, npm, Make and a C++20 compiler. The first build fetches and verifies [Jolt Physics 5.3.0](THIRD_PARTY.md).
 
 ```sh
 git clone https://github.com/lantos1618/ValveLab.git
@@ -34,7 +34,9 @@ The test command builds the native addon and checks the TypeScript API. The exam
 
 Run `npm run view` with a Metal-capable Mac and the Xcode command line tools. This builds and opens **Forge.app** in the repository root. Keep it beside `ts/` and `cpp/`.
 
-Forge opens the [lever](ts/examples/lever.ts). Press **2** for the top view and drag the orange grip to the right. The pin under the blue arm pushes the teal carriage into the spring. Release the mouse or press **Esc** to let the spring push back. Press **R** to reset. See [how contact works](docs/motion.md) for two experiments you can try.
+Forge opens the [lever](ts/examples/lever.ts). Press **2** for the top view and drag the orange grip to the right. Forge detects contact between the pin under the blue arm and the teal carriage as you move. The carriage compresses the spring. Release the mouse or press **Esc** to let the spring push back. Press **R** to reset.
+
+Try setting `leverLift` to **6 mm** and dragging again. The pin passes over the carriage. Press **1** to inspect it in 3D. You can also grab the carriage directly or orbit to drag in another plane. See [how contact works](docs/motion.md).
 
 Choose **Code** (⌘E) to edit the open model. **Save As…** (⇧⌘S) creates a new `.ts` file in the same folder so relative imports work. **Save & Reload** (⌘S) writes your changes and runs the model. If you prefer an external editor, save there and press ⌘R in Forge. Open only trusted files with ⌘O. Models run with Node permissions.
 
@@ -89,4 +91,4 @@ Explore [profile geometry](cpp/docs/geometry.md), [assembly constraints](cpp/inc
 
 ## Scope
 
-Forge supports extruded planar profiles, [planar pin contact](docs/motion.md) between a hinged assembly and a slider, recorded single-slide studies and linear static elasticity. The enclosure study transfers the slide’s peak limit reaction to a separate specimen. The [archived valve data](reference/README.md) comes from the retired simulator. Forge has no live gas solver.
+Forge supports extruded profiles, [3D rigid-body dynamics](docs/motion.md) with automatic contact, recorded single-slide studies and linear static elasticity. The enclosure study transfers the slide’s peak limit reaction to a separate specimen. The [archived valve data](reference/README.md) comes from the retired simulator. Forge has no live gas solver.

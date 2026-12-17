@@ -4,18 +4,21 @@
 
 On macOS, [launch Forge](../README.md#inspect-the-model-on-macos) and choose **File → Lever**. Press **2** for a top view. Drag the orange grip clockwise toward the right. The pin takes up the initial 3 mm gap, pushes the carriage along its guide and compresses the spring. Release the mouse or press **Esc** to remove the hand force. Press **R** to reset the mechanism.
 
-### Try two changes
+### Try three changes
 
-1. **Make the pin miss.** With the other dimensions at their defaults, set `clearance` to **36 mm** and drag again. The 52 mm pin reach and 42° clockwise limit give the pin about 34.8 mm of horizontal travel. The carriage stays still. Restore `clearance` to **3 mm**.
-2. **Double the spring rate.** Open **Code** (⌘E) and use **Save As…** (⇧⌘S) to make a copy of [lever.ts](../ts/examples/lever.ts) in its folder. Find `returnRate` (⌘F), change `u.NPerM(220)` to `u.NPerM(440)` and press **⌘S** to save and reload. At 10 mm of travel the spring now pushes back with 4.4 N, up from 2.2 N.
+1. **Raise the lever.** Set `leverLift` to **4 mm** and drag. The pin still overlaps the carriage by 1 mm in Z. At **6 mm** it passes 1 mm above the carriage. Press **1** to see the gap. Restore `leverLift` to **0 mm**.
+2. **Move the carriage away.** With the other dimensions at their defaults, set `clearance` to **36 mm** and drag again. The 52 mm pin reach and 42° clockwise limit give the pin about 34.8 mm of horizontal travel. The carriage stays still. Restore `clearance` to **3 mm**.
+3. **Double the spring rate.** Open **Code** (⌘E) and use **Save As…** (⇧⌘S) to make a copy of [lever.ts](../ts/examples/lever.ts) in its folder. Find `returnRate` (⌘F), change `u.NPerM(220)` to `u.NPerM(440)` and press **⌘S** to save and reload. At 10 mm of travel the spring now pushes back with 4.4 N, up from 2.2 N.
 
 If another editor changes the file, use **Revert…** to load its version or **Save As…** to keep your edits separately. Only run trusted TypeScript models.
 
 ### What the solver does
 
-The [mechanism builder](../ts/src/Mechanism.ts) derives mass and pivot inertia from the solids and their materials. The [native solver](../cpp/src/mechanism.cpp) applies a bounded, damped force at the grab point. It advances the lever angle and carriage travel together, accounting for joint limits, friction, damping and the return spring. The pin can push the carriage only while touching it.
+The [mechanism builder](../ts/src/Mechanism.ts) gives the [native solver](../cpp/src/mechanism.cpp) the resolved solids, material properties and joints. Each root is a rigid body with mass, centre of mass and inertia computed from the CAD model. You can drag any movable root. Forge pulls at the picked point with a bounded, damped force. The target moves in a plane parallel to the screen through that point. Orbit before grabbing to change the direction of the pull.
 
-Motion is planar. The hinge rotates around Z and the carriage slides along X. Contact covers the declared round pin and rectangular carriage where their depths overlap. Other mesh pairs have no collision response. The visible coil follows the linear spring’s compression. Its wire stress and individual turns are outside this model.
+The lever rotates around Z and the carriage travels along X because of the joints in [lever.ts](../ts/examples/lever.ts). Remove a joint to free that body. A free body can move and turn in three dimensions. The solver discovers collisions between solids on different bodies, including the pin and the carriage. Lift the pin clear in Z and the parts can pass each other even when their top views overlap.
+
+Jolt tests convex pieces made from the extrusions, including the material around holes and slots. Curves are faceted, so check small clearances carefully. The solver applies contact, friction, restitution, joint limits, damping and the linear spring together. The visible coil follows its attachment points. Individual wire turns and stresses are outside this rigid-body model. See the [API reference](../DSL.md#interactive-contact) for units and contact records.
 
 **File → Enclosure** opens a separate recorded slide study. **Motion** calculates the slide’s reaction at the travel limit. The TypeScript study can pass the peak reaction into a static bar analysis.
 
@@ -30,7 +33,7 @@ The table outlines broader interaction types and measurements under consideratio
 | Pin in slot, cylindrical or ball joint | Allowed translations and rotations | Joint travel and play |
 | Spring, damper or bushing | Two anchors, rest state, stiffness and damping | Preload, displacement, dissipated energy |
 | Drive or external load | Force at a point, torque, gravity or a motor curve | Torque, speed, power and stall |
-| Contact | Selected body pairs, collision shapes and material pair properties | Clearance, normal impulse, slip and rebound |
+| Contact | Collision shapes from solids and material pair properties | Clearance, normal impulse, slip and rebound |
 | Transmission | Gear ratio, screw lead, rack pitch or cable length | Direction, mechanical advantage and backlash |
 | Trigger | Threshold, crossing direction, hysteresis and action | Event time and the state before and after |
 | Structural study | Loaded faces, supports, material and load history | Deflection, stress distribution and convergence |
@@ -39,8 +42,8 @@ Future motor studies should distinguish prescribed motion from a torque-limited 
 
 ### Implementation order
 
-1. **Coupled rigid bodies.** Represent each frame in body-local coordinates. Compute mass, centre of mass and inertia from material and geometry. Resolve multiple hinges, sliders and welds together, including closed loops. Report redundant and conflicting constraints by assembly path.
-2. **Contact and loads.** Use broad-phase bounds and detailed shape tests, with continuous checks for fast parts. Couple normal contact, material friction, restitution and spring forces into the same step. Distinguish joint travel limits from collisions. A limit alone should never report a hit on a nearby solid.
+1. **Constraint diagnostics.** Report redundant and conflicting constraints by assembly path and check closed loops for drift.
+2. **Contact and loads.** Report impulses, slip and joint reactions alongside the existing solid paths, points and normals. Check curved contacts under finer tessellation.
 3. **Interaction and evidence.** Add force arrows, joint limit overlays, clearance checks and an event timeline. Report both sides of an interaction, including equal and opposite impulses. For sharp impacts, compare impulse under timestep refinement before trusting a peak force.
 4. **Reusable mechanisms.** Compose motors, transmissions, cams, latches, linkages and actuators from the primitives. Keep measurement, export and scoring tools pluggable. A plugin that exchanges loads within a step needs an explicit solver interface beyond the current snapshot tools.
 5. **Multiphysics.** Couple pressure to the moving surface and feed the volume change back to the fluid. Couple thermal expansion and compliant contact only after each subsystem has its own balance and convergence checks.

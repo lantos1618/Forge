@@ -1,10 +1,11 @@
 import { Axis, Mate, b, createEngine, u, type Infer } from "../src/index.ts"
 
 // Edit the dimensions here, or use Forge's live dimensions in millimetres.
-// The pin below the blue arm is the only part that can push the slider.
+// Every solid collides. The joints restrict motion and the slide carries the spring.
 export const controls = b.inputs({
   gripReach: b.mm(90).range(77, 110),
   pinReach: b.mm(52).range(49, 55),
+  leverLift: b.mm(0).range(0, 12),
   clearance: b.mm(3).range(0, 36),
   stroke: b.mm(30).range(5, 35),
   pinRadius: b.mm(6).range(4, 8),
@@ -13,14 +14,16 @@ const returnRate = u.NPerM(220)
 const railDamping = u.NsPerM(2.7)
 const pivotDamping = u.NmsPerRad(0.0018)
 const angleLimits = [u.deg(-42), u.deg(6)] as const
-const pivot = [0, 0] as const
+const pivot = [0, 0, 0] as const
 const guideY = 47
 const sliderWidth = 25, sliderHeight = 25, sliderDepth = 13
 const springLength = 58, springRadius = 5
 const plateBottom = -16, plateLeft = -21, plateMargin = 17
 const plateDepth = 5, railWidth = 4, railHeight = 8
-const armWidth = 9, armDepth = 5, armBase = plateDepth + sliderDepth
-const pinBase = plateDepth + railHeight
+const runningClearance = 0.12
+const sliderBase = plateDepth + runningClearance
+const armWidth = 9, armDepth = 5
+const pinLength = sliderDepth + runningClearance - railHeight
 const pinBore = 3, gripRadius = 9, gripDepth = 12, seatWidth = 8
 const capRadius = 6, capDepth = 2, hubRadius = 8
 const plateCorner = 8, railCorner = 1
@@ -40,7 +43,8 @@ const gripMaterial = b.material({
   yieldStrength: u.MPa(10), friction: 0.8, restitution: 0.3, color: "#f47832",
 })
 
-export function model({ gripReach, pinReach, pinRadius, clearance }: Infer<typeof controls>) {
+export function model({ gripReach, pinReach, pinRadius, clearance, leverLift }: Infer<typeof controls>) {
+  const armBase = sliderBase + sliderDepth + runningClearance + leverLift
   const left = pinRadius + clearance
   const seatX = left + sliderWidth + springLength
   const width = seatX + seatWidth + plateMargin - plateLeft
@@ -51,20 +55,20 @@ export function model({ gripReach, pinReach, pinRadius, clearance }: Infer<typeo
   const seat = b.rect(seatWidth, sliderHeight).extrude(sliderDepth).material(steel)
     .at(seatX + seatWidth/2, guideY, plateDepth)
   const railSpan = seatX - left + seatWidth
-  const rails = b.rect(railSpan, railWidth).round(railCorner).grid(1, 2, 0, sliderHeight + railWidth)
+  const rails = b.rect(railSpan, railWidth).round(railCorner).grid(1, 2, 0, sliderHeight + railWidth + 2*runningClearance)
     .extrude(railHeight).material(steel).at(left + railSpan/2, guideY, plateDepth)
-  const axle = b.circle(pinBore).extrude(armBase + armDepth - plateDepth).material(steel).on(plateDepth)
+  const axle = b.circle(pinBore).extrude(armBase + armDepth + runningClearance - plateDepth).material(steel).on(plateDepth)
   const cap = b.circle(capRadius).extrude(capDepth).material(steel).on(axle.top)
   const frame = b.assembly({ plate, rails, seat, axle, cap })
 
   const arm = b.rect(armWidth, gripReach).at(0, gripReach/2)
-    .add(b.circle(hubRadius)).add(b.circle(armWidth/2).at(0, gripReach)).cut(b.circle(pinBore))
+    .add(b.circle(hubRadius)).add(b.circle(armWidth/2).at(0, gripReach)).cut(b.circle(pinBore + runningClearance))
     .extrude(armDepth).material(blue).on(armBase)
-  const pin = b.circle(pinRadius).extrude(armBase - pinBase).material(steel).at(0, pinReach, pinBase)
+  const pin = b.circle(pinRadius).extrude(pinLength).material(steel).at(0, pinReach, armBase - pinLength)
   const grip = b.circle(gripRadius).extrude(gripDepth).material(gripMaterial).at(0, gripReach, arm.top)
   const lever = b.assembly({ arm, pin, grip })
   const carriage = b.rect(sliderWidth, sliderHeight).extrude(sliderDepth)
-    .material(teal).at(left + sliderWidth/2, guideY, plateDepth)
+    .material(teal).at(left + sliderWidth/2, guideY, sliderBase)
 
   return b.assembly({ frame, carriage, lever }).resolve(p => [Mate.fix(p.frame)])
 }
@@ -72,15 +76,20 @@ export function model({ gripReach, pinReach, pinRadius, clearance }: Infer<typeo
 export default function createLever() {
   return createEngine({
     controls, model,
-    mechanism: ({ frame, lever, carriage }, { stroke }) => ({
-      hinge: b.joint.hinge(frame, lever, { pivot, limits: angleLimits, damping: pivotDamping }),
-      slide: b.joint.slide(frame, carriage, {
-        axis: Axis.X, limits: [0, stroke], damping: railDamping,
-        spring: { rate: returnRate, freeLength: u.mm(0) },
-      }),
-      contact: b.contact(lever.parts.pin, carriage),
-      seat: frame.parts.seat,
-      springRadius,
-    }),
+    mechanism: ({ frame, lever, carriage }, { stroke, pinRadius, clearance }) => {
+      const start = pinRadius + clearance + sliderWidth
+      const z = sliderBase + sliderDepth/2
+      return {
+        joints: {
+          pivot: b.joint.hinge(frame, lever, { pivot, axis: Axis.Z, limits: angleLimits, damping: pivotDamping }),
+          guide: b.joint.slide(frame, carriage, {
+            axis: Axis.X, limits: [0, stroke], damping: railDamping,
+            spring: { rate: returnRate, freeLength: u.mm(0) },
+          }),
+        },
+        coils: [{ a: carriage, b: frame, start: [start, guideY, z],
+          end: [start + springLength, guideY, z], radius: springRadius }],
+      }
+    },
   })
 }

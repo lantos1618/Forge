@@ -91,7 +91,7 @@ function evaluate<C extends Controls, M extends Model, S extends Studies<M>>(
     collect(model.parts, [])
     return result
   }
-  const mechanism = config.mechanism && createMechanism(model, config.mechanism(model.parts,settings), ir, scene, bodies)
+  const mechanism = config.mechanism && createMechanism(model, config.mechanism(model.parts,settings), ir)
   return { model, resolved, run, trace, solve, mesh, mechanism }
 }
 
