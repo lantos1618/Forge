@@ -31,10 +31,11 @@ The input requires an `id` (string or safe integer) and an `op`. Give each job a
 
 | Operation | Request options | Successful result |
 | --- | --- | --- |
-| `describe` or `schema` | | Control names, bounds and values, available operations, physics support, stress study names, tools and indexed parts with assembly paths. |
+| `describe` or `schema` | | Control names, bounds and values, available operations, `hasPhysics` for guided motion, `hasMechanism` for interactive contact, stress study names, tools and indexed parts with assembly paths. |
 | `resolve` | | Total `mass` in kg, geometric degrees of freedom, residual and named bodies. Each body has a mass in kg, translation in metres and a quaternion ordered w, x, y, z. |
 | `physics` | | Guided motion summary. Position is in metres, velocity in m/s, forces in N and times in s. |
 | `trace` | Optional `maxSamples`, integer 2–8192, default 2048 | Motion summary plus `samples`. Each sample includes `time`, position, velocity, spring and stop forces, and running peak reaction in SI units. |
+| `mechanism` | Required `actions` array | Simulated `duration` in seconds and `samples` of the hinge, carriage, spring and contact in SI units. |
 | `stress` | Required `study` name | Static stress summary including force in N, peak von Mises stress in Pa, maximum displacement in metres, safety factor, pass flag and solver diagnostics. The nodal field stays in the worker. |
 | `mesh` | Optional `solved` boolean | Scene with per-part `triangles` and `edges` as base64 Float32 buffers in world metres, packed xyz in native byte order. Triangles group three vertices and lines group two. `grams` is in g. |
 | `tool` | Required `tool` ID, zero-based `part` for part tools, optional `solved` boolean | `data` contains base64 file bytes or `message` contains text. Discover the extension and scope with `describe`. |
@@ -48,6 +49,28 @@ Each output line contains `{"id":…,"ok":true,"result":…}` or `{"id":…,"ok"
 Use `await engine.physics.trace(maxSamples)` in TypeScript or the `trace` operation above. Both run the native dynamics from the initial pose. Samples always include time zero and the final state. The stride in outer steps is `ceil(steps / (maxSamples - 1))`. The final interval can be shorter. A smaller budget skips intermediate observations, while drive checks and integration substeps still run at full frequency. The summary records the release time even if that tick falls between samples.
 
 The default enclosure returns 1,501 states at 1 ms intervals, including its drive release at 4 ms. Use `physics` for just the final summary and peak load during large sweeps.
+
+## Grab the lever
+
+Run `node agent.ts --model examples/lever.ts --jobs 2` from [ts](./). These two jobs apply the same pull. The second moves the carriage out of the pin's reach by changing the initial clearance.
+
+```jsonl
+{"id":"contact","op":"mechanism","actions":[{"grab":[0,90]},{"drag":[60,70]},{"ms":600},{"release":true},{"ms":300}]}
+{"id":"miss","op":"mechanism","values":{"clearance":36},"actions":[{"grab":[0,90]},{"drag":[60,70]},{"ms":600},{"release":true},{"ms":300}]}
+```
+
+Each job starts at rest. Send 1–128 actions with one key each.
+
+| Action | Effect |
+| --- | --- |
+| `{"grab":[x,y]}` | Attach the pointer to the lever at this world point. Both coordinates are in mm, from −1,000 to 1,000. The CLI trusts your point and skips viewport picking. |
+| `{"drag":[x,y]}` | Move the held pointer's target to this world point, in the same units and range. The native solver computes the resulting torque and contact. |
+| `{"ms":n}` | Advance by a positive integer number of milliseconds. A job must advance 1–10,000 ms in total. |
+| `{"release":true}` | Detach the pointer. Release before grabbing again. |
+
+Only `ms` advances the solver. Alternate `drag` and `ms` to follow a path. Samples include the initial state, every 5 ms within each time action and its exact endpoint. In the first job, compare the held state at `time: 0.6` with the released state at `time: 0.9`.
+
+Each sample reports `time` in seconds, `angle` in radians, `angularVelocity` in rad/s, `travel` and `gap` in metres, `velocity` in m/s, `springForce` and `contactForce` in N, and `contactTorque` and `grabTorque` in N·m. The spring force is signed along the slide. Contact force and both torques are averages over the preceding sample interval.
 
 ## Save binary output
 

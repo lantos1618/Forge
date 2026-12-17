@@ -55,6 +55,7 @@ int main() {
 | [assembly.hpp](include/cad/assembly.hpp) | Bodies, groups, geometric mates, fixed links and slide joints. |
 | [resolver.hpp](include/cad/resolver.hpp) | Rigid poses and point, plane, concentric and distance constraints. The local Levenberg–Marquardt solver reports remaining degrees of freedom. It commits poses only on convergence. |
 | [physics.hpp](include/cad/physics.hpp) | [Guided slide dynamics](docs/physics.md), gravity, friction, damping, springs and limit reactions. |
+| [mechanism.hpp](include/cad/mechanism.hpp) | Interactive XY motion with a Z hinge, a sliding body, unilateral pin contact, friction and a spring. The [motion guide](../docs/motion.md) describes the supported geometry. |
 | [fea.hpp](include/cad/fea.hpp) | [Linear static elasticity](docs/fea.md) for structured bars or caller-supplied Tet4 meshes with tagged loads. |
 | [optimize.hpp](include/cad/optimize.hpp) | Bounded Nelder–Mead with a caller-provided scalar objective and evaluation budget. |
 | [ffi.h](include/cad/ffi.h) | C handle lifecycle, binary scene import, body poses, slide stepping and axial stress results. |

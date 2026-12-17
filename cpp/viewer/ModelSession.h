@@ -5,6 +5,6 @@
 @interface ModelSession : NSObject
 - (instancetype)initWithModel:(NSString *)absolutePath receive:(void (^)(NSDictionary *))receive;
 - (void)update:(NSDictionary<NSString *, NSNumber *> *)patch reset:(BOOL)reset solved:(BOOL)solved;
-- (void)execute:(NSString *)tool part:(NSInteger)part sample:(NSInteger)sample completion:(void (^)(NSDictionary *))completion;
+- (void)execute:(NSString *)tool part:(NSInteger)part sample:(NSInteger)sample pose:(NSDictionary *)pose completion:(void (^)(NSDictionary *))completion;
 - (void)stop;
 @end

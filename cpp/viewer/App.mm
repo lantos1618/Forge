@@ -5,6 +5,8 @@
 #import "MotionBar.h"
 #import "Schema.h"
 #import "Viewport.h"
+#import "SourceEditor.h"
+#import "Interaction.h"
 #include <cmath>
 
 // The window only knows the worker schema. Every part, control and optional
@@ -12,14 +14,17 @@
 namespace ui {
 constexpr CGFloat width=1280, height=814, minWidth=920, minHeight=590;
 constexpr CGFloat sidebar=276, pad=18, header=68, footer=36, panel=40, inset=16;
-constexpr CGFloat parameterRow=54, titleRow=39, toolbarWidth=532, poseWidth=188;
+constexpr CGFloat parameterRow=54, titleRow=39, toolbarWidth=604, poseWidth=188, liveWidth=558;
 constexpr CGFloat fieldWidth=76, spacing=8, actionSize=28, radius=9;
 constexpr double precision=1000, unbounded=1e12;
 
 constexpr auto sideColor=0x1d222b, background=0x151921, widget=0x252b35;
 constexpr auto stroke=0x363d49, active=0x304865, accent=0x82c5ff;
 constexpr auto text=0xf0f3f7, muted=0xa5b2c4, resolved=0x64d8c2, error=0xffaa8f;
-NSString *const name=@"Forge", *const title=@"Forge   /   %@", *const demo=@"ts/examples/enclosure.ts";
+NSString *const name=@"Forge", *const title=@"Forge   /   %@", *const demo=@"ts/examples/lever.ts";
+NSString *const enclosure=@"ts/examples/enclosure.ts", *const leverTitle=@"Lever", *const enclosureTitle=@"Enclosure";
+NSString *const code=@"Code", *const editSource=@"Edit model source   ⌘E";
+NSString *const drag=@"Drag lever →", *const resetPose=@"Reset mechanism   R", *const mechanism=@"mechanism";
 NSString *const load=@"Resolving geometry…", *const opening=@"Open TypeScript model…", *const refresh=@"Reload from disk";
 NSString *const trust=@"Open a trusted TypeScript model. Forge executes this file with Node.js.";
 NSString *const ts=@"ts", *const reset=@"Reset dimensions", *const home=@"Fit visible parts   ⌘0";
@@ -136,6 +141,8 @@ NSString *readable(NSString *key) {
     NSMutableArray<NSTextField *> *_fields;
     NSView *_poseControls;
     MotionBar *_timeline;
+    Interaction *_interaction;
+    NSMutableSet<SourceEditor *> *_editors;
     NSButton *_edgeButton, *_gridButton;
 
 }
@@ -151,7 +158,16 @@ NSString *readable(NSString *key) {
     [add(name) addItemWithTitle:stop action:@selector(terminate:) keyEquivalent:quitKey];
     auto document=add(file);
     [document addItemWithTitle:opening action:@selector(openModel:) keyEquivalent:openKey].target=self;
+    [document addItemWithTitle:code action:@selector(editSource:) keyEquivalent:edgeKey].target=self;
     [document addItemWithTitle:refresh action:@selector(reload:) keyEquivalent:reloadKey].target=self;
+    [document addItem:NSMenuItem.separatorItem];
+    for (NSString *path in @[demo,enclosure]) {
+        auto example=[document addItemWithTitle:[path isEqual:demo]?leverTitle:enclosureTitle
+                                         action:@selector(example:) keyEquivalent:emptyString];
+        example.target=self;
+        example.representedObject=path;
+    }
+    [document addItem:NSMenuItem.separatorItem];
     [document addItemWithTitle:home action:@selector(fit:) keyEquivalent:zeroKey].target=self;
     [document addItemWithTitle:ui::close action:@selector(performClose:) keyEquivalent:closeKey];
     auto editMenu=add(edit);
@@ -166,6 +182,7 @@ NSString *readable(NSString *key) {
 - (void)applicationDidFinishLaunching:(NSNotification *)note {
     using namespace ui;
     [self installMenu];
+    _editors=[NSMutableSet set];
     auto mask=NSWindowStyleMaskTitled|NSWindowStyleMaskResizable|NSWindowStyleMaskMiniaturizable|NSWindowStyleMaskClosable;
     auto available=NSScreen.mainScreen.visibleFrame.size;
     auto frame=NSMakeRect(0,0,std::min(width,available.width*0.94),std::min(height,available.height*0.89));
@@ -226,7 +243,7 @@ NSString *readable(NSString *key) {
     }];
     NSArray<NSString *> *args=NSProcessInfo.processInfo.arguments;
     if (args.count>1 && ![args[1] hasPrefix:slash])
-        _modelPath=[NSURL fileURLWithPath:args[1]].standardizedURL.path;
+        _modelPath=[NSURL fileURLWithPath:args[1]].absoluteURL.standardizedURL.path;
     else
         _modelPath=[NSBundle.mainBundle.bundleURL.URLByDeletingLastPathComponent URLByAppendingPathComponent:demo].path;
     [self reload:nil];
@@ -252,6 +269,9 @@ NSString *readable(NSString *key) {
     _tools.imagePosition=NSImageRight;
     _tools.enabled=NO;
     highlight(_tools,YES);
+    auto editor=button(bar,nil,code,NSMakeRect(532,5,66,30),self,@selector(editSource:));
+    editor.toolTip=editSource;
+    highlight(editor,NO);
     highlight(_edgeButton,YES); highlight(_gridButton,YES);
     _poseControls=palette(canvas,poseWidth,NO);
     _poses=[NSMutableArray array];
@@ -262,6 +282,14 @@ NSString *readable(NSString *key) {
         [_poses addObject:item];
     }
     _poseControls.hidden=YES;
+    auto live=palette(canvas,liveWidth,NO);
+    live.hidden=YES;
+    label(live,drag,NSMakeRect(14,11,94,19),13,accent,NSFontWeightSemibold);
+    auto readout=label(live,emptyString,NSMakeRect(111,11,403,18),12,text);
+    readout.font=[NSFont monospacedDigitSystemFontOfSize:12 weight:NSFontWeightMedium];
+    readout.alignment=NSTextAlignmentCenter;
+    _interaction=[[Interaction alloc] initWithViewport:_view readout:readout];
+    button(live,resetIcon,resetPose,NSMakeRect(liveWidth-actionSize-7,6,actionSize,actionSize),_interaction,@selector(reset:));
     _timeline=[[MotionBar alloc] initInCanvas:canvas];
     __weak Workspace *owner=self;
     _timeline.design=^{ [owner changePose:nil]; };
@@ -285,7 +313,8 @@ NSString *readable(NSString *key) {
         e.modifierFlags & (NSEventModifierFlagCommand|NSEventModifierFlagControl|NSEventModifierFlagOption)) return NO;
     if ([_timeline handleKey:e]) return YES;
     auto k=e.charactersIgnoringModifiers.lowercaseString;
-    if (e.keyCode==53) { _view.selection=NSNotFound; [self refreshSelection]; }
+    if (e.keyCode==53) { [_view cancelGrab]; _view.selection=NSNotFound; [self refreshSelection]; }
+    else if ([k isEqual:reloadKey] && _interaction.active) [_interaction reset:nil];
     else if ([k isEqual:fitKey]) [_view fitSelection:YES];
     else if ([k isEqual:gridKey]) [self toggleGrid:nil];
     else if ([k isEqual:edgeKey]) [self toggleEdges:nil];
@@ -311,6 +340,35 @@ NSString *readable(NSString *key) {
     _solved=sender.tag!=0;
     [_session update:@{} reset:NO solved:_solved];
 }
+- (void)example:(NSMenuItem *)item {
+    _modelPath=[NSBundle.mainBundle.bundleURL.URLByDeletingLastPathComponent URLByAppendingPathComponent:item.representedObject].path;
+    [self reload:nil];
+}
+- (SourceEditor *)currentEditor {
+    for (SourceEditor *editor in _editors) if ([editor.path isEqual:_modelPath]) return editor;
+    return nil;
+}
+- (void)editorClosed:(NSNotification *)note {
+    [NSNotificationCenter.defaultCenter removeObserver:self name:NSWindowWillCloseNotification object:note.object];
+    for (SourceEditor *editor in _editors.allObjects)
+        if (editor.window==note.object) [_editors removeObject:editor];
+}
+- (void)editSource:(id)sender {
+    auto editor=[self currentEditor];
+    if (!editor) {
+        __weak Workspace *owner=self;
+        editor=[[SourceEditor alloc] initWithPath:_modelPath saved:^(NSString *path) {
+            Workspace *workspace=owner;
+            if (!workspace) return;
+            workspace->_modelPath=path;
+            [workspace reload:nil];
+        }];
+        [_editors addObject:editor];
+        [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(editorClosed:)
+                                                  name:NSWindowWillCloseNotification object:editor.window];
+    }
+    [editor showWindow:nil];
+}
 - (void)openModel:(id)sender {
     auto picker=[NSOpenPanel openPanel];
     picker.allowedContentTypes=@[[UTType typeWithFilenameExtension:ui::ts]];
@@ -323,6 +381,8 @@ NSString *readable(NSString *key) {
     }];
 }
 - (void)reload:(id)sender {
+    if (!_window.isVisible) [_window orderFront:nil];
+    [_interaction load:nil];
     [_session stop];
     [_timeline load:nil];
     _tools.enabled=NO;
@@ -354,6 +414,7 @@ NSString *readable(NSString *key) {
     if (scene[field::error]) {
         _solved=_scene[field::motion]!=nil;
         [self displayError:scene[field::error]];
+        [[self currentEditor] showModelError:scene[field::error]];
         [self syncControls];
         return;
     }
@@ -362,6 +423,8 @@ NSString *readable(NSString *key) {
     _scene=scene;
     _solved=scene[field::motion]!=nil;
     [_view load:scene fit:changed];
+    [_interaction load:scene[ui::mechanism]];
+    if (_first) [self orient:_cameras[static_cast<NSInteger>(_interaction.active?viewer::View::Top:viewer::View::Iso)]];
     if (changed) [self buildSidebar];
     _first=NO;
     _tools.enabled=[scene[field::tools] count]>0;
@@ -531,7 +594,7 @@ NSString *readable(NSString *key) {
         stem=[stem stringByReplacingOccurrencesOfString:@"/" withString:ui::partSeparator];
     }
     _status.stringValue=[NSString stringWithFormat:ui::preparing,item.title];
-    [_session execute:tool[field::toolID] part:index sample:_timeline.sampleIndex completion:^(NSDictionary *result) {
+    [_session execute:tool[field::toolID] part:index sample:_timeline.sampleIndex pose:_interaction.pose completion:^(NSDictionary *result) {
         [self refreshSelection];
         if (result[field::error]) { [self displayError:result[field::error]]; return; }
         if (result[field::message]) {
@@ -554,7 +617,15 @@ NSString *readable(NSString *key) {
         }];
     }];
 }
-- (void)applicationWillTerminate:(NSNotification *)notification { [_timeline pause]; [_session stop]; }
+- (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication *)sender {
+    for (SourceEditor *editor in _editors.allObjects) if (editor.isDirty) {
+        [editor showWindow:nil];
+        [editor.window performClose:nil];
+        if ([_editors containsObject:editor]) return NSTerminateCancel;
+    }
+    return NSTerminateNow;
+}
+- (void)applicationWillTerminate:(NSNotification *)notification { [_interaction load:nil]; [_timeline pause]; [_session stop]; }
 - (BOOL)applicationShouldTerminateAfterLastWindowClosed:(NSApplication *)sender { return YES; }
 @end
 

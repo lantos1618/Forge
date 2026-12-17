@@ -32,12 +32,16 @@ The test command builds the native addon and checks the TypeScript API. The exam
 
 ### Inspect the model on macOS
 
-Run `npm run view` with a Metal-capable Mac and the Xcode command line tools. This builds and opens **Forge.app** in the repository root. Keep it beside `ts/` and `cpp/`. Open another trusted model with ⌘O or reload the source with ⌘R. These files execute locally with Node permissions.
+Run `npm run view` with a Metal-capable Mac and the Xcode command line tools. This builds and opens **Forge.app** in the repository root. Keep it beside `ts/` and `cpp/`.
 
-- Expand **cover** in the assembly tree to inspect its plate and handle. The eye on a group controls its children. Change a dimension with its slider or enter a value in mm.
-- Drag to orbit, Shift-drag to pan and scroll to zoom. Use **F** to frame a selection, **⌘0** to fit all visible parts and **1–4** for preset views.
-- Choose **Motion** to solve the slide. The timeline opens at the final sample. Jump to the peak with the lightning bolt, step with ← and → or replay with Space. Try **0.01×** to see the first few milliseconds. Playback speed leaves the solver step unchanged.
-- **Tools** exports the whole assembly as a 3MF in its current pose, including hidden parts. Select one solid for a separate 3MF, a binary STL or a horizontal DXF/SVG section. Arrange the parts in a slicer for printing. The sections are contours for CAM, without tool compensation or machine commands.
+Forge opens the [lever](ts/examples/lever.ts). Press **2** for the top view and drag the orange grip to the right. The pin under the blue arm pushes the teal carriage into the spring. Release the mouse or press **Esc** to let the spring push back. Press **R** to reset. See [how contact works](docs/motion.md) for two experiments you can try.
+
+Choose **Code** (⌘E) to edit the open model. **Save As…** (⇧⌘S) creates a new `.ts` file in the same folder so relative imports work. **Save & Reload** (⌘S) writes your changes and runs the model. If you prefer an external editor, save there and press ⌘R in Forge. Open only trusted files with ⌘O. Models run with Node permissions.
+
+- Drag the background to orbit, Shift-drag to pan and scroll to zoom. Use **F** to frame a selection, **⌘0** to fit visible parts and **1–4** for preset views.
+- Choose **File → Enclosure** for the sliding cover study. Expand **cover** in the tree to inspect the plate and handle. Change a dimension with its slider or enter a value in mm.
+- Choose **Motion** to solve the enclosure slide. Jump to the peak with the lightning bolt, step with ← and → or replay with Space. Try **0.01×** to see the first few milliseconds. **File → Lever** returns to the interactive model.
+- **Tools** exports all CAD solids in their current pose as a 3MF, including hidden parts. The spring is a force element and its display coil is omitted. Select one solid for a separate 3MF, a binary STL or a horizontal DXF/SVG section. Arrange the parts in a slicer for printing. The sections are contours for CAM, without tool compensation or machine commands.
 
 ### Stream design studies
 
@@ -85,4 +89,4 @@ Explore [profile geometry](cpp/docs/geometry.md), [assembly constraints](cpp/inc
 
 ## Scope
 
-The engine supports extruded planar profiles, one grounded slide per motion study and linear static elasticity. The slide reacts to its configured limits. The separate specimen receives its peak load through a study, without a collision between the two meshes. See the [motion roadmap](docs/motion.md) for proposed interaction types. The [archived valve data](reference/README.md) comes from the retired simulator. Forge has no live gas solver.
+Forge supports extruded planar profiles, [planar pin contact](docs/motion.md) between a hinged assembly and a slider, recorded single-slide studies and linear static elasticity. The enclosure study transfers the slide’s peak limit reaction to a separate specimen. The [archived valve data](reference/README.md) comes from the retired simulator. Forge has no live gas solver.

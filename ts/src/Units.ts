@@ -14,6 +14,8 @@ export type Stiffness = Unit<"N/m">
 export type Damping = Unit<"Ns/m">
 export type Acceleration = Unit<"m/s²">
 export type Velocity = Unit<"m/s">
+export type Radians = Unit<"rad">
+export type RotaryDamping = Unit<"N·m·s/rad">
 export type Vec3<T extends number = number> = readonly [T, T, T]
 
 const MILLI = 1e-3
@@ -21,6 +23,7 @@ const MICRO = 1e-6
 const MEGA = 1e6
 const GIGA = 1e9
 const PA_PER_BAR = 1e5
+const RAD_PER_DEGREE = Math.PI / 180
 
 function quantity<Q extends number>(scale = 1) {
   return (value: Millimeters): Q => {
@@ -37,6 +40,7 @@ export const u = Object.freeze({
   Pa: quantity<Pascals>(), bar: quantity<Pascals>(PA_PER_BAR),
   MPa: quantity<Pascals>(MEGA), GPa: quantity<Pascals>(GIGA),
   N: quantity<Newtons>(), NPerM: quantity<Stiffness>(), NsPerM: quantity<Damping>(),
+  deg: quantity<Radians>(RAD_PER_DEGREE), rad: quantity<Radians>(), NmsPerRad: quantity<RotaryDamping>(),
   kgPerM3: quantity<Density>(), mPerS: quantity<Velocity>(), mPerS2: quantity<Acceleration>(),
 })
 

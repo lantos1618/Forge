@@ -15,7 +15,7 @@ NSString *const workerPath = @"ts/viewer.ts";
 NSString *const valuesKey = @"values", *const resetKey = @"reset", *const solvedKey = @"solved";
 NSString *const errorKey = @"error";
 NSString *const toolKey = @"tool", *const partKey = @"part";
-NSString *const timelineKey = @"timeline", *const sampleKey = @"sample";
+NSString *const timelineKey = @"timeline", *const sampleKey = @"sample", *const poseKey = @"pose";
 NSString *const waitForModel = @"Model is updating. Run the tool again once the update finishes.";
 NSString *const missingNode = @"Cannot locate Node. Rebuild the viewer to refresh its runtime path.";
 NSString *const invalidRequest = @"Model dimensions must be finite numbers.";
@@ -138,11 +138,12 @@ NSDictionary *failure(NSString *message) {
 
 // A tool always sees the last displayed snapshot. Never merge a file
 // operation with a pending dimension edit or drop a completed export.
-- (void)execute:(NSString *)tool part:(NSInteger)part sample:(NSInteger)sample completion:(void (^)(NSDictionary *))completion {
+- (void)execute:(NSString *)tool part:(NSInteger)part sample:(NSInteger)sample pose:(NSDictionary *)pose completion:(void (^)(NSDictionary *))completion {
     if (_busy || !_receive) { completion(failure(waitForModel)); return; }
     NSMutableDictionary *request = [@{toolKey: tool} mutableCopy];
     if (part != NSNotFound) request[partKey] = @(part);
     if (sample != NSNotFound) request[sampleKey] = @(sample);
+    if (pose) request[poseKey] = pose;
     [self send:request completion:completion];
 }
 

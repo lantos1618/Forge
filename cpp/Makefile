@@ -2,8 +2,8 @@ CXX ?= c++
 BUILD ?= build
 CXXFLAGS ?= -O3
 COMMON := -std=c++20 -Wall -Wextra -Wpedantic -fPIC -MMD -MP -Iinclude
-CORE := geom assembly resolver_lm physics_xpbd fea_tet4 optimize scene_ir ffi
-SUITES := geom assembly resolver physics fea optimize ffi
+CORE := geom assembly resolver_lm physics_xpbd mechanism fea_tet4 optimize scene_ir ffi
+SUITES := geom assembly resolver physics mechanism fea optimize ffi
 OBJECTS := $(addprefix $(BUILD)/,$(addsuffix .o,$(CORE)))
 TESTS := $(addprefix $(BUILD)/,$(addsuffix _test,$(SUITES)))
 REPLAY := tests/data/light-ram-0.19.0.csv
@@ -45,9 +45,9 @@ ifeq ($(shell uname),Darwin)
 APP := ../Forge.app
 CONTENTS := $(APP)/Contents
 NODE ?= $(shell command -v node)
-VIEWER_OBJECTS := $(addprefix $(BUILD)/viewer_,App.o Viewport.o ModelSession.o AssemblyTree.o MotionBar.o)
+VIEWER_OBJECTS := $(addprefix $(BUILD)/viewer_,App.o Viewport.o ModelSession.o AssemblyTree.o MotionBar.o SourceEditor.o Interaction.o)
 VIEWER_LIBS := -framework Cocoa -framework Metal -framework MetalKit -framework QuartzCore -framework UniformTypeIdentifiers
-VIEWER_FLAGS := -std=c++20 -Wall -Wextra -fobjc-arc -MMD -MP
+VIEWER_FLAGS := -std=c++20 -Wall -Wextra -fobjc-arc -MMD -MP -Iinclude
 
 .PHONY: viewer camera-test viewer-test
 viewer: addon $(BUILD)/Forge
@@ -60,7 +60,7 @@ viewer: addon $(BUILD)/Forge
 	codesign --force --sign - "$(APP)"
 $(BUILD)/viewer_%.o: viewer/%.mm | $(BUILD)
 	$(CXX) $(VIEWER_FLAGS) $(CXXFLAGS) -c $< -o $@
-$(BUILD)/Forge: $(VIEWER_OBJECTS)
+$(BUILD)/Forge: $(VIEWER_OBJECTS) $(BUILD)/libcad.a
 	$(CXX) $(VIEWER_FLAGS) $(CXXFLAGS) $^ $(VIEWER_LIBS) -o $@
 camera-test: $(BUILD)/camera_test
 	$(BUILD)/camera_test

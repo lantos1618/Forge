@@ -17,6 +17,27 @@ npm run bench
 
 `npm test` builds the native addon, type-checks the public API and runs both builder and integration tests. Use `npm run build` to rebuild just the addon after C++ changes.
 
+## Drive the lever
+
+On macOS, run `npm run view` and drag the orange grip to the right. Choose **Code** (⌘E) to edit [lever.ts](examples/lever.ts). Save with ⌘S to rebuild the model. To repeat a drag from TypeScript, use the same engine headlessly.
+
+```ts
+import createLever from "./examples/lever.ts"
+import { u } from "./src/index.ts"
+
+const engine = createLever()
+const mechanism = engine.mechanism!
+mechanism.grab([0, 90])
+mechanism.drag([60, 70])
+mechanism.step(u.ms(600))
+const held = mechanism.step(u.ms(30))
+console.log(held.travel / u.mm(1), held.springForce)
+mechanism.release()
+console.log(mechanism.step(u.ms(500)).travel / u.mm(1))
+```
+
+The inputs are world XY points in mm. The first output gives the held travel in mm and the signed spring force in N. The second gives travel after release. See [interactive contact](../DSL.md#interactive-contact) for supported shapes and units.
+
 ## A complete first study
 
 Save this as `ts/first.ts` and run `node first.ts` from this directory after building. The bar starts 8 mm wide and 8 mm deep. Halving its width halves the mass and doubles the axial stress.

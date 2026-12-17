@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.20)
 project(ForgeCAD LANGUAGES CXX)
 add_library(cad STATIC
-    src/geom.cpp src/assembly.cpp src/resolver_lm.cpp src/physics_xpbd.cpp
+    src/geom.cpp src/assembly.cpp src/resolver_lm.cpp src/physics_xpbd.cpp src/mechanism.cpp
     src/fea_tet4.cpp src/optimize.cpp src/scene_ir.cpp src/ffi.cpp)
 target_include_directories(cad PUBLIC include)
 target_compile_features(cad PUBLIC cxx_std_20)
@@ -11,7 +11,7 @@ target_link_libraries(benchmark PRIVATE cad)
 
 include(CTest)
 if(BUILD_TESTING)
-    foreach(suite geom assembly resolver physics fea optimize ffi)
+    foreach(suite geom assembly resolver physics mechanism fea optimize ffi)
         add_executable(${suite}_test tests/${suite}_test.cpp)
         target_link_libraries(${suite}_test PRIVATE cad)
         if(suite STREQUAL "physics")

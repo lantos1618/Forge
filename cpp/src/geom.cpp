@@ -111,7 +111,15 @@ void intersections(const Edge& a, const Edge& b, std::vector<double>& events) {
         const double len2 = dot2(u,u);
         const double t = dot2(offset,u)/len2;
         const double cross = cross2(offset,u);
-        const double gap2 = b.radius*b.radius - cross*cross/len2;
+        const double radius2 = b.radius*b.radius;
+        const double gap2 = radius2 - cross*cross/len2;
+        // Rounding a rectangle places the straight edges tangent to its
+        // corner arcs. Resolve tangency before sqrt magnifies ulp noise
+        // into a pair of distinct samples that collapse at Float32 precision.
+        if (std::abs(gap2) <= roundoff*radius2) {
+            if (unit(t)) events.push_back(a.a.x+u.x*t);
+            return;
+        }
         if (gap2 < 0) return;
         const double d = std::sqrt(gap2/len2);
         for (double s : {t-d,t+d}) if (unit(s)) events.push_back(a.a.x+u.x*s);
@@ -120,7 +128,8 @@ void intersections(const Edge& a, const Edge& b, std::vector<double>& events) {
         if (distance == 0 || distance > a.radius+b.radius || distance < std::abs(a.radius-b.radius)) return;
         const double along = (distance*distance + a.radius*a.radius - b.radius*b.radius)/(2*distance);
         const double base = a.a.x + along * offset.x/distance;
-        const double delta = std::sqrt(std::max(0.,a.radius*a.radius-along*along))*offset.y/distance;
+        const double height2 = a.radius*a.radius-along*along;
+        const double delta = height2<=roundoff*a.radius*a.radius ? 0. : std::sqrt(height2)*offset.y/distance;
         events.push_back(base-delta);
         events.push_back(base+delta);
     }

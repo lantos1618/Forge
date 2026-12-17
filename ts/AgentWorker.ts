@@ -1,10 +1,11 @@
 import { parentPort, workerData } from "node:worker_threads"
 import type { createEngine } from "./src/index.ts"
+import { runMechanism } from "./src/AgentMechanism.ts"
 import { session } from "./viewer.ts"
 
 const OP = {
   describe: "describe", schema: "schema", resolve: "resolve", physics: "physics",
-  trace: "trace", stress: "stress", mesh: "mesh", tool: "tool",
+  trace: "trace", mechanism: "mechanism", stress: "stress", mesh: "mesh", tool: "tool",
 } as const
 const BAD_MODEL = "Export a default function returning createEngine(...)"
 const BAD_ID = "Expected a string or safe integer id"
@@ -29,6 +30,7 @@ type Job = {
   part?: number
   solved?: boolean
   maxSamples?: number
+  actions?: unknown
 }
 
 // The trusted module loads once per worker. Each request gets a fresh engine
@@ -37,7 +39,7 @@ const model = await import(workerData)
 if (typeof model.default !== "function") throw new TypeError(BAD_MODEL)
 parentPort!.postMessage(READY)
 
-async function execute({ op, values = {}, study, tool, part, solved, maxSamples }: Job) {
+async function execute({ op, values = {}, study, tool, part, solved, maxSamples, actions }: Job) {
   if (!values || typeof values !== "object" || Array.isArray(values)) throw new Error(BAD_INPUT)
   if (solved !== undefined && typeof solved !== "boolean") throw new Error(BAD_POSE)
   const engine: ReturnType<typeof createEngine> = await model.default()
@@ -54,6 +56,8 @@ async function execute({ op, values = {}, study, tool, part, solved, maxSamples 
       return engine.physics.run()
     case OP.trace:
       return engine.physics.trace(maxSamples)
+    case OP.mechanism:
+      return runMechanism(engine.mechanism, actions)
     case OP.stress: {
       if (typeof study !== "string" || !Object.hasOwn(engine.stress, study)) throw new Error(BAD_STUDY)
       const { field, ...summary } = await engine.stress[study].solve()
@@ -72,9 +76,17 @@ async function execute({ op, values = {}, study, tool, part, solved, maxSamples 
       const scene = await update({ solved }, op === OP.mesh)
       if (!("parts" in scene)) throw new Error(BAD_SCENE)
       if (op === OP.mesh) return { ...scene, encoding: ENCODING, coordinates: COORDINATES }
+      const hasMechanism = !!scene.mechanism
+      const studies = Object.keys(engine.stress)
+      const operations = Object.values(OP).filter(name => {
+        if (name === OP.mechanism) return hasMechanism
+        if (name === OP.physics || name === OP.trace) return scene.hasPhysics
+        if (name === OP.stress) return studies.length > 0
+        return true
+      })
       return {
-        operations: Object.values(OP), controls: scene.controls, hasPhysics: scene.hasPhysics,
-        studies: Object.keys(engine.stress), tools: scene.tools,
+        operations, controls: scene.controls, hasPhysics: scene.hasPhysics, hasMechanism,
+        studies, tools: scene.tools,
         parts: scene.parts.map(({ path, color, grams }, index) => ({ index, path, color, grams })),
       }
     }

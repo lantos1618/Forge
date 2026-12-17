@@ -5,6 +5,11 @@ struct Camera {
     float4x4 clip;
     float4x4 world;
     float4 viewport; // logical width, height, grid spacing, ground Z
+    float4x4 model;
+};
+struct Coil {
+    float4 startRadius, endWire;
+    uint4 detail; // lengthwise rings, wire sides, turns, shadow flag
 };
 struct Vertex { float4 position [[position]]; float3 color; };
 struct Plane { float4 position [[position]]; float2 ndc; };
@@ -15,6 +20,16 @@ constant float3 light = {-0.34, -0.5, 0.8};
 constant float minElevation = 0.025;
 constant float majorInterval = 5.0;
 constant float edgeBias = 0.000012;
+constant float shadowReach = 0.45;
+constant float3 shadowTint = {0.78,0.81,0.85};
+constant float3 brass = {0.97,0.68,0.21};
+constant float wireAmbient = 0.49;
+constant float wireDiffuse = 0.57;
+constant float wireShine = 0.65;
+constant float wireGloss = 26;
+constant float turnRadians = 6.28318530718;
+constant uint ringTriangle[] = {0,1,1,0,1,0};
+constant uint sideTriangle[] = {0,0,1,0,1,1};
 constant float2 corners[] = {{0,-1},{1,-1},{0,1},{0,1},{1,-1},{1,1}};
 
 vertex Plane background(uint id [[vertex_id]]) {
@@ -43,23 +58,62 @@ fragment float4 paper(Plane in [[stage_in]], constant Camera &cam [[buffer(0)]])
 vertex Vertex surface(uint id [[vertex_id]], const device float3 *points [[buffer(0)]],
                       constant Camera &cam [[buffer(1)]], constant float4 &paint [[buffer(2)]]) {
     uint i = id - id % 3;
-    float3 n = normalize(cross(points[i+1] - points[i], points[i+2] - points[i]));
+    float3 localNormal = cross(points[i+1] - points[i], points[i+2] - points[i]);
+    float3 n = normalize((cam.model * float4(localNormal, 0)).xyz);
     float3 eye = -normalize(cam.world[2].xyz);
     float3 halfVector = normalize(light + eye);
     float diffuse = 0.64 + 0.45 * saturate(dot(n, light)) + 0.07 * n.z;
     float3 specular = 0.18 * pow(saturate(dot(n,halfVector)), 30.0);
     float rim = 0.06 * pow(1.0 - saturate(dot(n, eye)), 3.0);
     float3 tint = mix(paint.rgb, float3(0.19,0.62,0.98), paint.a);
-    return {cam.clip * float4(points[id], 1), tint * diffuse + specular + rim};
+    return {cam.clip * (cam.model * float4(points[id], 1)), tint * diffuse + specular + rim};
+}
+
+Vertex onGround(float3 p, constant Camera &cam) {
+    float height = p.z - cam.viewport.w;
+    p.xy -= light.xy * height * shadowReach;
+    p.z = cam.viewport.w;
+    return {cam.clip * float4(p, 1), shadowTint};
 }
 
 vertex Vertex shadow(uint id [[vertex_id]], const device float3 *points [[buffer(0)]],
                      constant Camera &cam [[buffer(1)]]) {
-    float3 p = points[id];
-    float height = p.z - cam.viewport.w;
-    p.xy -= light.xy * height * 0.45;
-    p.z = cam.viewport.w;
-    return {cam.clip * float4(p, 1), float3(0.78,0.81,0.85)};
+    return onGround((cam.model * float4(points[id],1)).xyz,cam);
+}
+
+// Sweep a round wire around the line between the two solver anchors. The
+// end turns stay nearly closed. The pitch of the active turns takes up the
+// change in span. Only the start anchor changes between solver updates.
+vertex Vertex coil(uint id [[vertex_id]], constant Coil &wire [[buffer(0)]],
+                   constant Camera &cam [[buffer(1)]]) {
+    const uint rings=wire.detail.x, sides=wire.detail.y;
+    const float turns=float(wire.detail.z);
+    const float radius=wire.startRadius.w, gauge=wire.endWire.w;
+    const uint quad=id/6;
+    const bool cap=quad>=rings*sides;
+    const bool last=cap && id%6>=3;
+    const uint ring=cap ? (last?rings:0) : (quad/sides + ringTriangle[id%6]);
+    const uint side=(quad%sides + (cap ? uint(id%3==2) : sideTriangle[id%6]))%sides;
+    const float t=float(ring)*turns/float(rings);
+    const float angle=turnRadians*t;
+    const float phi=turnRadians*float(side)/float(sides);
+    const float endPitch=2*gauge;
+    const float span=wire.endWire.x-wire.startRadius.x;
+    const float pitch=(span-2*gauge-2*endPitch)/(turns-2);
+    const float activeTurns=clamp(t-1,0.f,turns-2);
+    const float advance=gauge+(t-activeTurns)*endPitch+activeTurns*pitch;
+    const float3 radial=float3(0,cos(angle),sin(angle));
+    const float localPitch=(t<1 || t>turns-1) ? endPitch : pitch;
+    const float3 tangent=normalize(float3(localPitch, -radial.z*turnRadians*radius, radial.y*turnRadians*radius));
+    const float3 normal=radial*cos(phi)+cross(tangent,radial)*sin(phi);
+    const float3 center=wire.startRadius.xyz+float3(advance,0,0)+radius*radial;
+    const float3 p=cap && id%3==0 ? center : center + normal*gauge;
+    if (wire.detail.w) return onGround(p,cam);
+    const float3 n=cap ? (last?tangent:-tangent) : normal;
+    const float3 eye=-normalize(cam.world[2].xyz);
+    const float shine=wireShine*pow(saturate(dot(n,normalize(light+eye))),wireGloss);
+    const float3 tint=brass*(wireAmbient+wireDiffuse*saturate(dot(n,light)))+shine;
+    return {cam.clip*float4(p,1),tint};
 }
 
 // Expand a feature edge to a screen-space strip so its weight stays
@@ -67,8 +121,8 @@ vertex Vertex shadow(uint id [[vertex_id]], const device float3 *points [[buffer
 vertex Vertex outline(uint id [[vertex_id]], const device float3 *points [[buffer(0)]],
                       constant Camera &cam [[buffer(1)]], constant float4 &paint [[buffer(2)]]) {
     uint pair = (id / 6) * 2;
-    float4 a = cam.clip * float4(points[pair], 1);
-    float4 b = cam.clip * float4(points[pair+1], 1);
+    float4 a = cam.clip * (cam.model * float4(points[pair], 1));
+    float4 b = cam.clip * (cam.model * float4(points[pair+1], 1));
     float2 d = (b.xy - a.xy) * cam.viewport.xy;
     float2 side = float2(-d.y,d.x) / max(length(d), 1e-5);
     float2 corner = corners[id % 6];

@@ -2,6 +2,7 @@
 #include <napi.h>
 #include "cad/ffi.h"
 #include "cad/optimize.hpp"
+#include "mechanism_config.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -21,8 +22,14 @@ constexpr auto position = "position", velocity = "velocity", spring = "springFor
 constexpr auto stop = "stopForce", peak = "peakReactionForce";
 constexpr auto safety = "safetyFactor", vm = "maxVonMises", displacement = "maxDisplacement";
 constexpr auto nodes = "nodes", elements = "elements", iterations = "iterations", field = "field";
+constexpr auto planar = "planar", low = "low", high = "high", moment = "moment";
+constexpr auto mechanism = "Mechanism", grab = "grab", drag = "drag", release = "release";
+constexpr auto reset = "reset", state = "state", angle = "angle", omega = "angularVelocity";
+constexpr auto travel = "travel", contact = "contactForce", torque = "contactTorque";
+constexpr auto gap = "gap", grabTorque = "grabTorque";
 }
 constexpr auto invalidIR = "Expected a CAD scene encoded as Uint8Array";
+constexpr auto invalidConfig = "Expected a resolved mechanism configuration";
 constexpr auto invalidField = "Missing native stress field";
 constexpr auto invalidNumber = "Expected a finite number";
 constexpr auto invalidIndex = "Expected a nonnegative integer within native range";
@@ -104,6 +111,15 @@ class Scene : public ObjectWrap<Scene> {
         out.Set(key::edges, coordinates(info.Env(), data.edges, data.edge_floats));
         return out;
     }
+    Napi::Value planar(const CallbackInfo& info) {
+        CadPlanar data{};
+        check(cad_planar(handle,indexOf(info[0]),indexOf(info[1]),scalar(info[2]),scalar(info[3]),&data));
+        auto out = Object::New(info.Env());
+        out.Set(key::low,numbers(info.Env(), data.low));
+        out.Set(key::high,numbers(info.Env(), data.high));
+        out.Set(key::moment,data.moment_kg_m2);
+        return out;
+    }
     Napi::Value begin(const CallbackInfo& info) {
         CadSlide state{};
         check(cad_slide_begin(handle,indexOf(info[0]),&state));
@@ -156,8 +172,49 @@ public:
         return DefineClass(env,key::scene,{
             InstanceMethod(key::resolve,&Scene::resolve), InstanceMethod(key::body,&Scene::body),
             InstanceMethod(key::mesh,&Scene::mesh),
+            InstanceMethod(key::planar,&Scene::planar),
             InstanceMethod(key::begin,&Scene::begin), InstanceMethod(key::step,&Scene::step),
             InstanceMethod(key::stress,&Scene::stress),
+        });
+    }
+};
+
+class Mechanism : public ObjectWrap<Mechanism> {
+    cad::mechanism::System system;
+    static cad::mechanism::Config parse(const CallbackInfo& info) {
+        if (!info[0].IsObject()) throw std::invalid_argument(invalidConfig);
+        const auto params = info[0].As<Object>();
+        return cad::mechanism::readConfig([&](const char* name){ return scalar(params.Get(name)); });
+    }
+    void grab(const CallbackInfo& info) { system.grab({scalar(info[0]),scalar(info[1])}); }
+    void drag(const CallbackInfo& info) { system.drag({scalar(info[0]),scalar(info[1])}); }
+    void release(const CallbackInfo&) { system.release(); }
+    void reset(const CallbackInfo&) { system.reset(); }
+    Napi::Value step(const CallbackInfo& info) {
+        system.step(scalar(info[0]));
+        return state(info);
+    }
+    Napi::Value state(const CallbackInfo& info) {
+        const auto s = system.state();
+        auto result = Object::New(info.Env());
+        result.Set(key::angle,s.angle);
+        result.Set(key::omega,s.angularVelocity);
+        result.Set(key::travel,s.travel);
+        result.Set(key::velocity,s.velocity);
+        result.Set(key::spring,s.springForce);
+        result.Set(key::contact,s.contactForce);
+        result.Set(key::torque,s.contactTorque);
+        result.Set(key::gap,s.gap);
+        result.Set(key::grabTorque,s.grabTorque);
+        return result;
+    }
+public:
+    explicit Mechanism(const CallbackInfo& info) : ObjectWrap<Mechanism>(info), system(parse(info)) {}
+    static Function create(Napi::Env env) {
+        return DefineClass(env,key::mechanism,{
+            InstanceMethod(key::grab,&Mechanism::grab), InstanceMethod(key::drag,&Mechanism::drag),
+            InstanceMethod(key::release,&Mechanism::release), InstanceMethod(key::reset,&Mechanism::reset),
+            InstanceMethod(key::step,&Mechanism::step), InstanceMethod(key::state,&Mechanism::state),
         });
     }
 };
@@ -175,6 +232,7 @@ Value optimize(const CallbackInfo& info) {
 }
 Object init(Env env, Object exports) {
     exports.Set(key::scene,Scene::create(env));
+    exports.Set(key::mechanism,Mechanism::create(env));
     exports.Set(key::optimize,Function::New(env,optimize));
     return exports;
 }

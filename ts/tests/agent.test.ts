@@ -10,6 +10,10 @@ import { fileURLToPath } from "node:url"
 
 const CLI = fileURLToPath(new URL("../agent.ts", import.meta.url))
 const MODEL = new URL("../examples/enclosure.ts", import.meta.url)
+const LEVER = fileURLToPath(new URL("../examples/lever.ts", import.meta.url))
+const GRAB = { grab: [0, 90] }, DRAG = { drag: [60, 70] }, RELEASE = { release: true }
+const HOLD_MS = 600, RETURN_MS = 300, SAMPLE_MS = 5, CONTACT_TOLERANCE = 1e-8
+const CYCLE = [GRAB, DRAG, { ms: HOLD_MS }, RELEASE, { ms: RETURN_MS }]
 const DEADLINE = { timeout: 15_000 }
 const EOL = "\n"
 const OVERSIZED = 65_537
@@ -50,8 +54,9 @@ test("agent streams before EOF, resets inputs and recovers from invalid and over
   send({ id: 1, op: "resolve", values: { width: 999 } })
   send({ id: 2, op: "stress", study: "constructor" })
   send({ id: 3, op: "unknown" })
+  send({ id: "absent", op: "mechanism", actions: CYCLE })
   input.end(JSON.stringify({ id: 4, op: "resolve" }))
-  for (const expected of [null, null, 1, 2, 3]) {
+  for (const expected of [null, null, 1, 2, 3, "absent"]) {
     const row = await next()
     assert.equal(row.id, expected)
     assert.equal(row.ok, false)
@@ -81,6 +86,8 @@ test("two native workers handle studies, packed meshes and plugin bytes", DEADLI
   await finish()
   const [description, motion, stress, mesh, output, trace] = results
   assert.ok(description.operations.includes("trace"))
+  assert.equal(description.hasMechanism, false)
+  assert.ok(!description.operations.includes("mechanism"))
   const { samples, ...traced } = trace
   assert.deepEqual(traced, motion)
   assert.equal(samples.length, 2)
@@ -95,6 +102,66 @@ test("two native workers handle studies, packed meshes and plugin bytes", DEADLI
   const count = triangles.length / (9 * Float32Array.BYTES_PER_ELEMENT)
   assert.ok(count > 0)
   assert.equal(Buffer.from(output.data, "base64").length, FIRST_FACET + FACET_BYTES*count)
+})
+
+test("agent samples native lever contact and spring return, independently for each design", DEADLINE, async t => {
+  const { send, next, finish, input } = start(t, "--model", LEVER, "--jobs", "1")
+  send({ id: 1, op: "describe" })
+  send({ id: 2, op: "mechanism", actions: CYCLE })
+  send({ id: 3, op: "mechanism", actions: CYCLE, values: { clearance: 36 } })
+  input.end()
+  const description = (await next()).result
+  assert.equal(description.hasMechanism, true)
+  assert.ok(description.operations.includes("mechanism"))
+  assert.ok(!description.operations.includes("trace"))
+  const run = await next()
+  assert.ok(run.ok, run.error)
+  const { duration, samples } = run.result
+  assert.equal(samples.length, 1 + (HOLD_MS + RETURN_MS)/SAMPLE_MS)
+  assert.equal(samples[0].time, 0)
+  assert.ok(samples[0].gap > 0)
+  const held = samples[HOLD_MS/SAMPLE_MS]
+  assert.equal(held.time, HOLD_MS/1_000)
+  assert.ok(held.angle < 0 && held.travel > 0)
+  assert.ok(Math.abs(held.gap) < CONTACT_TOLERANCE)
+  assert.ok(held.contactForce > 0 && held.springForce < 0)
+  assert.ok(held.contactTorque > 0 && held.grabTorque < 0)
+  assert.equal(duration, (HOLD_MS + RETURN_MS)/1_000)
+  assert.equal(samples.at(-1).time, duration)
+  assert.equal(samples.at(-1).travel, 0)
+  assert.equal(samples.at(-1).grabTorque, 0)
+  const missed = await next()
+  assert.ok(missed.ok, missed.error)
+  for (const sample of missed.result.samples) {
+    assert.equal(sample.contactForce, 0)
+    assert.equal(sample.travel, 0)
+  }
+  await finish()
+})
+
+test("agent rejects malformed or excessive gestures and preserves the next request", DEADLINE, async t => {
+  const { send, next, finish, input } = start(t, "--model", LEVER, "--jobs", "1")
+  const wait = { ms: 1 }
+  const invalid = [
+    undefined, {}, [], [null], [GRAB], [DRAG, wait], [RELEASE, wait], [GRAB, GRAB, wait],
+    [GRAB, { release: false }, wait], [{ grab: [0] }, wait], [{ grab: [0, "90"] }, wait],
+    [GRAB, { drag: [1_001, 0] }, wait], [GRAB, { ms: 1, release: true }], [{ step: 1 }, wait],
+    [{ ms: -1 }], [{ ms: 0 }], [{ ms: 0.5 }], [wait, { ms: 10_000 }], Array(129).fill(wait),
+  ]
+  invalid.forEach((actions, id) => send({ id, op: "mechanism", actions }))
+  send({ id: "ready", op: "mechanism", actions: [{ ms: 7 }] })
+  input.end()
+  for (const id of invalid.keys()) {
+    const row = await next()
+    assert.equal(row.id, id)
+    assert.equal(row.ok, false)
+    assert.ok(row.error)
+  }
+  const ready = await next()
+  assert.ok(ready.ok, ready.error)
+  assert.deepEqual(ready.result.samples.map(({time}: {time: number}) => time), [0, 0.005, 0.007])
+  assert.equal(ready.result.samples.at(-1).angle, 0)
+  await finish()
 })
 
 test("a blocked plugin cannot hold back a different worker's reply", DEADLINE, async t => {

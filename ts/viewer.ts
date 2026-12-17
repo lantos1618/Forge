@@ -4,12 +4,13 @@ import { createInterface } from "node:readline"
 import { pathToFileURL } from "node:url"
 import { registry, type Plugin } from "./src/Plugins.ts"
 import { builtins } from "./plugins/index.ts"
-import type { Body, Controls, JointMap, MeshPart, Node3D, Parts, SampledTrace, Trace, Vec3 } from "./src/index.ts"
+import type { Body, Controls, JointMap, Mechanism, MeshPart, Node3D, Parts, SampledTrace, Trace, Vec3 } from "./src/index.ts"
 
 const MISSING_MODEL = "Export a default function returning createEngine(...)"
 const MISSING_SLIDE = "Cannot locate the slide in the resolved assembly"
 const BAD_PARAMETERS = "Expected an object of dimensions in millimetres"
 const BAD_SAMPLE = "Select a sample in the current motion study"
+const BAD_POSE = "Expected a finite angle and travel within the mechanism limits"
 const FIXED = "fixed"
 const SLIDE = "slide"
 const ENCODING = "base64"
@@ -27,6 +28,7 @@ interface ModelEngine {
   readonly settings: Dimensions
   readonly joints: JointMap
   readonly hasPhysics: boolean
+  readonly mechanism?: Mechanism
   readonly physics: { run(): Promise<Trace>; trace(): Promise<SampledTrace> }
   resolve(): { parts: Parts; bodies: Readonly<Record<string, Body>>; mass: number }
   set(values: Dimensions): void
@@ -35,6 +37,29 @@ interface ModelEngine {
 type Request = {
   values?: Dimensions; solved?: boolean; reset?: boolean; timeline?: boolean
   tool?: string; part?: number; sample?: number
+  pose?: { angle: number; travel: number }
+}
+
+function applyPose(parts: MeshPart[], mechanism: Mechanism | undefined, {angle, travel}: NonNullable<Request["pose"]>) {
+  if (!mechanism || !Number.isFinite(angle) || !Number.isFinite(travel)) throw new Error(BAD_POSE)
+  const { lever, carriage, parameters: p } = mechanism.description
+  if (angle < p.minAngle || angle > p.maxAngle || travel < p.minTravel || travel > p.maxTravel)
+    throw new RangeError(BAD_POSE)
+  const cos = Math.cos(angle), sin = Math.sin(angle)
+  for (const part of parts) {
+    const body = part.path[0]
+    if (body !== carriage && body !== lever) continue
+    for (const buffer of [part.triangles, part.edges]) {
+      for (let i = 0; i < buffer.length; i += XYZ) {
+        if (body === carriage) buffer[i] += travel
+        else {
+          const x = buffer[i] - p.pivotX, y = buffer[i+1] - p.pivotY
+          buffer[i] = p.pivotX + cos*x - sin*y
+          buffer[i+1] = p.pivotY + sin*x + cos*y
+        }
+      }
+    }
+  }
 }
 
 function packed(array: Float32Array) {
@@ -81,7 +106,7 @@ export function session(engine: ModelEngine, plugins: readonly Plugin[] = []) {
   const defaults = engine.settings
   const tools = registry([...builtins, ...plugins])
   let pose: Awaited<ReturnType<typeof solution>> | undefined
-  return async ({ values = {}, reset, solved, tool, part, timeline, sample }: Request, includeGeometry = true) => {
+  return async ({ values = {}, reset, solved, tool, part, timeline, sample, pose: live }: Request, includeGeometry = true) => {
     if (tool !== undefined) {
       // Mesh snapshots are caller-owned. Apply the same world displacement as
       // the viewport. A headless job can request this pose directly without
@@ -94,6 +119,7 @@ export function session(engine: ModelEngine, plugins: readonly Plugin[] = []) {
         offset = motion.axis.map(v => v * frame.mm)
       }
       const parts = engine.mesh()
+      if (live) applyPose(parts, engine.mechanism, live)
       if (motion && offset) for (const solid of parts) {
         if (!motion.names.includes(solid.path[0])) continue
         for (const buffer of [solid.triangles, solid.edges]) {
@@ -115,7 +141,8 @@ export function session(engine: ModelEngine, plugins: readonly Plugin[] = []) {
         ...(includeGeometry ? { triangles: packed(triangles), edges: packed(edges) } : {}),
       }))
       pose = motion
-      return { controls, parts, grams: mass * TO_G, hasPhysics: engine.hasPhysics, motion, tools: tools.describe }
+      return { controls, parts, grams: mass * TO_G, hasPhysics: engine.hasPhysics, motion,
+        mechanism: engine.mechanism?.description, tools: tools.describe }
     } catch (error) {
       engine.set(previous)
       throw error

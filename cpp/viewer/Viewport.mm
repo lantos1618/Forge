@@ -5,8 +5,10 @@
 #include <vector>
 
 namespace {
+using V2 = simd_float2;
 using V3 = simd_float3;
 using V4 = simd_float4;
+using Matrix = simd_float4x4;
 constexpr float infinity = std::numeric_limits<float>::infinity();
 constexpr float mmPerMetre = 1000;
 constexpr float gridPoints = 40, dragThreshold = 3, zoomRate = 0.14;
@@ -14,11 +16,23 @@ constexpr float edgeWidth = 1.05f, highlightWidth = 1.6f;
 constexpr int samples = 4, verticesPerLine = 6, triangleSize = 3;
 constexpr float packScale = 255;
 constexpr float selectionTint = 0.75;
+constexpr float minimumPlaneCosine = 0.05f;
+constexpr unsigned coilTurns = 10, ringsPerTurn = 36, tubeSides = 16;
+constexpr unsigned coilRings = coilTurns * ringsPerTurn;
+constexpr unsigned tubeVertices = (coilRings + 1) * tubeSides * 6; // strip quads + two cap fans
+constexpr float wireFraction = 0.15f, pitchClearance = 2.1f, middleDepth = 0.5f;
+constexpr NSUInteger pointComponents = 3, planarComponents = 2;
+enum class Mount { Fixed, Slider, Lever };
+enum class Pass { Shadow, Surface, Outline };
 constexpr V4 linePaint = {0.19,0.245,0.318,edgeWidth}, activePaint = {0.025,0.32,0.8,highlightWidth};
 NSString *const shaderName = @"Viewport", *const shaderType = @"metal", *const errorDomain = @"Forge";
 NSString *const missingDevice = @"This computer has no Metal device available.";
 NSString *const background = @"background", *const paper = @"paper", *const colorize = @"colorize";
 NSString *const surface = @"surface", *const outlineFn = @"outline", *const shadowFn = @"shadow";
+NSString *const coilFn = @"coil", *const mechanismKey = @"mechanism";
+NSString *const leverKey = @"lever", *const carriageKey = @"carriage", *const pivotKey = @"pivot";
+NSString *const startKey = @"springStart", *const endKey = @"springEnd";
+NSString *const radiusKey = @"springRadius", *const travelKey = @"maxTravel";
 NSString *const scaleFormat = @"%g mm";
 NSArray<NSString *> *const axisLabels = @[@"X", @"Y", @"Z"];
 
@@ -31,18 +45,70 @@ struct Part {
     id<MTLBuffer> faces, edges;
     Bounds bounds;
     V4 paint;
-    bool hidden = false, moving = false;
-    V3 offset(V3 slide) const { return moving ? slide : V3{}; }
+    bool hidden = false;
+    Mount mount = Mount::Fixed;
 };
-struct Uniforms { simd_float4x4 clip, world; V4 viewport; };
+struct Uniforms { Matrix clip, world; V4 viewport; Matrix model; };
+struct Coil { V4 startRadius, endWire; simd_uint4 detail; };
+struct Hit { NSInteger index = NSNotFound; float depth = infinity; };
 
-// Keep every mesh in its design pose. Apply T before projection and T^-1
-// after unprojection. The shadow shader expects ground Z in mesh coordinates.
-Uniforms translated(Uniforms u, V3 slide) {
-    u.clip.columns[3] = simd_mul(u.clip,simd_make_float4(slide,1));
-    u.world.columns[3] -= simd_make_float4(slide,0);
-    u.viewport.w -= slide.z;
-    return u;
+// All render and picking paths share the same rigid transforms. The model
+// buffers remain unchanged while the solver advances.
+Matrix hinge(V2 pivot, float angle) {
+    const float c=std::cos(angle), s=std::sin(angle);
+    Matrix result=matrix_identity_float4x4;
+    result.columns[0]={c,s,0,0};
+    result.columns[1]={-s,c,0,0};
+    result.columns[3]={pivot.x*(1-c)+pivot.y*s,pivot.y*(1-c)-pivot.x*s,0,1};
+    return result;
+}
+V3 transform(Matrix t, V3 point) {
+    return simd_mul(t,simd_make_float4(point,1)).xyz;
+}
+struct Poses {
+    Matrix lever = matrix_identity_float4x4;
+    Matrix slider = matrix_identity_float4x4;
+    Matrix model(Mount mount) const {
+        if (mount==Mount::Lever) return lever;
+        if (mount==Mount::Slider) return slider;
+        return matrix_identity_float4x4;
+    }
+    Bounds bounds(const Part &p) const {
+        if (p.mount==Mount::Fixed) return p.bounds;
+        if (p.mount==Mount::Slider) return {p.bounds.low+slider.columns[3].xyz,p.bounds.high+slider.columns[3].xyz};
+        // Project the vertices rather than a rotated enclosing box. This
+        // keeps dimensions and selection framing tight on curved profiles.
+        Bounds b;
+        auto v=static_cast<const V3 *>(p.faces.contents);
+        for (NSUInteger i=0;i<p.faces.length/sizeof(V3);++i) b.include(transform(lever,v[i]));
+        return b;
+    }
+};
+Coil coilDesign(NSDictionary *mechanism) {
+    NSArray *a=mechanism[startKey], *b=mechanism[endKey];
+    if (a.count!=pointComponents || b.count!=pointComponents) return {};
+    const float radius=[mechanism[radiusKey] floatValue];
+    const float stroke=[mechanism[travelKey] floatValue];
+    const float span=[b[0] floatValue]-[a[0] floatValue]-stroke;
+    if (!(radius>0 && span>0)) return {};
+    // springRadius is the outside envelope. Keep wire diameter constant
+    // even when the spring compresses and leave room at the travel limit.
+    const float wire=std::min(radius*wireFraction,span/(pitchClearance*(coilTurns+1)));
+    return {{[a[0] floatValue],[a[1] floatValue],[a[2] floatValue],radius-wire},
+            {[b[0] floatValue],[b[1] floatValue],[b[2] floatValue],wire},
+            {coilRings,tubeSides,coilTurns,0}};
+}
+
+// The camera is orthographic and cursor coordinates have a top-left origin.
+struct CursorRay {
+    V3 point, direction;
+    bool canGrab() const { return std::abs(direction.z)>=minimumPlaneCosine; }
+    V2 atHeight(float z) const { return point.xy + direction.xy*((z-point.z)/direction.z); }
+};
+CursorRay ray(const viewer::Camera &camera, NSSize size, NSPoint screen, float depth) {
+    const auto inverse=simd_inverse(camera.matrix());
+    const V3 clip{float(2*screen.x/size.width-1),float(1-2*screen.y/size.height),depth};
+    return {transform(inverse,clip),simd_normalize(inverse.columns[2].xyz)};
 }
 
 V4 paintFromHex(NSString *color) {
@@ -126,13 +192,17 @@ NSPoint cursor(NSView *view, NSEvent *event) {
 @implementation Viewport {
     viewer::Camera _camera;
     std::vector<Part> _parts;
-    V3 _slideOffset;
+    Poses _poses;
+    V2 _pivot;
+    Coil _spring;
     id<MTLCommandQueue> _queue;
-    id<MTLRenderPipelineState> _ground, _solid, _line, _shadow;
+    id<MTLRenderPipelineState> _ground, _solid, _line, _shadow, _coil;
     id<MTLDepthStencilState> _depth;
     Axes *_axes;
     NSPoint _dragStart, _previous;
-    BOOL _dragged;
+    BOOL _dragged, _hasLever;
+    NSInteger _grabIndex;
+    float _grabHeight;
 }
 
 - (instancetype)initWithFrame:(NSRect)frame error:(NSError **)error {
@@ -163,13 +233,14 @@ NSPoint cursor(NSView *view, NSEvent *event) {
         d.rasterSampleCount=self.sampleCount;
         return [device newRenderPipelineStateWithDescriptor:d error:error];
     };
-    if (!(_ground=pipeline(background,paper)) || !(_solid=pipeline(surface,colorize)) ||
+    if (!(_ground=pipeline(background,paper)) || !(_solid=pipeline(surface,colorize)) || !(_coil=pipeline(coilFn,colorize)) ||
         !(_line=pipeline(outlineFn,colorize)) || !(_shadow=pipeline(shadowFn,colorize))) return nil;
     auto descriptor=[MTLDepthStencilDescriptor new];
     descriptor.depthCompareFunction=MTLCompareFunctionLessEqual;
     descriptor.depthWriteEnabled=YES;
     _depth=[device newDepthStencilStateWithDescriptor:descriptor];
     _selection=NSNotFound;
+    _grabIndex=NSNotFound;
     _showGrid=_showEdges=YES;
     _axes=[[Axes alloc] initWithFrame:self.bounds];
     _axes.autoresizingMask=NSViewWidthSizable|NSViewHeightSizable;
@@ -178,9 +249,17 @@ NSPoint cursor(NSView *view, NSEvent *event) {
     return self;
 }
 - (void)load:(NSDictionary *)scene fit:(BOOL)fit {
+    [self cancelGrab];
     NSDictionary *motion=scene[field::motion];
+    NSDictionary *mechanism=scene[mechanismKey];
+    _hasLever=mechanism[leverKey]!=nil;
+    NSArray *pivot=mechanism[pivotKey];
+    _pivot=pivot.count==planarComponents ? V2{[pivot[0] floatValue],[pivot[1] floatValue]} : V2{};
+    _spring=coilDesign(mechanism);
+    _poses={};
     NSArray *delta=motion[field::offset];
-    _slideOffset=delta.count==3 ? V3{[delta[0] floatValue],[delta[1] floatValue],[delta[2] floatValue]} : V3{};
+    if (delta.count==pointComponents)
+        [self applySlideOffset:V3{[delta[0] floatValue],[delta[1] floatValue],[delta[2] floatValue]}];
     NSArray *solids=scene[field::parts];
     if (fit) _parts.clear();
     _parts.resize(solids.count);
@@ -188,7 +267,9 @@ NSPoint cursor(NSView *view, NSEvent *event) {
         NSDictionary *item=solids[i];
         Part& part=_parts[i];
         part.bounds={};
-        part.moving=[motion[field::names] containsObject:[item[field::path] firstObject]];
+        NSString *root=[item[field::path] firstObject];
+        const bool onSlide=[root isEqual:mechanism[carriageKey]] || [motion[field::names] containsObject:root];
+        part.mount=[root isEqual:mechanism[leverKey]] ? Mount::Lever : onSlide ? Mount::Slider : Mount::Fixed;
         part.faces=upload(self.device,item[field::triangles],&part.bounds);
         part.edges=upload(self.device,item[field::edges],nullptr);
         part.paint=paintFromHex(item[field::color]);
@@ -199,17 +280,39 @@ NSPoint cursor(NSView *view, NSEvent *event) {
 }
 - (void)applySlideOffset:(V3)offset {
     if (!std::isfinite(offset.x) || !std::isfinite(offset.y) || !std::isfinite(offset.z)) return;
-    _slideOffset=offset;
+    _poses.slider.columns[3]=simd_make_float4(offset,1);
     self.needsDisplay=YES;
 }
+- (void)applyAngle:(double)radians travel:(double)mm {
+    if (!std::isfinite(radians) || !std::isfinite(mm)) return;
+    _poses.lever=hinge(_pivot,float(radians));
+    [self applySlideOffset:V3{float(mm),0,0}];
+}
+- (Coil)currentSpring {
+    if (!(_spring.startRadius.w>0)) return {};
+    auto visible=[](const Part &p) { return p.mount==Mount::Slider && !p.hidden; };
+    if (std::none_of(_parts.begin(),_parts.end(),visible)) return {};
+    auto coil=_spring;
+    coil.startRadius.x+=_poses.slider.columns[3].x;
+    return coil;
+}
 - (void)fitSelection:(BOOL)selected {
+    [self cancelGrab];
     _camera.resize(self.bounds.size.width,self.bounds.size.height);
     Bounds bounds;
     for (NSInteger i=0;i<(NSInteger)_parts.size();++i) {
         if (_parts[i].hidden || (selected && _selection!=NSNotFound && _selection!=i)) continue;
-        const auto offset=_parts[i].offset(_slideOffset);
-        bounds.include(_parts[i].bounds.low+offset);
-        bounds.include(_parts[i].bounds.high+offset);
+        const auto partBounds=_poses.bounds(_parts[i]);
+        if (partBounds.valid()) {
+            bounds.include(partBounds.low);
+            bounds.include(partBounds.high);
+        }
+    }
+    const auto coil=[self currentSpring];
+    if (coil.startRadius.w>0 && (!selected || _selection==NSNotFound)) {
+        const float outer=coil.startRadius.w+coil.endWire.w;
+        bounds.include(coil.startRadius.xyz-V3{0,outer,outer});
+        bounds.include(coil.endWire.xyz+V3{0,outer,outer});
     }
     if (bounds.valid()) _camera.fit(bounds.low,bounds.high);
     self.needsDisplay=YES;
@@ -220,6 +323,7 @@ NSPoint cursor(NSView *view, NSEvent *event) {
 - (void)setShowGrid:(BOOL)on { _showGrid=on; self.needsDisplay=YES; }
 - (void)toggleHidden:(NSInteger)i {
     if (i<0 || i>=(NSInteger)_parts.size()) return;
+    if (i==_grabIndex) [self cancelGrab];
     _parts[i].hidden=!_parts[i].hidden;
     if (_parts[i].hidden && _selection==i) _selection=NSNotFound;
     self.needsDisplay=YES;
@@ -227,7 +331,7 @@ NSPoint cursor(NSView *view, NSEvent *event) {
 - (BOOL)hiddenPart:(NSInteger)i { return i>=0 && i<(NSInteger)_parts.size() && _parts[i].hidden; }
 - (void)showAll { for (auto &p : _parts) p.hidden=false; self.needsDisplay=YES; }
 - (V3)dimensions:(NSInteger)i {
-    const auto &b=_parts.at(i).bounds;
+    const auto b=_poses.bounds(_parts.at(i));
     return b.high-b.low;
 }
 - (void)mtkView:(MTKView *)view drawableSizeWillChange:(CGSize)size {
@@ -244,17 +348,22 @@ NSPoint cursor(NSView *view, NSEvent *event) {
     _axes.camera=_camera; _axes.needsDisplay=YES;
     float ground=infinity;
     for (const auto &p:_parts) if (!p.hidden)
-        ground=std::min(ground,p.bounds.low.z+p.offset(_slideOffset).z);
+        ground=std::min(ground,p.bounds.low.z+_poses.model(p.mount).columns[3].z);
+    auto coil=[self currentSpring];
+    if (coil.startRadius.w>0)
+        ground=std::min(ground,coil.startRadius.z-coil.startRadius.w-coil.endWire.w);
     const auto clip=_camera.matrix();
     float spacing=_showGrid ? niceLength(_camera.unitsPerPoint()*gridPoints) : 0;
-    Uniforms u{clip,simd_inverse(clip),{float(size.width),float(size.height),spacing,std::isfinite(ground)?ground:0}};
+    Uniforms u{clip,simd_inverse(clip),{float(size.width),float(size.height),spacing,std::isfinite(ground)?ground:0},
+               matrix_identity_float4x4};
     [encoder setRenderPipelineState:_ground];
     [encoder setFragmentBytes:&u length:sizeof u atIndex:0];
     [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:triangleSize];
-    const auto moving=translated(u,_slideOffset);
-    const Uniforms *bound=nullptr;
-    auto draw=[&](id<MTLRenderPipelineState> pipeline, bool edge) {
+    auto draw=[&](id<MTLRenderPipelineState> pipeline, Pass pass) {
+        const bool edge=pass==Pass::Outline;
         [encoder setRenderPipelineState:pipeline];
+        Mount last=Mount::Fixed;
+        bool first=true;
         for (NSUInteger i=0;i<_parts.size();++i) {
             const auto &p=_parts[i];
             if (p.hidden) continue;
@@ -264,32 +373,98 @@ NSPoint cursor(NSView *view, NSEvent *event) {
             auto buffer=edge ? p.edges : p.faces;
             if (!buffer) continue;
             auto count=buffer.length/sizeof(V3);
-            const auto *pose=p.moving ? &moving : &u;
-            if (bound!=pose) {
-                [encoder setVertexBytes:pose length:sizeof *pose atIndex:1];
-                bound=pose;
+            if (first || p.mount!=last) {
+                u.model=_poses.model(p.mount);
+                [encoder setVertexBytes:&u length:sizeof u atIndex:1];
+                first=false;
+                last=p.mount;
             }
             [encoder setVertexBytes:&color length:sizeof color atIndex:2];
             [encoder setVertexBuffer:buffer offset:0 atIndex:0];
             [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:edge?count/2*verticesPerLine:count];
         }
+        if (edge || !(coil.startRadius.w>0)) return;
+        coil.detail.w=pass==Pass::Shadow;
+        [encoder setRenderPipelineState:_coil];
+        [encoder setVertexBytes:&coil length:sizeof coil atIndex:0];
+        [encoder setVertexBytes:&u length:sizeof u atIndex:1];
+        [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:tubeVertices];
     };
-    if (clip.columns[2].z<0) draw(_shadow,false);
+    if (clip.columns[2].z<0) draw(_shadow,Pass::Shadow);
     [encoder setDepthStencilState:_depth];
-    draw(_solid,false);
-    if (_showEdges) draw(_line,true);
+    draw(_solid,Pass::Surface);
+    if (_showEdges) draw(_line,Pass::Outline);
     [encoder endEncoding];
     [cmd presentDrawable:self.currentDrawable];
     [cmd commit];
 }
 - (BOOL)acceptsFirstResponder { return YES; }
+- (Hit)partAt:(NSPoint)p {
+    Hit hit;
+    for (NSUInteger i=0;i<_parts.size();++i) {
+        const auto &part=_parts[i];
+        if (part.hidden) continue;
+        const auto matrix=_poses.model(part.mount);
+        auto project=[&](V3 v){ return _camera.project(transform(matrix,v)); };
+        const auto vertices=static_cast<const V3 *>(part.faces.contents);
+        auto count=part.faces.length/sizeof(V3);
+        for (NSUInteger t=0;t<count;t+=triangleSize) {
+            const float z=depthAt(V3{float(p.x),float(p.y),0},project(vertices[t]),
+                                  project(vertices[t+1]),project(vertices[t+2]));
+            if (z<hit.depth) hit={NSInteger(i),z};
+        }
+    }
+    return hit;
+}
+- (void)viewWillMoveToWindow:(NSWindow *)newWindow {
+    [self cancelGrab];
+    auto center=NSNotificationCenter.defaultCenter;
+    if (self.window) {
+        [center removeObserver:self name:NSWindowDidResignKeyNotification object:self.window];
+        [center removeObserver:self name:NSWindowWillCloseNotification object:self.window];
+    }
+    if (newWindow) {
+        [center addObserver:self selector:@selector(endOnFocusLoss:) name:NSWindowDidResignKeyNotification object:newWindow];
+        [center addObserver:self selector:@selector(endOnFocusLoss:) name:NSWindowWillCloseNotification object:newWindow];
+    }
+    [super viewWillMoveToWindow:newWindow];
+}
+- (void)endOnFocusLoss:(NSNotification *)note { [self cancelGrab]; }
+- (void)cancelGrab {
+    if (_grabIndex==NSNotFound) return;
+    _grabIndex=NSNotFound;
+    _dragged=YES;
+    [NSCursor.arrowCursor set];
+    if (_grabEnded) _grabEnded();
+}
 - (void)mouseDown:(NSEvent *)e {
+    [self cancelGrab];
     [self.window makeFirstResponder:self];
     _previous=_dragStart=cursor(self,e);
     _dragged=NO;
+    if (!_hasLever || !_grabBegan || e.buttonNumber || (e.modifierFlags & NSEventModifierFlagShift)) return;
+    const auto hit=[self partAt:_dragStart];
+    if (hit.index==NSNotFound || _parts[hit.index].mount!=Mount::Lever) return;
+    const auto pick=ray(_camera,self.bounds.size,_dragStart,hit.depth);
+    if (!pick.canGrab()) return;
+    _grabHeight=pick.point.z;
+    _grabIndex=hit.index;
+    const auto local=transform(simd_inverse(_poses.lever),pick.point);
+    [NSCursor.closedHandCursor set];
+    _grabBegan(local.xy,pick.point.xy);
 }
 - (void)mouseDragged:(NSEvent *)e {
     const auto p=cursor(self,e);
+    if (_grabIndex!=NSNotFound) {
+        if (!(e.modifierFlags & NSEventModifierFlagShift)) {
+            const auto drag=ray(_camera,self.bounds.size,p,middleDepth);
+            if (drag.canGrab() && _grabMoved) _grabMoved(drag.atHeight(_grabHeight));
+            _dragged|=std::hypot(p.x-_dragStart.x,p.y-_dragStart.y)>=dragThreshold;
+            _previous=p;
+            return;
+        }
+        [self cancelGrab];
+    }
     if (!_dragged && std::hypot(p.x-_dragStart.x,p.y-_dragStart.y)<dragThreshold) return;
     const auto dx=p.x-_previous.x, dy=p.y-_previous.y;
     if (e.buttonNumber || (e.modifierFlags & NSEventModifierFlagShift)) _camera.pan(dx,dy);
@@ -299,22 +474,10 @@ NSPoint cursor(NSView *view, NSEvent *event) {
     self.needsDisplay=YES;
 }
 - (void)mouseUp:(NSEvent *)e {
-    if (_dragged || e.buttonNumber) return;
-    auto p=cursor(self,e);
-    float nearest=infinity;
-    NSInteger hit=NSNotFound;
-    for (NSUInteger i=0;i<_parts.size();++i) {
-        const auto &part=_parts[i];
-        if (part.hidden) continue;
-        const auto offset=part.offset(_slideOffset);
-        const auto vertices=static_cast<const V3 *>(part.faces.contents);
-        auto count=part.faces.length/sizeof(V3);
-        for (NSUInteger t=0;t<count;t+=triangleSize) {
-            float z=depthAt(V3{float(p.x),float(p.y),0},_camera.project(vertices[t]+offset),
-                             _camera.project(vertices[t+1]+offset),_camera.project(vertices[t+2]+offset));
-            if (z<nearest) { nearest=z; hit=i; }
-        }
-    }
+    const BOOL clicked=!_dragged && !e.buttonNumber;
+    [self cancelGrab];
+    if (!clicked) return;
+    const auto hit=[self partAt:cursor(self,e)].index;
     self.selection=hit;
     if (self.picked) self.picked(hit);
     if (e.clickCount==2) [self fitSelection:YES];
@@ -324,6 +487,7 @@ NSPoint cursor(NSView *view, NSEvent *event) {
 - (void)rightMouseDown:(NSEvent *)e { [self mouseDown:e]; }
 - (void)rightMouseDragged:(NSEvent *)e { [self mouseDragged:e]; }
 - (void)scrollWheel:(NSEvent *)e {
+    if (_grabIndex!=NSNotFound) return;
     auto p=cursor(self,e);
     if (e.hasPreciseScrollingDeltas && !(e.modifierFlags & NSEventModifierFlagControl))
         _camera.pan(e.scrollingDeltaX,e.scrollingDeltaY);
@@ -331,6 +495,7 @@ NSPoint cursor(NSView *view, NSEvent *event) {
     self.needsDisplay=YES;
 }
 - (void)magnifyWithEvent:(NSEvent *)e {
+    if (_grabIndex!=NSNotFound) return;
     auto p=cursor(self,e);
     _camera.zoom(1+e.magnification,p.x,p.y);
     self.needsDisplay=YES;

@@ -1,4 +1,5 @@
 import { encode } from "./IrEncoder.ts"
+import { createMechanism, type MechanismSpec } from "./Mechanism.ts"
 import { native, type Body, type SolidMesh } from "./Native.ts"
 import { sampleMotion, simulate, type Trace } from "./Simulation.ts"
 import { u, type Controls, type Infer, type Millimeters, type Parts } from "./ModelBuilders.ts"
@@ -13,6 +14,7 @@ const BAD_SEARCH = "Build the optimization with the engine's controls and b.opti
 const BAD_OBJECTIVE = "Expected a finite objective"
 const INFEASIBLE = "No feasible candidate within the evaluation budget"
 const ASSEMBLY = "assembly"
+const AMBIGUOUS_MOTION = "Use one motion model per engine"
 
 /** One solid at its solved assembly pose. Flat xyz in metres, grouped into
  * triangles (three points) or feature lines (two points). Buffers are owned
@@ -27,6 +29,7 @@ interface Config<C extends Controls, M extends Model, S extends Studies<M>> {
   controls: C
   model: (settings: Infer<C>) => M
   physics?: PhysicsStudy<M>
+  mechanism?: (parts: M["parts"], settings: Infer<C>) => MechanismSpec
   stress?: S
 }
 type Solvers<S> = { readonly [K in keyof S]: { solve(): Promise<StressResult> } }
@@ -88,13 +91,15 @@ function evaluate<C extends Controls, M extends Model, S extends Studies<M>>(
     collect(model.parts, [])
     return result
   }
-  return { model, resolved, run, trace, solve, mesh }
+  const mechanism = config.mechanism && createMechanism(model, config.mechanism(model.parts,settings), ir, scene, bodies)
+  return { model, resolved, run, trace, solve, mesh, mechanism }
 }
 
 export function createEngine<C extends Controls, M extends Model, S extends Studies<M> = {}>(
   config: Config<C, M, S>,
 ) {
-  const { controls, physics, model } = config
+  const { controls, physics, model, mechanism } = config
+  if (physics && mechanism) throw new Error(AMBIGUOUS_MOTION)
   const studies = Object.entries(config.stress ?? {}) as [string, StressStudy<M>][]
   const registered = new Map<object, StressStudy<M>>()
   if (physics && physics.model !== model) throw new Error(BAD_MODEL)
@@ -107,7 +112,7 @@ export function createEngine<C extends Controls, M extends Model, S extends Stud
   const defaults = Object.entries(controls).map(([name, spec]) => [name, spec.value])
   let current = Object.freeze(Object.fromEntries(defaults)) as Infer<C>
   let cache: ReturnType<typeof evaluate<C, M, S>> | undefined
-  const design = (settings: Infer<C>) => evaluate({ controls, model, physics }, settings)
+  const design = (settings: Infer<C>) => evaluate({ controls, model, physics, mechanism }, settings)
   const active = () => cache ??= design(current)
 
   function set(patch: Partial<Infer<C>>) {
@@ -173,6 +178,7 @@ export function createEngine<C extends Controls, M extends Model, S extends Stud
     get controls(): C { return controls },
     get joints(): M["jointsMap"] { return active().model.jointsMap },
     get hasPhysics() { return !!physics },
+    get mechanism() { return active().mechanism },
     get settings(): Readonly<Infer<C>> { return current },
     resolve: () => active().resolved,
     mesh: () => active().mesh(),
