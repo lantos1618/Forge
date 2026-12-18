@@ -1,4 +1,4 @@
-import { b, u, Axis, Mate, Integrator, Analysis, createEngine, type Infer } from "../src/index.ts"
+import { b, u, Axis, Mate, Integrator, Analysis, createEngine, runMode, type Infer } from "../src/index.ts"
 
 const border = 10
 const slotY = -8
@@ -11,6 +11,7 @@ const mmPerMeter = 1000
 const gramsPerKg = 1000
 
 export const Controls = b.inputs({
+  runMode,
   width: b.mm(80).range(40, 200),
   height: b.mm(50).range(42, 150),
   thickness: b.mm(3).range(1, 10),

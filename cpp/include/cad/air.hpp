@@ -14,6 +14,7 @@ struct Outlet {
     Vec3 origin{}, axis{};
     double spacing{};
     unsigned width{}, depth{};
+    bool adaptive{};
 };
 struct Grid {
     unsigned width{}, depth{};
@@ -26,6 +27,9 @@ struct State {
     std::string backend{cpuBackend}, device{cpuDevice};
     std::size_t transportSteps{}, submissions{};
     std::size_t rigidSteps{}, chamberSteps{}, contactSteps{};
+    bool adaptive{};
+    std::size_t leafCells{}, coarseCells{}, cellUpdates{}, uniformUpdates{}, remeshes{};
+    double controllerSeconds{}, transportSeconds{}, bodySeconds{};
     double gpuSeconds{}; // summed Metal execution intervals, excluding CPU wait overhead
     // x-fastest. Each cell holds absolute Pa, world vx/vy/vz (m/s),
     // and kg/m^3. Solid cells have zero density and pressure.

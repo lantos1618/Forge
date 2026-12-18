@@ -142,6 +142,45 @@ inline float valveExchange(thread ValveCell& a,thread ValveCell& b,constant Valv
     return direction*mass;
 }
 
+// During isolated choked discharge at fixed volume, write r=m/m0,
+// j=(gamma-1)/2. Then dr/dt=-(mdot0/m0)*r^(1+j) and P/P0=r^gamma.
+// Integrate mass, enthalpy and sonic momentum over the whole interval.
+// The full split solver handles a moving lip, flow reversal or a transition
+// to subsonic flow. Volume work is still split around this interval.
+struct SonicLoss { float mass,pressure,momentum; };
+inline SonicLoss sonicLoss(ValveCell donor,constant ValveParams& cfg,float area,float h) {
+    const float j=0.5f*(cfg.gamma-1.f);
+    const float sonic=sqrt(cfg.gamma*valveAirR*donor.temperature/(1.f+j));
+    const float rate=cfg.discharge*area*cfg.criticalRatio*(1.f+j)*sonic/donor.volume;
+    const float x=j*h*rate;
+    const float dm=-donor.mass*valvePowerChange(x,-1.f/j);
+    const float dp=-donor.pressure*valvePowerChange(x,-cfg.gamma/j);
+    const float impulse=-donor.mass*sonic*valvePowerChange(x,-(1.f+j)/j)/(1.f+j);
+    return {dm,dp,impulse};
+}
+
+inline bool isolatedDischarge(thread ValveCell& pilot,thread ValveCell& ram,thread ValveCell& outlet,
+                              constant ValveParams& cfg,float exhaust,float h,thread ValveFlux& flux) {
+    if (pilot.pressure>=ram.pressure || pilot.pressure*cfg.criticalRatio<=cfg.ambient ||
+        ram.pressure*cfg.criticalRatio<=outlet.pressure || exhaust<=0) return false;
+    const auto a=sonicLoss(pilot,cfg,cfg.ventArea,h);
+    const auto b=sonicLoss(ram,cfg,exhaust,h);
+    const float endRam=ram.pressure-b.pressure;
+    const float outletGain=b.pressure*ram.volume/outlet.volume;
+    // Both donors cool monotonically. Even the initial pilot pressure
+    // must be below the final cylinder pressure for the check to hold.
+    if (pilot.pressure>=endRam || (pilot.pressure-a.pressure)*cfg.criticalRatio<cfg.ambient ||
+        endRam*cfg.criticalRatio<outlet.pressure+outletGain) return false;
+    valveDeposit(pilot,-a.mass,-a.pressure);
+    valveDeposit(ram,-b.mass,-b.pressure);
+    valveDeposit(outlet,b.mass,outletGain);
+    flux.vent+=a.mass;
+    flux.mass+=b.mass;
+    flux.energy+=b.pressure*ram.volume/(cfg.gamma-1.f);
+    flux.momentum+=b.momentum;
+    return true;
+}
+
 inline void loadValve(thread ValveState& v,constant ValveParams& cfg,float portPressure) {
     const float across=(v.pilotPressure-v.ramPressure)+(v.pilotPressureTail-v.ramPressureTail);
     const float seat=(v.ramPressure-portPressure)+v.ramPressureTail;
@@ -204,7 +243,8 @@ inline ValveFlux tickValve(thread ValveState& v,constant ValveParams& cfg,float 
         valveSweep(ram,mix(v.ramVolume,nextRam,t),cfg.gamma);
         const float exhaust=valveCurtain(cfg,mix(startLift,lift,t))*portFraction;
         // Symmetric splitting around the one-way internal flow.
-        for (uint side=0;side<2;++side) {
+        const bool isolated=!supplying && isolatedDischarge(pilot,ram,outlet,cfg,exhaust,h,flux);
+        for (uint side=0;!isolated && side<2;++side) {
             if (supplying) flux.inlet+=valveExchange(feed,pilot,cfg,cfg.inletArea,h*0.5f,valvePort,flux);
             else flux.vent+=valveExchange(pilot,ambient,cfg,cfg.ventArea,h*0.5f,valvePort,flux);
             if (exhaust>0) valveExchange(ram,outlet,cfg,exhaust,h*0.5f,valveOutlet,flux);

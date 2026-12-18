@@ -2,7 +2,7 @@
 
 **Design a mechanism in TypeScript. Inspect it in 3D. Let an agent test hundreds of variations while you work.**
 
-Forge uses one C++20 engine for the Metal viewer and the headless API. Change a dimension and the next study recalculates geometry, mass, guided motion and linear static stress. The same part names and coordinates carry through to manufacturing exports.
+Forge runs the same TypeScript models and C++20 solvers in the Metal viewer and the headless API. Change a dimension and the next study recalculates geometry, mass, guided motion and linear static stress. The same part names and coordinates carry through to manufacturing exports.
 
 [Launch](#run-the-example) · [Agent API](ts/AGENTS_API.md) · [TypeScript](ts/README.md) · [Builder reference](DSL.md) · [C++](cpp/README.md) · [Benchmarks](cpp/BENCHMARKS.md)
 
@@ -21,8 +21,8 @@ The peak depends on the simulation timestep. This example demonstrates how to co
 Use Node 24, npm, Make and a C++20 compiler. The first build fetches and verifies [Jolt Physics 5.3.0](THIRD_PARTY.md).
 
 ```sh
-git clone https://github.com/lantos1618/ValveLab.git
-cd ValveLab/ts
+git clone https://github.com/lantos1618/Forge.git
+cd Forge/ts
 npm ci
 npm test
 npm run example
@@ -42,15 +42,21 @@ Try setting `leverLift` to **6 mm** and dragging again. The pin passes over the 
 
 **Wire stress** toggles the estimated von Mises stress colours. **Spring Model** switches between a 3D beam calculation and a close-coiled formula. At 10 mm of compression the default beam model predicts 2.29 N and about 353 MPa. Change the wire diameter and repeat at the same travel to see what changed.
 
+Studies open in **Live**. Press **Space** to run or pause motion. Choose **Baked** to calculate a timeline you can scrub. For interactive mechanisms, choose **Capture**, move the parts, then **Finish** to [replay your own inputs](docs/motion.md#run-live-or-replay-a-capture).
+
 | File menu | What to try |
 | --- | --- |
 | [Flexure](ts/examples/flexure.ts) | Press **2** and pull the orange tip. Turn on **Bend stress** to find the most loaded section. |
 | [Air piston](ts/examples/pneumatic.ts) | Choose **3D** or **Slice** under **Pressure** and press **R** to watch a sealed charge expand against a steel coil. Compare 1 and 2.5 bar absolute. |
-| [Quick exhaust valve](ts/examples/qev.ts) | **S** feeds the pilot. **V** vents it. [Slide the orange plate](docs/motion.md#vent-the-valve) across the outlet to trap air. Pull it clear to lift the loose sheet. |
+| [Quick exhaust valve](ts/examples/qev.ts) | **S** feeds the pilot. **V** vents it. [Slide the orange plate](docs/motion.md#vent-the-valve) across the outlet to trap air. Pull it clear to lift the loose sheet, or [fit an open or closed chamber](docs/exhaust.md) to compare back pressure. |
+| [Four-stroke engine](docs/engine.md) | Click **Spectrogram** and press **Space** to see the exhaust pulses. Turn on **Sound** to listen, or open **Compare runs…** to see [three spectrograms](docs/media/engine-spectrogram.png) at similar speeds. Choose **Baked** to scrub through a cycle. |
+| [Loaded arm](docs/loaded-arm.md) | Drag **Load** in **Live** to solve the aluminium arm at that force. Inspect a stress section or compare eleven load levels in **Baked**. |
+| [Burst disk](docs/burst-disk.md) | Watch the 0.5 mm aluminium cover deform, split and release from its rim. Run past 1.6 ms in **Live** or scrub the first 1.6 ms in **Baked**. |
+| [Enclosure](docs/motion.md#guided-slide) | Step the sliding cover forward in **Live**. Choose **Baked** and use the chart button to find the peak stop reaction. |
 | [Power stroke (heat input)](ts/examples/power-stroke.ts) | Keep the initial pressure at ambient. Compare zero heat with the 4 J pulse. The chamber uses prescribed heat release. |
-| [Reactive wave benchmark](docs/motion.md#reactive-wave-benchmark) | Scrub the computed 1D pressure and reaction curves. Switch off reactions to compare fronts. |
+| [Reactive wave benchmark](docs/motion.md#reactive-wave-benchmark) | Press **→** to solve one pressure and reaction profile in **Live**. Choose **Baked** to compare profiles across the run. |
 
-The [motion guide](docs/motion.md) explains the assumptions. The coil model estimates elastic stresses. The valve couples uniform chambers to a local 3D air grid. Solid geometry redirects the flow, and pressure at the nozzle changes how quickly the cylinder empties. The other piston models use sealed chambers. The dimensionless wave study runs independently of the CAD assembly.
+The [motion guide](docs/motion.md) explains the assumptions. The coil model estimates elastic stresses. The valve couples uniform chambers to a local 3D air grid. Solid geometry redirects the flow, and pressure at the nozzle changes how quickly the cylinder empties. The four-stroke and burst disk studies use prescribed heat. Sheet failure is an uncalibrated approximation. The dimensionless wave study runs independently of the CAD assembly.
 
 On supported Macs, **Metal · QEV** means the GPU advances the chambers, slides and free-air grid together. Jolt resolves contact on the CPU between batches. Hover over the badge for step counts and live speed. See [which processor runs each calculation](docs/motion.md#where-forge-runs-the-physics) and the [300 bar benchmark](cpp/BENCHMARKS.md#3d-air-at-300-bar).
 
@@ -58,7 +64,6 @@ Choose **Code** (⌘E) to edit the open model. **Save As…** (⇧⌘S) creates 
 
 - Drag the background to orbit, Shift-drag to pan and scroll to zoom. Use **F** to frame a selection, **⌘0** to fit visible parts and **1–4** for preset views.
 - Choose **File → Enclosure** for the sliding cover study. Expand **cover** in the tree to inspect the plate and handle. Change a dimension with its slider or enter a value in mm.
-- Choose **Motion** to solve the enclosure slide. Jump to the peak with the lightning bolt, step with ← and → or replay with Space. Try **0.01×** to see the first few milliseconds. **File → Lever** returns to the interactive model.
 - **Tools** exports all CAD solids in their current pose as a 3MF, including hidden parts. A mounted coil exports as a separate round-wire part with the current seat spacing. Select one solid for a separate 3MF, a binary STL or a horizontal DXF/SVG section. Arrange the parts in a slicer for printing. The sections are contours for CAM, without tool compensation or machine commands.
 
 ### Stream design studies
@@ -107,4 +112,4 @@ Explore [profile geometry](cpp/docs/geometry.md), [assembly constraints](cpp/inc
 
 ## Scope
 
-Forge supports extruded profiles, [3D rigid-body dynamics](docs/motion.md) with automatic contact, live pneumatic studies, recorded single-slide studies and linear static elasticity. The enclosure study transfers the slide’s peak limit reaction to a separate specimen. The [archived valve data](reference/README.md) comes from the retired simulator.
+Forge supports extruded profiles, [3D rigid-body dynamics](docs/motion.md) with automatic contact, pneumatic studies, guided slides and linear static elasticity. The enclosure study transfers the slide’s peak limit reaction to a separate specimen. The [archived valve data](reference/README.md) comes from the retired simulator.

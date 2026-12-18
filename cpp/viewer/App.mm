@@ -18,12 +18,16 @@
 namespace ui {
 constexpr CGFloat width=1280, height=814, minWidth=920, minHeight=590;
 constexpr CGFloat sidebar=276, pad=18, header=68, footer=36, panel=40, inset=16;
+constexpr CGFloat materialRow=20, materialFont=12, hardwareSpace=212;
+constexpr CGFloat statusHeight=20, studyHeight=32;
 constexpr CGFloat parameterRow=54, titleRow=39, toolbarWidth=604, poseWidth=188, liveWidth=558;
 constexpr CGFloat welcomeWidth=367, welcomeHeight=82, welcomeTop=44, welcomeBottom=17;
 constexpr CGFloat fieldWidth=76, spacing=8, actionSize=28, radius=9;
 constexpr CGFloat stressLabelWidth=320, stressButtonWidth=94, legendWidth=75;
 constexpr unsigned stressBlue=0x205be8, stressCyan=0x00c9d8, stressYellow=0xffdc40, stressRed=0xef3835;
 constexpr double precision=1000, unbounded=1e12;
+constexpr float mmPerMetre=1000;
+constexpr double squareMmPerMetre=1e6, pascalPerMPa=1e6;
 
 constexpr auto sideColor=0x1d222b, background=0x151921, widget=0x252b35;
 constexpr auto stroke=0x363d49, active=0x304865, accent=0x82c5ff;
@@ -36,10 +40,13 @@ NSString *const badModel=@"Choose an existing .ts model inside the project.";
 constexpr NSUInteger argumentProject=1, argumentModel=2;
 NSString *const enclosure=@"ts/examples/enclosure.ts", *const leverTitle=@"Lever", *const enclosureTitle=@"Enclosure";
 NSString *const flexure=@"ts/examples/flexure.ts", *const flexureTitle=@"Flexure", *const bending=@"Bend stress";
+NSString *const arm=@"ts/examples/loaded-arm.ts", *const armTitle=@"Loaded arm";
 NSString *const pneumatic=@"ts/examples/pneumatic.ts", *const pneumaticTitle=@"Air piston";
 NSString *const valve=@"ts/examples/qev.ts", *const valveTitle=@"Quick exhaust valve";
 NSString *const supplyKey=@"s", *const ventKey=@"v";
 NSString *const heated=@"ts/examples/power-stroke.ts", *const heatedTitle=@"Power stroke (heat input)";
+NSString *const engine=@"ts/examples/engine.ts", *const engineTitle=@"Four-stroke engine";
+NSString *const disk=@"ts/examples/burst-disk.ts", *const diskTitle=@"Burst disk";
 NSString *const waveTitle=@"Reactive wave benchmark…";
 NSString *const code=@"Code", *const editSource=@"Edit model source   ⌘E";
 NSString *const drag=@"Drag a part", *const resetPose=@"Reset mechanism   R", *const mechanism=@"mechanism";
@@ -55,9 +62,13 @@ NSString *const assembly=@"Assembly", *const dimensions=@"Parameters";
 NSString *const empty=@"No editable dimensions", *const separator=@"  /  ";
 NSString *const status=@"%lu solids    ·    %.3f g", *const detail=@"%@    ·    %.3f g    ·    %.2f × %.2f × %.2f mm";
 NSString *const motion=@"%.3f mm    ·    %.3f m/s    ·    Spring %.2f N    ·    Stop %.2f N    ·    Peak %.2f N";
+NSString *const engineStatus=@"%@ %.0f°%@  ·  %.2f bar abs  ·  %.0f K  ·  %.0f rpm\nTorque %.2f N·m  ·  Piston %.2f mm  ·  %.2f m/s";
+NSString *const ignition=@"  ·  Spark";
+NSString *const diskStatus=@"%.2f bar abs  ·  Max Z %.2f mm  ·  Max %.1f m/s  ·  Peak %.1f MPa\n%ld split edges  ·  %ld rim releases  ·  %.2f mm² open";
+NSString *const armStatus=@"Load ↓ %.1f N   ·   Tip %.3f mm   ·   Peak %.1f MPa   ·   Yield %.1f MPa";
 NSString *const hints=@"Drag to orbit     ⇧ drag to pan     Scroll or pinch to zoom";
 NSString *const initial=@"Design", *const study=@"Motion";
-NSString *const poseHelp=@"Run the slide study and inspect the recorded motion.";
+NSString *const poseHelp=@"Open the study in the selected run mode.";
 NSString *const numeric=@"Enter a value between %g and %g %@", *const invalid=@"Enter a valid value within its range.";
 NSString *const openIcon=@"folder", *const reloadIcon=@"arrow.clockwise", *const fitIcon=@"arrow.up.left.and.arrow.down.right";
 NSString *const edgeIcon=@"cube", *const gridIcon=@"grid", *const resetIcon=@"arrow.counterclockwise";
@@ -152,7 +163,7 @@ NSString *readable(NSString *key) {
     NSString *_modelPath;
     NSDictionary *_scene;
     BOOL _first, _solved;
-    NSTextField *_fileName, *_status, *_summary, *_gpu;
+    NSTextField *_fileName, *_status, *_summary, *_material, *_gpu;
     NSScrollView *_scroll;
     ProjectTree *_project;
     NSView *_welcome;
@@ -195,9 +206,9 @@ NSString *readable(NSString *key) {
     [document addItemWithTitle:code action:@selector(editSource:) keyEquivalent:edgeKey].target=self;
     [document addItemWithTitle:refresh action:@selector(reload:) keyEquivalent:reloadKey].target=self;
     [document addItem:NSMenuItem.separatorItem];
-    NSDictionary *examples=@{demo:leverTitle,flexure:flexureTitle,enclosure:enclosureTitle,
-        pneumatic:pneumaticTitle,valve:valveTitle,heated:heatedTitle};
-    for (NSString *path in @[demo,flexure,pneumatic,valve,heated,enclosure]) {
+    NSDictionary *examples=@{demo:leverTitle,flexure:flexureTitle,arm:armTitle,enclosure:enclosureTitle,
+        pneumatic:pneumaticTitle,valve:valveTitle,heated:heatedTitle,engine:engineTitle,disk:diskTitle};
+    for (NSString *path in @[demo,flexure,arm,pneumatic,valve,heated,engine,disk,enclosure]) {
         auto example=[document addItemWithTitle:examples[path]
                                          action:@selector(example:) keyEquivalent:emptyString];
         example.target=self;
@@ -259,6 +270,9 @@ NSString *readable(NSString *key) {
     [side addSubview:_project];
     _summary=label(side,emptyString,NSMakeRect(pad,frame.size.height-footer+9,sidebar-2*pad,20),12,muted,NSFontWeightMedium);
     _summary.autoresizingMask=NSViewMinYMargin;
+    _material=label(side,emptyString,NSOffsetRect(_summary.frame,0,-materialRow),materialFont,accent,NSFontWeightMedium);
+    _material.autoresizingMask=NSViewMinYMargin;
+    _material.hidden=YES;
     CGFloat area=frame.size.width-sidebar;
     auto canvas=[[NSView alloc] initWithFrame:NSMakeRect(sidebar,footer,area,frame.size.height-footer)];
     canvas.autoresizingMask=NSViewWidthSizable|NSViewHeightSizable;
@@ -283,7 +297,7 @@ NSString *readable(NSString *key) {
     _view.picked=^(NSInteger) { [owner refreshSelection]; };
     _view.orbited=^ { [owner markCamera:NSNotFound]; };
     [self addToolbar:canvas];
-    _status=label(root,load,NSMakeRect(sidebar+pad,8,area-205,20),12,muted);
+    _status=label(root,load,NSMakeRect(sidebar+pad,(footer-statusHeight)/2,area-hardwareSpace,statusHeight),12,muted);
     _status.autoresizingMask=NSViewWidthSizable;
     _gpu=label(root,[NSString stringWithFormat:hardware,_view.device.name],NSMakeRect(frame.size.width-192,8,175,20),12,resolved,NSFontWeightMedium);
     _gpu.alignment=NSTextAlignmentRight;
@@ -348,7 +362,7 @@ NSString *readable(NSString *key) {
     readout.alignment=NSTextAlignmentCenter;
     _interaction=[[Interaction alloc] initWithViewport:_view readout:readout title:liveTitle];
     _wirePanel=palette(canvas,liveWidth,NO);
-    [_wirePanel setFrameOrigin:NSMakePoint(_wirePanel.frame.origin.x,inset+panel+spacing)];
+    [_wirePanel setFrameOrigin:NSMakePoint(_wirePanel.frame.origin.x,NSMaxY(live.frame)+spacing)];
     _wirePanel.hidden=YES;
     _heat=button(_wirePanel,nil,heat,NSMakeRect(5,5,stressButtonWidth,30),self,@selector(toggleWireStress:));
     _heat.toolTip=heatTip;
@@ -375,7 +389,16 @@ NSString *readable(NSString *key) {
     _timeline=[[MotionBar alloc] initInCanvas:canvas];
     __weak Workspace *owner=self;
     _timeline.design=^{ [owner changePose:nil]; };
+    _timeline.edit=^(NSInteger index,double value) { [owner setDimension:index value:value]; };
     _timeline.seek=^(NSDictionary *sample) { [owner displaySample:sample]; };
+    _timeline.advance=^BOOL(double milliseconds,double audioRate) {
+        Workspace *workspace=owner;
+        return workspace && [workspace->_session advanceMilliseconds:milliseconds audioRate:audioRate];
+    };
+    _timeline.restart=^{
+        Workspace *workspace=owner;
+        if (workspace) [workspace->_session update:@{} reset:NO solved:YES];
+    };
 }
 
 - (void)toggleWireStress:(NSButton *)sender {
@@ -383,13 +406,52 @@ NSString *readable(NSString *key) {
     ui::highlight(sender,_view.showStress);
 }
 - (void)displaySample:(NSDictionary *)sample {
-    NSArray *axis=_scene[field::motion][field::axis];
-    const simd_float3 guide={[axis[0] floatValue],[axis[1] floatValue],[axis[2] floatValue]};
-    [_view applySlideOffset:guide*[sample[field::mm] floatValue]];
     _status.textColor=ui::color(ui::muted);
-    _status.stringValue=[NSString stringWithFormat:ui::motion,[sample[field::mm] doubleValue],
-        [sample[field::velocity] doubleValue],[sample[field::spring] doubleValue],
-        [sample[field::stop] doubleValue],[sample[field::peak] doubleValue]];
+    _view.showStudyVectors=_timeline.vectors;
+    _view.studyVectors=sample[field::vectors];
+    _view.studyGas=_timeline.gas ? sample[field::gas] : nil;
+    if (NSArray *poses=sample[field::poses]) {
+        std::vector<simd_float4x4> transforms;
+        transforms.reserve(poses.count);
+        for (NSDictionary *pose in poses) {
+            NSArray *q=pose[field::rotation], *t=pose[field::translation];
+            auto m=simd_matrix4x4(simd_quaternion([q[1] floatValue],[q[2] floatValue],[q[3] floatValue],[q[0] floatValue]));
+            const simd_float3 v={[t[0] floatValue],[t[1] floatValue],[t[2] floatValue]};
+            m.columns[3]=simd_make_float4(v*ui::mmPerMetre,1);
+            transforms.push_back(m);
+        }
+        [_view applyTransforms:transforms];
+        _status.stringValue=[NSString stringWithFormat:ui::engineStatus,sample[field::stroke],
+            [sample[field::angle] doubleValue],[sample[field::spark] boolValue] ? ui::ignition : ui::emptyString,
+            [sample[field::pressure] doubleValue],
+            [sample[field::temperature] doubleValue],[sample[field::rpm] doubleValue],
+            [sample[field::torque] doubleValue],[sample[field::mm] doubleValue],[sample[field::velocity] doubleValue]];
+    } else if (NSDictionary *item=sample[field::replacement]) {
+        NSArray *solids=_scene[field::parts];
+        for (NSUInteger i=0;i<solids.count;++i) {
+            if ([solids[i][field::path] isEqual:item[field::path]]) {
+                [_view replacePart:item atIndex:i];
+                break;
+            }
+        }
+        const double stress=[sample[field::stress] doubleValue]/ui::pascalPerMPa;
+        if (NSNumber *load=sample[field::load]) {
+            _status.stringValue=[NSString stringWithFormat:ui::armStatus,load.doubleValue,
+                [sample[field::mm] doubleValue],stress,[sample[field::yieldStress] doubleValue]/ui::pascalPerMPa];
+        } else {
+            _status.stringValue=[NSString stringWithFormat:ui::diskStatus,[sample[field::pressure] doubleValue],
+                [sample[field::mm] doubleValue],[sample[field::maxSpeed] doubleValue],stress,
+                [sample[field::torn] integerValue],[sample[field::sheared] integerValue],
+                [sample[field::opening] doubleValue]*ui::squareMmPerMetre];
+        }
+    } else {
+        NSArray *axis=_scene[field::motion][field::axis];
+        const simd_float3 guide={[axis[0] floatValue],[axis[1] floatValue],[axis[2] floatValue]};
+        [_view applySlideOffset:guide*[sample[field::mm] floatValue]];
+        _status.stringValue=[NSString stringWithFormat:ui::motion,[sample[field::mm] doubleValue],
+            [sample[field::velocity] doubleValue],[sample[field::spring] doubleValue],
+            [sample[field::stop] doubleValue],[sample[field::peak] doubleValue]];
+    }
     _status.toolTip=_status.stringValue;
 }
 
@@ -398,6 +460,7 @@ NSString *readable(NSString *key) {
     if (!_window.keyWindow || [_project ownsFocus:_window.firstResponder] || [_window.firstResponder isKindOfClass:NSTextView.class] ||
         e.modifierFlags & (NSEventModifierFlagCommand|NSEventModifierFlagControl|NSEventModifierFlagOption)) return NO;
     if ([_timeline handleKey:e]) return YES;
+    if ([_interaction handleKey:e]) return YES;
     auto k=e.charactersIgnoringModifiers.lowercaseString;
     if (e.keyCode==53) { [_view cancelGrab]; _view.selection=NSNotFound; [self refreshSelection]; }
     else if ([k isEqual:reloadKey] && _interaction.active) [_interaction reset:nil];
@@ -451,6 +514,26 @@ NSString *readable(NSString *key) {
     frame.origin.y=ui::header+height;
     frame.size.height=bottom-frame.origin.y;
     _scroll.frame=frame;
+}
+- (void)updateFooter:(NSDictionary *)scene {
+    NSString *material=scene[field::materialLabel];
+    _material.stringValue=material ?: ui::emptyString;
+    _material.toolTip=material;
+    _material.hidden=!material.length;
+    // The material note stays visible when scrolling the assembly or scrubbing.
+    auto frame=_scroll.frame;
+    const auto bottom=_scroll.superview.bounds.size.height-ui::footer;
+    frame.size.height=bottom-frame.origin.y-(_material.hidden ? 0 : ui::materialRow);
+    _scroll.frame=frame;
+    // Keep pressure and temperature visible even at minimum window width.
+    NSArray *samples=scene[field::motion][field::samples];
+    const BOOL detailed=samples.firstObject[field::pressure]!=nil && samples.firstObject[field::load]==nil;
+    const CGFloat height=detailed ? ui::studyHeight : ui::statusHeight;
+    _status.usesSingleLineMode=!detailed;
+    _status.maximumNumberOfLines=detailed ? 2 : 1;
+    _status.lineBreakMode=detailed ? NSLineBreakByWordWrapping : NSLineBreakByTruncatingTail;
+    _status.frame=NSMakeRect(ui::sidebar+ui::pad,(ui::footer-height)/2,
+                             _status.superview.bounds.size.width-ui::sidebar-ui::hardwareSpace,height);
 }
 - (void)openProject:(id)sender {
     auto picker=[NSOpenPanel openPanel];
@@ -556,6 +639,7 @@ NSString *readable(NSString *key) {
     _tools.enabled=NO;
     _poseControls.hidden=YES;
     _scene=nil;
+    [self updateFooter:nil];
     _scroll.documentView=nil;
     _tree=nil;
     if (_assembly) _expansion[_assemblyPath]=_assembly.expansion;
@@ -586,12 +670,18 @@ NSString *readable(NSString *key) {
 
 - (void)receive:(NSDictionary *)scene {
     if (scene[field::error]) {
+        [_timeline pause];
         _solved=_scene[field::motion]!=nil;
         [self displayError:scene[field::error]];
         [[self currentEditor] showModelError:scene[field::error]];
         [self syncControls];
         return;
     }
+    if (NSDictionary *sample=scene[field::sample]) {
+        [_timeline updateLive:sample done:[scene[field::done] boolValue]];
+        return;
+    }
+    [self updateFooter:scene];
     const BOOL changed=_first || ![[_scene[field::parts] valueForKey:field::path] isEqual:[scene[field::parts] valueForKey:field::path]]
         || ![[_scene[field::controls] valueForKey:field::key] isEqual:[scene[field::controls] valueForKey:field::key]];
     if (!changed && [_interaction updateLiveFrom:_scene[ui::mechanism] to:scene[ui::mechanism]]) {
@@ -606,21 +696,22 @@ NSString *readable(NSString *key) {
     _wirePanel.hidden=!_interaction.active || !_interaction.hasStress;
     NSView *gasPanel=_interaction.pressureBar.panel;
     const CGFloat row=_wirePanel.hidden?1:2;
-    [gasPanel setFrameOrigin:NSMakePoint(gasPanel.frame.origin.x,ui::inset+row*(ui::panel+ui::spacing))];
-    const auto bottom=gasPanel.hidden ? (_wirePanel.hidden ? ui::inset+ui::panel : NSMaxY(_wirePanel.frame))
+    const auto transportHeight=_interaction.active ? Interaction.transportHeight : 0;
+    [gasPanel setFrameOrigin:NSMakePoint(gasPanel.frame.origin.x,ui::inset+transportHeight+row*(ui::panel+ui::spacing))];
+    const auto bottom=gasPanel.hidden ? (_wirePanel.hidden ? ui::inset+transportHeight+ui::panel : NSMaxY(_wirePanel.frame))
                                       : NSMaxY(gasPanel.frame);
     _view.fitInsets=NSEdgeInsetsMake(ui::inset+ui::panel,0,bottom,0);
     const BOOL hasCoils=[scene[ui::mechanism][field::coils] count]>0;
     _heat.title=hasCoils?ui::heat:ui::bending;
     _heat.toolTip=hasCoils?ui::heatTip:ui::bendTip;
     if (_first) {
-        const auto initialView=gasPanel.hidden ? viewer::View::Iso : viewer::View::Front;
+        const auto initialView=gasPanel.hidden && !scene[field::motion][field::bodies] ? viewer::View::Iso : viewer::View::Front;
         [self orient:_cameras[static_cast<NSInteger>(initialView)]];
     }
     if (changed) [self buildSidebar];
     _first=NO;
     _tools.enabled=[scene[field::tools] count]>0;
-    [_timeline load:scene[field::motion][field::samples]];
+    [_timeline loadMotion:scene[field::motion] controls:scene[field::controls]];
     _poseControls.hidden=_solved || ![scene[field::hasPhysics] boolValue];
     for (NSButton *b in _poses) ui::highlight(b,b.tag==_solved);
     [self syncControls];
@@ -720,7 +811,10 @@ NSString *readable(NSString *key) {
         _choices[@(entry.tag)].selectedSegment=value.integerValue;
     }
 }
-- (void)reset:(id)sender { [_session update:@{} reset:YES solved:_solved]; }
+- (void)reset:(id)sender {
+    [_timeline pause];
+    [_session update:@{} reset:YES solved:_solved];
+}
 - (void)setDimension:(NSInteger)index value:(double)value {
     NSDictionary *spec=_scene[field::controls][index];
     NSString *key=spec[field::key];
@@ -731,7 +825,8 @@ NSString *readable(NSString *key) {
         return;
     }
     _fields[index].stringValue=@(value).stringValue;
-    [_session update:@{key:@(value)} reset:NO solved:_solved];
+    [_timeline pause];
+    [_session update:@{key:@(value)} reset:NO solved:_solved || [key isEqual:field::runMode]];
 }
 - (void)enter:(NSTextField *)entry {
     auto scan=[NSScanner scannerWithString:entry.stringValue];
@@ -844,7 +939,7 @@ NSString *readable(NSString *key) {
     }
     return NSTerminateNow;
 }
-- (void)applicationWillTerminate:(NSNotification *)notification { [_interaction load:nil]; [_timeline pause]; [_session stop]; }
+- (void)applicationWillTerminate:(NSNotification *)notification { [_interaction load:nil]; [_timeline load:nil]; [_session stop]; }
 - (BOOL)applicationShouldTerminateAfterLastWindowClosed:(NSApplication *)sender { return YES; }
 @end
 

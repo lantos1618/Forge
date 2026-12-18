@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { createEngine, u, type SampledTrace } from "../src/index.ts"
+import { b, createEngine, Integrator, u, type SampledTrace } from "../src/index.ts"
 import { Controls, createEnclosure, enclosure } from "../examples/enclosure.ts"
 
 const STEP = u.ms(1)
@@ -8,6 +8,47 @@ const RELEASE_TICK = 4
 const END_TICK = 1_500
 const SMALL_BUDGETS = [2, 8, 32, 511]
 const BAD_BUDGETS = [0, 1, 2.5, 8193, Infinity, NaN]
+const NEW_TRAVEL = 15
+const TEST_DRIVE = u.N(10)
+const SUBSTEPS = 4
+
+test("a live slide computes only requested steps and runs beyond the bake window", () => {
+  let checks = 0
+  const physics = b.physics(enclosure, {
+    integrator: Integrator.XPBD, step: STEP, substeps: SUBSTEPS,
+    scenario(sim) {
+      sim.joints.coverSlide.drive({ force: TEST_DRIVE, until: () => { ++checks; return false } })
+      sim.record({ duration: STEP })
+    },
+  })
+  const live = createEngine({ controls: Controls, model: enclosure, physics }).physics.frames()
+  assert.equal(checks, 0)
+  for (let tick = 0; tick <= RELEASE_TICK; tick++) {
+    const instant = live.next()
+    assert.ok(!instant.done)
+    assert.equal(instant.value.time, tick * STEP)
+    assert.equal(checks, tick + 1)
+  }
+  assert.throws(() => createEngine({ controls: Controls, model: enclosure }).physics.frames(), /physics/)
+})
+
+test("live and baked slides agree at every tick and own independent native state", async () => {
+  const engine = createEnclosure()
+  const live = engine.physics.frames()
+  const first = live.next()
+  await engine.stress.stop.solve()
+  const {samples} = await engine.physics.trace()
+  assert.deepEqual(first.value, samples[0])
+  const parallel = engine.physics.frames()
+  engine.set({travel: NEW_TRAVEL})
+  const changed = await engine.physics.trace()
+  assert.notEqual(changed.position, samples.at(-1)!.position)
+  for (let i = 1; i <= END_TICK; i++) {
+    assert.deepEqual(live.next().value, samples[i])
+    assert.deepEqual(parallel.next().value, samples[i-1])
+  }
+  assert.equal(live.next().value.time, (END_TICK + 1) * STEP)
+})
 
 test("full native trace captures acceleration and rebound at the drive release", async () => {
   const engine = createEnclosure()

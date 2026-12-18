@@ -61,7 +61,7 @@
             }
           }
         ],
-        "schema" : "valvelab.run.v1"
+        "schema" : "forge.run.v1"
       },
       "scene" : {
         "bodies" : [
@@ -208,7 +208,7 @@
         "regions" : [
 
         ],
-        "schema" : "valvelab.scene.v1",
+        "schema" : "forge.scene.v1",
         "trigger_s" : 0
       }
     },
@@ -934,7 +934,7 @@
             }
           }
         ],
-        "schema" : "valvelab.run.v1"
+        "schema" : "forge.run.v1"
       },
       "scene" : {
         "drive" : {
@@ -7658,7 +7658,7 @@
             ]
           }
         ],
-        "schema" : "valvelab.section.v1",
+        "schema" : "forge.section.v1",
         "slides" : [
           {
             "color" : "#168cbd",
@@ -8049,5 +8049,5 @@
       }
     }
   },
-  "schema" : "valvelab.reference.v1"
+  "schema" : "forge.reference.v1"
 }

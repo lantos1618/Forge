@@ -15,6 +15,8 @@ NSString *const workerPath = @"ts/viewer.ts";
 NSString *const valuesKey = @"values", *const resetKey = @"reset", *const solvedKey = @"solved";
 NSString *const errorKey = @"error";
 NSString *const toolKey = @"tool", *const partKey = @"part";
+NSString *const autoStudyKey = @"autoStudy";
+NSString *const advanceKey = @"advanceMs", *const audioRateKey = @"audioRate";
 NSString *const timelineKey = @"timeline", *const sampleKey = @"sample", *const poseKey = @"pose";
 NSString *const waitForModel = @"Model is updating. Run the tool again once the update finishes.";
 NSString *const missingNode = @"Cannot locate Node. Rebuild the viewer to refresh its runtime path.";
@@ -32,7 +34,7 @@ NSDictionary *failure(NSString *message) {
     NSString *_model;
     void (^_receive)(NSDictionary *);
     NSMutableDictionary *_pending;
-    BOOL _reset, _solved, _busy;
+    BOOL _reset, _solved, _busy, _hasRequestedScene;
 
     dispatch_queue_t _worker;
     NSFileHandle *_input, *_output;
@@ -130,10 +132,20 @@ NSDictionary *failure(NSString *message) {
 }
 
 - (void)sendPending {
-    NSDictionary *request = @{valuesKey: _pending, resetKey: @(_reset), solvedKey: @(_solved), timelineKey: @(_solved)};
+    NSDictionary *request = @{valuesKey: _pending, resetKey: @(_reset), solvedKey: @(_solved),
+                              timelineKey: @(_solved), autoStudyKey: @(!_hasRequestedScene)};
+    _hasRequestedScene=YES;
     _pending = nil;
     _reset = NO;
     [self send:request completion:nil];
+}
+
+- (BOOL)advanceMilliseconds:(double)milliseconds audioRate:(double)rate {
+    if (_busy || !_receive || _pending) return NO;
+    // As for scene updates, an edit queued during the solve supersedes this
+    // response. No obsolete mesh can reach the viewport after a mode change.
+    [self send:@{advanceKey:@(milliseconds),audioRateKey:@(rate)} completion:nil];
+    return YES;
 }
 
 // A tool always sees the last displayed snapshot. Never merge a file

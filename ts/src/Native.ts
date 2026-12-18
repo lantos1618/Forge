@@ -1,6 +1,6 @@
 import { createRequire } from "node:module"
 import type { Kilograms, Newtons, Seconds, Vec3, Acceleration, Pascals } from "./Units.ts"
-import type { Motion, StressResult } from "./Studies.ts"
+import type { BarLoadCase, Motion, StressResult } from "./Studies.ts"
 import type { NativeState } from "./Mechanism.ts"
 
 const ADDON = "../../cpp/build/cad.node"
@@ -24,7 +24,8 @@ export interface Scene {
   mesh(body: number, child: number): SolidMesh
   begin(joint: number): Motion
   step(dt: Seconds, substeps: number, ticks: number, force: Newtons, ...gravity: Vec3<Acceleration>): Motion
-  stress(body: number, child: number, force: Newtons, resolution: number): Omit<StressResult, "passed" | "force">
+  stress(body: number, child: number, force: Newtons, resolution: number,
+         loadCase?: BarLoadCase): Omit<StressResult, "passed" | "force">
 }
 export interface WaveFrame {
   readonly time:number

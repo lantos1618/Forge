@@ -46,8 +46,9 @@ struct Result {
     double endDisplacement{}; // m, signed average over the loaded end in solveBar
     double relativeResidual{};
     std::size_t iterations{}, nodeCount{}, elementCount{};
+    Index nx{}, ny{}, nz{};   // solveBar cell counts, with X fastest in node arrays
     std::vector<Vec3> displacement;
-    std::vector<double> elementVonMises, nodalVonMises;
+    std::vector<double> elementVonMises, nodalVonMises, nodalAxialStress;
 };
 
 // Isotropic, homogeneous, linear static elasticity. Throws on invalid input,
@@ -55,14 +56,16 @@ struct Result {
 Result solveLinearStatic(const TetMesh&, const Material&,
                          const std::vector<BoundaryCondition>&, Options = {});
 
-// Uniform axial traction. The minimum coordinate planes constrain only their
-// normal component, permitting lateral Poisson contraction. Dimensions are in m.
+enum class BarLoad { Axial, Cantilever };
+// Uniform traction on the +X end. Axial applies +X force and permits Poisson
+// contraction. Cantilever clamps the entire -X face and applies -Z force.
+// Dimensions in m. endDisplacement is the signed X or Z component respectively.
 Result solveBar(double length, double width, double height, const Material&,
-                double forceN, unsigned resolution = 4);
+                double forceN, unsigned resolution = 4, BarLoad = BarLoad::Axial);
 
 inline Result solveBar(Length length, Length width, Length height, const Material& material,
-                       Force force, unsigned resolution = 4) {
-    return solveBar(length.si,width.si,height.si,material,force.si,resolution);
+                       Force force, unsigned resolution = 4, BarLoad load = BarLoad::Axial) {
+    return solveBar(length.si,width.si,height.si,material,force.si,resolution,load);
 }
 
 } // namespace cad::fea

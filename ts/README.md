@@ -17,10 +17,14 @@ npm run bench
 
 `npm test` builds the native addon, type-checks the public API and runs both builder and integration tests. Use `npm run build` to rebuild just the addon after C++ changes.
 
-## Live studies
+## Studies
 
 | Source | Edit | Inspect |
 | --- | --- | --- |
+| [engine.ts](examples/engine.ts) | Run mode, cycles, load, bore, stroke, spark and timing | [Four-stroke cycle](../docs/engine.md) with crank-angle samples and torque |
+| [loaded-arm.ts](examples/loaded-arm.ts) | Load, dimensions, section and magnification | [Internal stress](../docs/loaded-arm.md) and tip displacement |
+| [burst-disk.ts](examples/burst-disk.ts) | Thickness, heat and pulse width | [Deformed cover](../docs/burst-disk.md), pressure, opening, stress and failure counts |
+| [qev.ts](examples/qev.ts) | Supply pressure, grid pitch, adaptive resolution and [exhaust geometry](../docs/exhaust.md) | 3D airflow, receiver back pressure and actuator travel |
 | [lever.ts](examples/lever.ts) | Wire diameter, mean diameter, turns, free length, material and solution method | Current and peak stress on the helix |
 | [flexure.ts](examples/flexure.ts) | Strip length, thickness, width and segment count | Hinge torque and outer-fibre stress |
 | [pneumatic.ts](examples/pneumatic.ts) | Absolute charge pressure, bore and coil | Travel, volume, gas temperature and force balance |

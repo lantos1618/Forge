@@ -3,6 +3,7 @@
 #import "PressureBar.h"
 #import <QuartzCore/QuartzCore.h>
 #include "AirPlayback.hpp"
+#include "MechanismTape.hpp"
 #include "../src/mechanism_config.hpp"
 #include <algorithm>
 #include <cmath>
@@ -29,13 +30,30 @@ double travelMM(double position) {
     const double mm=position*mmPerMetre;
     return std::abs(mm)<halfDisplayUnitMM ? 0 : mm;
 }
-NSString *const timeFormat=@"%.1f ms  ·  %g×";
+NSString *const speedFormat=@"%g×";
 constexpr double tickInterval=1.0/120, maxCatchUp=0.1;
+enum class Mode:NSInteger { Live, Baked };
+constexpr CGFloat transportRow=36, transportPad=10, transportGap=6;
+constexpr CGFloat controlHeight=26, modeWidth=124, captureWidth=78, playWidth=28, timeWidth=90;
+constexpr CGFloat transportFont=12;
+NSString *const liveLabel=@"Live", *const bakedLabel=@"Baked", *const pausedLabel=@"Paused", *const runMode=@"Run mode";
+NSString *const capture=@"Capture", *const finish=@"Finish";
+NSString *const startCapture=@"Capture live solver frames. R restarts the run and capture.";
+NSString *const endCapture=@"Finish capture and inspect the baked frames";
+NSString *const chooseMode=@"Capture in Live, then use Baked to review. Live returns to the latest solver state.";
+NSString *const captureHint=@"Capture to enable Baked", *const frameCount=@"Baked · %lu frames";
+NSString *const capturing=@"Capturing · %lu frames", *const playIcon=@"play.fill", *const pauseIcon=@"pause.fill";
+NSString *const capturingStart=@"Capturing · drag or press R", *const capturedPose=@"1 captured frame";
+NSString *const playTitle=@"Play   Space", *const pauseTitle=@"Pause   Space", *const space=@" ";
+NSString *const scrubTitle=@"Baked frames   ← →", *const seconds=@"%.3f s", *const milliseconds=@"%.3f ms";
+NSString *const bakedTime=@"Baked · %g×", *const capturedGrid=@"%@   %zu transport steps";
 constexpr auto solverQueue="Forge.Air";
-NSString *const airTime=@"%.2f ms   %.3g× live / %g× set";
-NSString *const airIdle=@"%.2f ms   Idle / %g× set";
+NSString *const airTime=@"%.3g× live / %g× set";
+NSString *const airIdle=@"Idle / %g× set";
 NSString *const airTitle=@"Air · %@";
 NSString *const coupledTitle=@"Metal · QEV";
+NSString *const uniformAir=@"Uniform", *const adaptiveAir=@"Adaptive";
+NSString *const airResolution=@"%@   %zu active cells   %zu coarse blocks   %zu grid rebuilds\n%zu cell updates of %zu uniform equivalents";
 NSString *const airTiming=@"3D air solver   %@\n%zu transport steps   %zu GPU submissions\n%zu GPU chamber updates   %zu GPU slide steps   %zu CPU contact steps\n%.3f s wall time during playback   %.3g× average\nLast batch   %.4g ms simulated in %.4g ms of solver work\nLive speed uses completed simulation time divided by elapsed wall time. The selected speed is a target.";
 NSString *const airTravel=@"Lift %.2f   Ram %.2f mm";
 constexpr double quietAngularSpeed=0.001, quietSpeed=2e-5, quietDuration=0.06;
@@ -66,6 +84,15 @@ cad::Vec3 metres(simd_float3 point) {
     NSTextField *_label, *_title;
     NSString *_defaultTitle;
     NSTimer *_timer;
+    NSSegmentedControl *_mode;
+    NSButton *_capture, *_play;
+    NSTextField *_hint, *_position;
+    NSSlider *_timeline;
+    NSTimer *_replay;
+    viewer::MechanismTape _tape;
+    std::size_t _index;
+    double _origin;
+    BOOL _baked, _paused, _capturing, _airReset;
     std::shared_ptr<System> _system;
     // Air worlds are mutated only on _worker. The UI owns a completed,
     // immutable frame, including the rigid poses used by export and picking.
@@ -90,6 +117,7 @@ cad::Vec3 metres(simd_float3 point) {
     _label=label;
     _title=title;
     _defaultTitle=title.stringValue;
+    [self addTransport:label.superview];
     _worker=dispatch_queue_create(solverQueue,DISPATCH_QUEUE_SERIAL);
     __weak Interaction *owner=self;
     view.grabBegan=^(NSUInteger body,simd_float3 target) { [owner begin:body point:target]; };
@@ -98,7 +126,149 @@ cad::Vec3 metres(simd_float3 point) {
     return self;
 }
 - (BOOL)active { return _system!=nullptr; }
-- (const State&)frameState { return _airFrame ? *_airFrame : _system->state(); }
+- (const State&)liveState { return _airFrame ? *_airFrame : _system->state(); }
+- (const State&)frameState { return _baked ? _tape.state(_index) : [self liveState]; }
+- (double)displayTime { return _baked ? _tape.time(_index) : _simulated; }
+
++ (CGFloat)transportHeight { return transportRow; }
+- (void)addTransport:(NSView *)panel {
+    const CGFloat y=NSHeight(panel.bounds), width=NSWidth(panel.bounds);
+    [panel setFrameSize:NSMakeSize(width,y+transportRow)];
+    _mode=[NSSegmentedControl segmentedControlWithLabels:@[liveLabel,bakedLabel]
+        trackingMode:NSSegmentSwitchTrackingSelectOne target:self action:@selector(changeMode:)];
+    _mode.frame=NSMakeRect(transportPad,y,modeWidth,controlHeight);
+    _mode.segmentDistribution=NSSegmentDistributionFillEqually;
+    _mode.accessibilityLabel=runMode;
+    _mode.toolTip=chooseMode;
+    [panel addSubview:_mode];
+    _capture=[NSButton buttonWithTitle:capture target:self action:@selector(toggleCapture:)];
+    _capture.frame=NSMakeRect(NSMaxX(_mode.frame)+transportGap,y,captureWidth,controlHeight);
+    _capture.controlSize=NSControlSizeSmall;
+    [panel addSubview:_capture];
+    _play=[NSButton buttonWithTitle:unloaded target:self action:@selector(togglePlay:)];
+    _play.bordered=NO;
+    _play.contentTintColor=NSColor.systemTealColor;
+    _play.frame=NSMakeRect(NSMaxX(_capture.frame)+transportGap,y,playWidth,controlHeight);
+    [panel addSubview:_play];
+    _position=[NSTextField labelWithString:unloaded];
+    _position.font=[NSFont monospacedDigitSystemFontOfSize:transportFont weight:NSFontWeightMedium];
+    _position.frame=NSMakeRect(width-timeWidth-transportPad,y+(controlHeight-_position.frame.size.height)/2,
+                               timeWidth,_position.frame.size.height);
+    _position.alignment=NSTextAlignmentRight;
+    [panel addSubview:_position];
+    const CGFloat left=NSMaxX(_play.frame)+transportGap, trackWidth=NSMinX(_position.frame)-left-transportGap;
+    _hint=[NSTextField labelWithString:captureHint];
+    _hint.font=_position.font;
+    _hint.frame=NSMakeRect(left,NSMinY(_position.frame),trackWidth,NSHeight(_position.frame));
+    _hint.alignment=NSTextAlignmentCenter;
+    [panel addSubview:_hint];
+    _timeline=[NSSlider sliderWithValue:0 minValue:0 maxValue:1 target:self action:@selector(scrub:)];
+    _timeline.frame=NSMakeRect(left,y,trackWidth,controlHeight);
+    _timeline.controlSize=NSControlSizeSmall;
+    _timeline.continuous=YES;
+    _timeline.trackFillColor=NSColor.systemTealColor;
+    _timeline.toolTip=_timeline.accessibilityLabel=scrubTitle;
+    [panel addSubview:_timeline];
+}
+- (void)refreshTransport {
+    const BOOL playing=_baked ? _replay!=nil : !_paused;
+    NSString *label=playing ? pauseTitle : playTitle;
+    _play.image=[NSImage imageWithSystemSymbolName:playing ? pauseIcon : playIcon accessibilityDescription:label];
+    _play.toolTip=_play.accessibilityLabel=label;
+    _mode.selectedSegment=NSInteger(_baked ? Mode::Baked : Mode::Live);
+    [_mode setEnabled:_tape.size()>0 forSegment:NSInteger(Mode::Baked)];
+    _capture.title=_capturing ? finish : capture;
+    _capture.toolTip=_capturing ? endCapture : startCapture;
+    _capture.contentTintColor=_capturing ? NSColor.systemRedColor : NSColor.labelColor;
+    _capture.enabled=!_baked;
+    _hint.hidden=_baked;
+    _timeline.hidden=!_baked;
+    _timeline.maxValue=_tape.size()>1 ? _tape.size()-1 : 1;
+    _timeline.enabled=_tape.size()>1;
+    _play.enabled=!_baked || _timeline.enabled;
+}
+- (void)appendFrame {
+    _tape.append(_simulated,_airFrame ? _airFrame : std::make_shared<State>(_system->state()));
+}
+- (void)pauseReplay {
+    [_replay invalidate];
+    _replay=nil;
+}
+- (void)enterBaked:(BOOL)baked {
+    if (_baked==baked || (baked && !_tape.size())) return;
+    [_view cancelGrab];
+    [self pauseReplay];
+    _baked=baked;
+    _capturing=NO;
+    _index=0;
+    // An outstanding air batch can still publish its completed live state.
+    // presentStep stops the chain before the next submit while reviewing.
+    if (baked && !_airFrame) [self stop];
+    if (!baked) [self start];
+    [self refreshTransport];
+    [self drawState];
+}
+- (void)changeMode:(NSSegmentedControl *)sender {
+    [self enterBaked:sender.selectedSegment==NSInteger(Mode::Baked)];
+}
+- (void)toggleCapture:(id)sender {
+    if (_baked || !_system) return;
+    if (_capturing) { [self enterBaked:YES]; return; }
+    _tape.clear();
+    _capturing=YES;
+    if (!_airReset) [self appendFrame];
+    [self refreshTransport];
+    [self drawState];
+}
+- (void)seekFrame:(NSInteger)index {
+    [self pauseReplay];
+    _index=std::clamp<NSInteger>(index,0,_tape.size()-1);
+    [self refreshTransport];
+    [self drawState];
+}
+- (void)scrub:(NSSlider *)sender {
+    if (_baked) [self seekFrame:std::lround(sender.doubleValue)];
+}
+- (void)replayTick {
+    const double time=_origin+_scale*(CACurrentMediaTime()-_last);
+    const auto next=_tape.indexAt(time);
+    if (_index==next) return;
+    _index=next;
+    if (_index+1==_tape.size()) {
+        [self pauseReplay];
+        [self refreshTransport];
+    }
+    [self drawState];
+}
+- (void)togglePlay:(id)sender {
+    if (!_system || !_play.enabled) return;
+    if (!_baked) {
+        [_view cancelGrab];
+        _paused=!_paused;
+        if (!_paused) [self start];
+        else if (!_airFrame) [self stop];
+    } else if (_replay) [self pauseReplay];
+    else {
+        if (_index+1==_tape.size()) _index=0;
+        _origin=_tape.time(_index);
+        _last=CACurrentMediaTime();
+        __weak Interaction *owner=self;
+        _replay=[NSTimer scheduledTimerWithTimeInterval:tickInterval repeats:YES block:^(NSTimer *) { [owner replayTick]; }];
+    }
+    [self refreshTransport];
+    [self drawState];
+}
+- (BOOL)handleKey:(NSEvent *)event {
+    if (!self.active) return NO;
+    auto key=event.charactersIgnoringModifiers;
+    if ([key isEqual:space]) [self togglePlay:nil];
+    else if (_baked && key.length==1 && [key characterAtIndex:0]==NSLeftArrowFunctionKey)
+        [self seekFrame:NSInteger(_index)-1];
+    else if (_baked && key.length==1 && [key characterAtIndex:0]==NSRightArrowFunctionKey)
+        [self seekFrame:NSInteger(_index)+1];
+    else return NO;
+    return YES;
+}
 - (BOOL)hasValve { return _system && [self frameState].quickExhaust.has_value(); }
 - (void)issue:(Command)command {
     if (_airFrame) _commands.emplace_back(std::move(command));
@@ -106,6 +276,7 @@ cad::Vec3 metres(simd_float3 point) {
 }
 - (void)setSupply:(BOOL)supplying {
     if (!self.hasValve) return;
+    if (_baked) { [self drawState]; return; }
     try {
         _switching=YES;
         [self issue:[supplying](System& world){ world.setSupply(supplying); }];
@@ -121,10 +292,10 @@ cad::Vec3 metres(simd_float3 point) {
 // Playback is a presentation choice. Pressure is a boundary condition.
 // Reuse the entire world only when every other solver input still matches.
 - (BOOL)updateLiveFrom:(NSDictionary *)previous to:(NSDictionary *)next {
-    if (!self.hasValve || !next[valveKey]) return NO;
+    if (!_system || !next || !previous) return NO;
     NSNumber *before=previous[valveKey][supplyKey], *after=next[valveKey][supplyKey];
-    if (!before || !after) return NO;
-    const bool pressureChanged=![before isEqual:after];
+    if ((before || after) && (!before || !after || !self.hasValve)) return NO;
+    const bool pressureChanged=before && ![before isEqual:after];
     const double scale=[next[playbackKey] doubleValue];
     if (!(scale>0 && scale<=1) || (!pressureChanged && scale==_scale)) return NO;
     NSMutableDictionary *expected=[previous mutableCopy];
@@ -147,8 +318,13 @@ cad::Vec3 metres(simd_float3 point) {
         expected[parameters]=b;
     }
     if (![expected isEqual:next]) return NO;
+    if (_replay) {
+        _origin=[self displayTime];
+        _last=CACurrentMediaTime();
+    }
     _scale=scale;
     if (pressureChanged) {
+        if (_baked) [self enterBaked:NO];
         _switching=YES;
         _supply=after.doubleValue;
         [self issue:[pascals=_supply](System& world){ world.setSupplyPressure(pascals); }];
@@ -171,6 +347,17 @@ cad::Vec3 metres(simd_float3 point) {
 
 - (void)drawState {
     const auto& state=[self frameState];
+    const double time=[self displayTime];
+    _position.stringValue=time<1 ? [NSString stringWithFormat:milliseconds,time*msPerSecond] :
+                                   [NSString stringWithFormat:seconds,time];
+    if (_baked) _timeline.integerValue=_index;
+    else {
+        if (_tape.size()>1) _hint.stringValue=[NSString stringWithFormat:_capturing ? capturing : frameCount,
+                                                      (unsigned long)_tape.size()];
+        else _hint.stringValue=_capturing ? capturingStart : (_tape.size() ? capturedPose : captureHint);
+        _hint.textColor=_capturing ? NSColor.systemRedColor : NSColor.secondaryLabelColor;
+    }
+    if (!state.air) _title.stringValue=_baked ? bakedLabel : _paused ? pausedLabel : _defaultTitle;
     std::vector<simd_float4x4> transforms;
     transforms.reserve(state.bodies.size());
     for (const auto& body:state.bodies) {
@@ -241,18 +428,22 @@ cad::Vec3 metres(simd_float3 point) {
         auto device=[NSString stringWithUTF8String:air->device.c_str()];
         auto caption=air->backend==cad::air::coupledBackend ? coupledTitle : [NSString stringWithFormat:airTitle,backend];
         if (![_title.stringValue isEqual:caption]) _title.stringValue=caption;
-        auto timing=_playback.running ?
-            [NSString stringWithFormat:airTime,_simulated*msPerSecond,_playback.liveRate,_scale] :
-            [NSString stringWithFormat:airIdle,_simulated*msPerSecond,_scale];
+        auto timing=_baked ? [NSString stringWithFormat:bakedTime,_scale] : _paused ? pausedLabel :
+            _playback.running ? [NSString stringWithFormat:airTime,_playback.liveRate,_scale] :
+            [NSString stringWithFormat:airIdle,_scale];
         [summary insertObject:timing atIndex:0];
         const double average=_playback.elapsed>0 ? _simulated/_playback.elapsed : 0;
-        auto help=[NSString stringWithFormat:airTiming,device,air->transportSteps,air->submissions,
+        auto help=_baked ? [NSString stringWithFormat:capturedGrid,device,air->transportSteps] :
+            [NSString stringWithFormat:airTiming,device,air->transportSteps,air->submissions,
             air->chamberSteps,air->rigidSteps,air->contactSteps,
             _playback.elapsed,average,_playback.lastAdvance*msPerSecond,_playback.lastWork*msPerSecond];
+        auto mesh=[NSString stringWithFormat:airResolution,air->adaptive ? adaptiveAir : uniformAir,
+            air->leafCells,air->coarseCells,air->remeshes,air->cellUpdates,air->uniformUpdates];
+        help=[@[help,mesh] componentsJoinedByString:lineBreak];
         [details insertObject:help atIndex:0];
         _title.toolTip=help;
     } else if (!self.pressureBar.panel.hidden)
-        [summary insertObject:[NSString stringWithFormat:timeFormat,_simulated*msPerSecond,_scale] atIndex:0];
+        [summary insertObject:[NSString stringWithFormat:speedFormat,_scale] atIndex:0];
     else if (!details.count) [summary insertObject:freeMotion atIndex:0];
     if (state.quickExhaust) [summary addObject:[NSString stringWithFormat:state.air ? airTravel : travelPair,
         std::max(0.,-state.joints[_pilotIndex].position)*mmPerMetre,
@@ -284,7 +475,7 @@ cad::Vec3 metres(simd_float3 point) {
 }
 - (void)start {
     _quiet=0;
-    if (_timer || _playback.running) return;
+    if (_paused || _baked || _timer || _playback.running) return;
     _last=CACurrentMediaTime();
     if (_airFrame) {
         _playback.start(_last);
@@ -302,11 +493,16 @@ cad::Vec3 metres(simd_float3 point) {
     _switching=NO;
     _commands.clear();
     _simulated=0;
+    [self pauseReplay];
+    _paused=_baked=_airReset=NO;
+    _index=0;
 }
 - (void)load:(NSDictionary *)model {
     [self stop];
     [_view cancelGrab];
     [self clearClock];
+    _capturing=NO;
+    _tape.clear();
     _airFrame.reset();
     _title.stringValue=_defaultTitle;
     _title.toolTip=nil;
@@ -353,6 +549,7 @@ cad::Vec3 metres(simd_float3 point) {
         }
         _system=std::make_shared<System>(std::move(assembly.assembly),std::move(config));
         if (_system->state().air) _airFrame=std::make_shared<State>(_system->state());
+        [self refreshTransport];
         [self drawState];
         [self start];
     } catch (const std::exception &e) {
@@ -365,17 +562,24 @@ cad::Vec3 metres(simd_float3 point) {
     [_view cancelGrab];
     if (!_system) return;
     [self clearClock];
+    if (_capturing) _tape.clear();
+    _airReset=bool(_airFrame);
     // A reset can supersede a queued regulator edit. Keep its chosen
     // pressure even when the old command never reached the worker.
     [self issue:[pascals=_supply](System& world){
         if (pascals>0) world.setSupplyPressure(pascals);
         world.reset();
     }];
-    if (!_airFrame) [self drawState];
+    if (!_airFrame) {
+        if (_capturing) [self appendFrame];
+        [self drawState];
+    }
+    [self refreshTransport];
     [self start];
 }
 - (void)begin:(NSUInteger)body point:(simd_float3)target {
     if (!_system) return;
+    if (_baked || _paused) { [_view cancelGrab]; return; }
     try {
         [self issue:[body,target](System& world){ world.grab(cad::BodyId(body),metres(target)); }];
         _held=YES;
@@ -398,7 +602,13 @@ cad::Vec3 metres(simd_float3 point) {
 }
 - (void)presentStep:(double)dt {
     _simulated+=dt;
-    const auto& s=[self frameState];
+    if (_capturing) [self appendFrame];
+    if (_paused || _baked) {
+        [self stop];
+        [self drawState];
+        return;
+    }
+    const auto& s=[self liveState];
     bool quiet=!_held && _commands.empty() && _simulated>=_heatEnd;
     if (s.air && s.air->active) quiet=false;
     if (const auto& q=s.quickExhaust)
@@ -420,13 +630,15 @@ cad::Vec3 metres(simd_float3 point) {
     auto world=_system;
     auto commands=std::exchange(_commands,{});
     const auto generation=_generation;
+    const bool reset=_airReset;
     __weak Interaction *owner=self;
     dispatch_async(_worker,^{
-        std::shared_ptr<const State> frame;
+        std::shared_ptr<const State> frame,initial;
         NSString *failure=nil;
         const double started=CACurrentMediaTime();
         try {
             for (const auto& command:commands) command(*world);
+            if (reset) initial=std::make_shared<State>(world->state());
             frame=std::make_shared<State>(world->step(batch.advance));
         } catch (const std::exception& e) {
             world->release();
@@ -436,12 +648,17 @@ cad::Vec3 metres(simd_float3 point) {
         auto publish=^{
             Interaction *live=owner;
             if (!live || generation!=live->_generation) return;
+            live->_airReset=NO;
             if (failure) {
                 [live stop];
                 live->_commands.clear();
                 [live->_view cancelGrab];
                 live->_label.stringValue=failure;
             } else {
+                if (initial && live->_capturing) {
+                    live->_tape.append(0,initial);
+                    [live refreshTransport];
+                }
                 live->_airFrame=frame;
                 live->_playback.complete(batch,finished-started,CACurrentMediaTime());
                 [live presentStep:batch.advance];

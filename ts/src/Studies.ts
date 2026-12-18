@@ -5,6 +5,9 @@ import type {
 
 export const Integrator = Object.freeze({ XPBD: "xpbd" } as const)
 export const Analysis = Object.freeze({ LinearStatic: "linearStatic" } as const)
+export const BarLoad = Object.freeze({ Axial: "axial", Cantilever: "cantilever" } as const)
+export type BarLoadCase = typeof BarLoad[keyof typeof BarLoad]
+const BAD_LOAD = "Choose an axial or cantilever bar load"
 const BAD_TIMESTEP = "Use XPBD with a positive step and a positive integer substep count"
 const BAD_ANALYSIS = "Use a linear static bar study with positive resolution and safety factor"
 const BAD_SEARCH = "Vary distinct, bounded inputs and provide a positive evaluation budget"
@@ -64,29 +67,45 @@ export interface StressResult {
   readonly iterations: number
   readonly nodes: number
   readonly elements: number
+  /** Cell counts. Nodal fields use x + (nx+1)*(y + (ny+1)*z) in solid coordinates. */
+  readonly nx: number
+  readonly ny: number
+  readonly nz: number
+  /** Volume-weighted von Mises equivalent stress in Pa. */
   readonly field: Float32Array
+  /** Volume-weighted signed axial stress σxx in Pa. */
+  readonly axialStress: Float32Array
+  /** Interleaved local xyz displacement in metres. */
+  readonly displacements: Float32Array
 }
-interface BarOptions<M extends Model> {
+interface BarOptions<M extends Model, Settings> {
   readonly analysis: typeof Analysis.LinearStatic
   readonly bar: (parts: M["parts"]) => Solid3D<FeatureMap>
-  readonly force: Newtons | symbol
-  readonly resolution?: number
+  /** Total force distributed on the +X face. Positive loads act along +X for
+   * an axial study and along −Z for a cantilever clamped at the −X face. */
+  readonly force: Newtons | symbol | ((settings: Readonly<Settings>) => Newtons)
+  readonly loadCase?: BarLoadCase
+  readonly resolution?: number | ((settings: Readonly<Settings>) => number)
   readonly targetSafetyFactor?: number
 }
-export interface StressStudy<M extends Model> extends Required<BarOptions<M>> {
+export interface StressStudy<M extends Model, Settings = never> extends Required<BarOptions<M, Settings>> {
   readonly model: Factory<M>
 }
-export function stress<M extends Model>(model: Factory<M>, options: BarOptions<M>): StressStudy<M> {
-  const { resolution = DEFAULT_RESOLUTION, targetSafetyFactor = 1 } = options
-  if (options.analysis !== Analysis.LinearStatic || !Number.isSafeInteger(resolution) || resolution < 1 ||
+export function stress<M extends Model, Settings = unknown>(
+  model: (settings: Settings) => M, options: BarOptions<M, Settings>,
+): StressStudy<M, Settings> {
+  const { resolution = DEFAULT_RESOLUTION, targetSafetyFactor = 1, loadCase = BarLoad.Axial } = options
+  if (loadCase !== BarLoad.Axial && loadCase !== BarLoad.Cantilever) throw new RangeError(BAD_LOAD)
+  if (options.analysis !== Analysis.LinearStatic ||
+      (typeof resolution !== "function" && (!Number.isSafeInteger(resolution) || resolution < 1)) ||
       !Number.isFinite(targetSafetyFactor) || targetSafetyFactor <= 0) throw new RangeError(BAD_ANALYSIS)
-  return Object.freeze({ ...options, model, resolution, targetSafetyFactor })
+  return Object.freeze({ ...options, model, resolution, targetSafetyFactor, loadCase })
 }
 
 export interface Candidate<C extends Controls> {
   readonly settings: Readonly<Infer<C>>
   readonly model: { readonly mass: Kilograms }
-  stress<M extends Model>(study: StressStudy<M>): StressResult
+  stress<M extends Model>(study: StressStudy<M, Infer<C>>): StressResult
 }
 export interface Search<C extends Controls> {
   readonly controls: C

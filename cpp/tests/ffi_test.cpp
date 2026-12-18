@@ -76,6 +76,7 @@ int main() {
         CadBody body{};
         CadMesh mesh{};
         CadStress stress{};
+        CadBarFields fields{};
         uint32_t count = 1;
         double safety = 0, vm = 0;
         check(cad_body(nullptr,guide,&body) < 0 && *cad_error(nullptr), "null handle");
@@ -84,6 +85,7 @@ int main() {
         check(cad_mesh(e,guide,block,&mesh) < 0, "unloaded mesh");
         check(cad_slide_read(e,&state) < 0 && cad_physics_step(e,dt,1) < 0, "missing slide");
         check(cad_stress_field(e,study,&count) == nullptr && count == 0, "missing field");
+        check(cad_bar_fields(e,study,&fields)<0,"missing bar fields");
         const SceneBytes scene;
         check(scene.load(e) == 0 && !*cad_error(e), "load");
         check(cad_body(e,slider,&body) == 0 && near(body.mass_kg,totalMass), "compound mass");
@@ -141,8 +143,19 @@ int main() {
         check(cad_define_bar(e,study,guide,block,0,resolution) == 0
               && !cad_stress_field(e,study,&count), "study redefinition");
         check(cad_stress_solve(e,study,&safety,&vm) == 0 && vm == 0 && std::isinf(safety), "zero load");
+        check(cad_define_bar_load(e,study,guide,block,tension,resolution,CAD_BAR_CANTILEVER)==0 &&
+              cad_bar_fields(e,study,&fields)<0,"redefining the bar invalidates its fields");
+        check(cad_stress_solve(e,study,&safety,&vm)==0 && cad_stress_read(e,study,&stress)==0 &&
+              cad_bar_fields(e,study,&fields)==0,"cantilever solution");
+        check(fields.nx==resolution && (fields.nx+1)*(fields.ny+1)*(fields.nz+1)==stress.nodes,
+              "bar grid counts");
+        check(fields.displacements[xyz*fields.nx+xyz-1]<0,
+              "cantilever downward motion");
+        check(fields.axial_stress[0]<0 && fields.axial_stress[stress.nodes-1-fields.nx]>0,
+              "cantilever signed bending stress");
         check(SceneBytes(true).load(e) == 0 && cad_slide_read(e,&state) < 0
-              && !cad_stress_field(e,study,&count), "successful reload invalidation");
+              && !cad_stress_field(e,study,&count) && cad_bar_fields(e,study,&fields)<0,
+              "successful reload invalidation");
         check(cad_mesh(e,slider,block,&mesh) < 0 &&
               cad_resolve_constraints(e,&dof,&residual) < 0 && *cad_error(e)
               && cad_slide_begin(e,joint,&state) < 0, "conflicting locked mates");

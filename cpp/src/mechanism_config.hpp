@@ -17,7 +17,7 @@ inline Config readConfig(std::span<const double> data) {
     constexpr std::size_t origin=0, axis=3, spacing=6, widthCells=7, depthCells=8;
     static_assert((valveWidth+outletWidth)%coilWidth!=0 && outletWidth%coilWidth!=0);
     constexpr double valveTag=-1;
-    if (data.size()<header || data.size()>header+(width+coilWidth)*maxLinks+valveWidth+outletWidth)
+    if (data.size()<header || data.size()>header+(width+coilWidth)*maxLinks+valveWidth+outletWidth+1)
         throw std::invalid_argument(invalid);
     for (double value:data) if (!std::isfinite(value)) throw std::invalid_argument(invalid);
     const auto count=data[header-1];
@@ -29,6 +29,12 @@ inline Config readConfig(std::span<const double> data) {
         return BodyId(n);
     };
     Config config{{data[0],data[1],data[2]},{},{}};
+    const bool adaptive=(data.size()-firstCoil)%coilWidth==(valveWidth+outletWidth+1)%coilWidth;
+    if (adaptive) {
+        if (data.size()<firstCoil+valveWidth+outletWidth+1 || data.back()!=1)
+            throw std::invalid_argument(invalid);
+        data=data.first(data.size()-1);
+    }
     const auto remaining=data.size()-firstCoil;
     if (remaining>=valveWidth+outletWidth && (remaining-valveWidth-outletWidth)%coilWidth==0) {
         const auto outlet=data.last(outletWidth);
@@ -41,7 +47,7 @@ inline Config readConfig(std::span<const double> data) {
             return static_cast<unsigned>(n);
         };
         config.outlet=air::Outlet{triple(origin),triple(axis),outlet[spacing],
-                                  extent(outlet[widthCells]),extent(outlet[depthCells])};
+                                  extent(outlet[widthCells]),extent(outlet[depthCells]),adaptive};
         data=data.first(data.size()-outletWidth);
     }
     if ((data.size()-firstCoil)%coilWidth==valveWidth) {

@@ -40,6 +40,15 @@ struct AirVertex {
     float3 cell;
     uint layer [[flat]];
 };
+struct SurfacePaint { float4 tint; uint indexed; };
+struct SurfaceVertex { float4 position [[position]]; float3 color; float ratio; };
+struct StudyGlyph { float4 clip, delta; float3 tint; };
+struct StudyVertex {
+    float4 position [[position]];
+    float2 local;
+    float span, depth;
+    float3 tint;
+};
 struct Vertex { float4 position [[position]]; float3 color; };
 struct Plane { float4 position [[position]]; float2 ndc; };
 constant float3 sky = {0.963, 0.973, 0.984};
@@ -76,6 +85,11 @@ constant float arrowHeadShare = 0.75f, arrowMinPixels = 3.f;
 constant float arrowVolumeAlpha = 0.32f, arrowSliceAlpha = 0.97f;
 constant uint arrowLayerStride = 3;
 constant float3 arrowTint = {0.015f,0.075f,0.12f};
+// Study vectors use logical points. A circle distinguishes end-on movement.
+constant float studyMinSpan=15.f, studyMaxSpan=32.f, endOn=0.20f;
+constant float studyHead=8.f, studyWidth=4.2f, studyShaft=1.25f;
+constant float markRadius=5.f, markStroke=0.85f, dotRadius=1.55f, crossRadius=3.f;
+constant float casing=0.95f, padding=2.f, antialias=0.4f;
 constant uint panelVertices = 6;
 constant float2 portCorners[] = {{-1,-1},{1,-1},{1,1},{-1,1}};
 constant uint ringTriangle[] = {0,0,1,0,1,1};
@@ -113,23 +127,31 @@ float3 stressColor(float stressRatio, float diffuse) {
     return stress*(stressAmbient+stressDiffuse*diffuse);
 }
 
-vertex Vertex surface(uint id [[vertex_id]], const device float3 *points [[buffer(0)]],
-                      constant Camera &cam [[buffer(1)]], constant float4 &paint [[buffer(2)]],
-                      constant float &stressRatio [[buffer(3)]]) {
+vertex SurfaceVertex surface(uint id [[vertex_id]], const device float3 *points [[buffer(0)]],
+                             constant Camera &cam [[buffer(1)]], constant SurfacePaint &material [[buffer(2)]],
+                             const device float *ratios [[buffer(3)]]) {
     uint i = id - id % 3;
     float3 localNormal = cross(points[i+1] - points[i], points[i+2] - points[i]);
     float3 n = normalize((cam.model * float4(localNormal, 0)).xyz);
     const float4 position=cam.clip * (cam.model * float4(points[id], 1));
     // Keep the stress reading independent of selection. The feature edges
     // still use selection highlighting.
-    if (stressRatio>=0) return {position,stressColor(stressRatio,saturate(dot(n, light)))};
+    const float stressRatio=ratios[material.indexed ? id : 0];
+    if (stressRatio>=0) return {position,float3(saturate(dot(n,light))),stressRatio};
+    const float4 paint=material.tint;
     float3 eye = -normalize(cam.world[2].xyz);
     float3 halfVector = normalize(light + eye);
     float diffuse = 0.64 + 0.45 * saturate(dot(n, light)) + 0.07 * n.z;
     float3 specular = 0.18 * pow(saturate(dot(n,halfVector)), 30.0);
     float rim = 0.06 * pow(1.0 - saturate(dot(n, eye)), 3.0);
     float3 tint = mix(paint.rgb, selectionBlue, paint.a);
-    return {position, tint * diffuse + specular + rim};
+    return {position, tint * diffuse + specular + rim,stressRatio};
+}
+
+// Interpolate the scalar before applying the ramp. A triangle spanning
+// zero to yield must pass through the same intermediate colors as the key.
+fragment float4 surfaceColor(SurfaceVertex v [[stage_in]]) {
+    return float4(v.ratio>=0 ? stressColor(v.ratio,v.color.x) : v.color,1);
 }
 
 Vertex onGround(float3 p, constant Camera &cam) {
@@ -328,3 +350,51 @@ vertex Vertex outline(uint id [[vertex_id]], const device float3 *points [[buffe
 }
 
 fragment float4 colorize(Vertex v [[stage_in]]) { return float4(v.color, 1); }
+
+// The arrow extends in front of the moving surface. Its tip is anchored
+// for retreating samples, its tail for approaching ones. The same depth
+// buffer as the model occludes the glyph behind unrelated solids.
+vertex StudyVertex studyVector(uint id [[vertex_id]], uint index [[instance_id]],
+                               const device StudyGlyph *glyphs [[buffer(0)]],
+                               constant Camera &cam [[buffer(1)]]) {
+    const auto glyph=glyphs[index];
+    const float projected=length(glyph.delta.xy);
+    const float depth=glyph.delta.z;
+    const float2 corner=corners[id];
+    float4 position=glyph.clip;
+    float span=0;
+    float2 local, offset;
+    if (projected<endOn) {
+        local=float2(2*corner.x-1,corner.y)*(markRadius+markStroke+padding);
+        offset=local;
+    } else {
+        const float2 dir=glyph.delta.xy/projected;
+        span=mix(studyMinSpan,studyMaxSpan,glyph.delta.w);
+        local=float2(mix(-padding,span+padding,corner.x),corner.y*(studyWidth+padding));
+        const float along=local.x-(depth>0 ? span : 0);
+        offset=dir*along+float2(-dir.y,dir.x)*local.y;
+        position.z+=along*depth/projected;
+    }
+    position.xy+=2*offset/cam.viewport.xy;
+    position.z-=edgeBias;
+    return {position,local,span,depth,glyph.tint};
+}
+
+fragment float4 studyArrow(StudyVertex v [[stage_in]]) {
+    const float x=v.local.x, y=abs(v.local.y);
+    float distance;
+    if (v.span>0) {
+        const float neck=v.span-studyHead;
+        const float shaft=max(max(-x,x-neck-studyShaft),y-studyShaft);
+        const float head=max(neck-x,y-(v.span-x)*studyWidth/studyHead);
+        distance=min(shaft,head);
+    } else {
+        const float r=length(v.local);
+        const float ring=abs(r-markRadius)-markStroke;
+        const float mark=v.depth<0 ? r-dotRadius : max(r-crossRadius,abs(abs(x)-y)-markStroke);
+        distance=min(ring,mark);
+    }
+    const float alpha=1-smoothstep(casing-antialias,casing+antialias,distance);
+    if (alpha<=0) discard_fragment();
+    return float4(mix(v.tint,arrowTint,smoothstep(-antialias,antialias,distance)),alpha);
+}

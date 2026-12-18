@@ -33,10 +33,15 @@ interface Recorder {
   samples: MotionSample[]
 }
 
-export function sampleMotion<M extends Model>(scene: Scene, model: M, jointIds: ReadonlyMap<Joint, number>,
-                                             study: PhysicsStudy<M>, maxSamples = DEFAULT_SAMPLES): SampledTrace {
+export function sampleLimit(maxSamples = DEFAULT_SAMPLES) {
   if (!Number.isInteger(maxSamples) || maxSamples < MIN_SAMPLES || maxSamples > MAX_SAMPLES)
     throw new RangeError(BAD_SAMPLES)
+  return maxSamples
+}
+
+export function sampleMotion<M extends Model>(scene: Scene, model: M, jointIds: ReadonlyMap<Joint, number>,
+                                             study: PhysicsStudy<M>, maxSamples?: number): SampledTrace {
+  maxSamples=sampleLimit(maxSamples)
   const samples: MotionSample[] = []
   const summary = simulate(scene, model, jointIds, study, { maxSamples, samples })
   return Object.freeze({ ...summary, samples: Object.freeze(samples) })
@@ -44,6 +49,31 @@ export function sampleMotion<M extends Model>(scene: Scene, model: M, jointIds: 
 
 export function simulate<M extends Model>(scene: Scene, model: M, jointIds: ReadonlyMap<Joint, number>,
                                          study: PhysicsStudy<M>, recorder?: Recorder): Trace {
+  const motion = beginMotion(scene, model, jointIds, study)
+  const { duration, steps } = motion
+  const stride = recorder ? Math.ceil(steps / (recorder.maxSamples - 1)) : steps
+  let state = motion.initial
+  recorder?.samples.push(Object.freeze({ ...state, time: u.s(0) }))
+  for (let i = 0; i < steps;) {
+    i = Math.min(steps, i + stride)
+    state = motion.advanceTo(i)
+    recorder?.samples.push(Object.freeze({ ...state, time: i === steps ? duration : u.s(i * study.step) }))
+  }
+  return Object.freeze({ ...state, duration, steps, releasedAt: motion.releasedAt })
+}
+
+// The recording duration bounds traces only. A live iterator advances one
+// outer step per request, leaving the native state untouched while paused.
+export function* motionFrames<M extends Model>(scene: Scene, model: M, jointIds: ReadonlyMap<Joint, number>,
+                                              study: PhysicsStudy<M>): Generator<MotionSample> {
+  const motion = beginMotion(scene, model, jointIds, study)
+  yield Object.freeze({ ...motion.initial, time: u.s(0) })
+  for (let tick = 1; ; tick++)
+    yield Object.freeze({ ...motion.advanceTo(tick), time: u.s(tick * study.step) })
+}
+
+function beginMotion<M extends Model>(scene: Scene, model: M, jointIds: ReadonlyMap<Joint, number>,
+                                      study: PhysicsStudy<M>) {
   const slides = Object.entries(model.jointsMap).filter(
     (entry): entry is [string, SlideJoint] => entry[1].kind === SLIDE)
   if (slides.length !== 1) throw new Error(ONE_SLIDE)
@@ -84,9 +114,7 @@ export function simulate<M extends Model>(scene: Scene, model: M, jointIds: Read
     throw new Error(BAD_DURATION)
 
   let state = scene.begin(index)
-  const stride = recorder ? Math.ceil(steps / (recorder.maxSamples - 1)) : steps
-  let boundary = stride
-  recorder?.samples.push(Object.freeze({ ...state, time }))
+  let tick = 0
   function checkRelease() {
     if (releasedAt === undefined && drive?.until?.(state)) {
       next?.()
@@ -96,17 +124,16 @@ export function simulate<M extends Model>(scene: Scene, model: M, jointIds: Read
   checkRelease()
   // Split a native batch only at a decision or sample boundary. The native
   // step, substeps and frequency of drive checks never depend on the stride.
-  for (let i = 0; i < steps;) {
-    const active = releasedAt === undefined ? drive : undefined
-    const ticks = active?.until ? 1 : boundary - i
-    state = scene.step(step, substeps, ticks, active?.force ?? ZERO_FORCE, ...gravity)
-    i += ticks
-    time = u.s(i * step)
-    if (recorder && i === boundary) {
-      recorder.samples.push(Object.freeze({ ...state, time: i === steps ? duration : time }))
-      boundary = Math.min(steps, boundary + stride)
+  function advanceTo(boundary: number) {
+    while (tick < boundary) {
+      const active = releasedAt === undefined ? drive : undefined
+      const ticks = active?.until ? 1 : boundary - tick
+      state = scene.step(step, substeps, ticks, active?.force ?? ZERO_FORCE, ...gravity)
+      tick += ticks
+      time = u.s(tick * step)
+      checkRelease()
     }
-    checkRelease()
+    return state
   }
-  return Object.freeze({ ...state, duration, steps, releasedAt })
+  return { initial: state, advanceTo, duration, steps, get releasedAt() { return releasedAt } }
 }

@@ -8,29 +8,34 @@
 namespace {
 using Run = std::shared_ptr<const cad::wave::Solution>;
 using cad::wave::Frame;
+using LiveGrid = cad::wave::detail::Grid;
 constexpr CGFloat width=920, height=604, minWidth=756, minHeight=496;
 constexpr CGFloat margin=22, header=84, footer=97, corner=11;
 constexpr CGFloat panelLeft=55, panelRight=26, panelTop=52, panelBottom=56, panelGap=53;
 constexpr CGFloat pressureShare=0.64, lineWidth=2, areaOpacity=0.085, numberSize=11;
 constexpr CGFloat legendLength=20, legendInset=28, dash[]={4,4};
-constexpr CGFloat reactionWidth=112, cellsWidth=184, controlGap=20;
+constexpr CGFloat modeWidth=132, reactionWidth=112, cellsWidth=184, controlGap=20, titleWidth=230;
 constexpr CGFloat buttonSize=32, controlsY=48, trackLeft=138, timeWidth=182;
 constexpr unsigned background=0x151921, panel=0x1d222b, grid=0x363d49, active=0x304865;
 constexpr unsigned text=0xf0f3f7, muted=0xa5b2c4, pressure=0x82c5ff, reacted=0x64d8c2, marker=0xffb86b;
 constexpr double initialScale=2, tickStep=0.5, normalisedMax=1;
 constexpr int positions=8;
-constexpr NSInteger defaultMesh=1, reactionOn=1;
+constexpr NSInteger defaultMesh=1, reactionOn=1, liveSegment=0;
 constexpr NSTimeInterval playDuration=5, refresh=1./60.;
+constexpr NSTimeInterval liveInterval=playDuration/(cad::wave::frameCount-1);
 NSString *const windowTitle=@"Forge   /   Detonation wave", *const heading=@"Detonation wave";
-NSString *const subtitle=@"1D benchmark   ·   All quantities are dimensionless";
+NSString *const subtitle=@"1D benchmark   ·   Dimensionless";
 NSString *const note=@"The wave is already moving at the start. The reaction uses an idealized source term.";
 NSString *const reactionLabel=@"Reaction", *const cellsLabel=@"Cells";
+NSString *const runModeLabel=@"Run mode", *const liveHint=@"Live   ·   Space to play or pause   ·   → to solve the next sample";
+NSArray<NSString *> *const runModes=@[@"Live",@"Baked"];
 NSArray<NSString *> *const modes=@[@"Off",@"On"], *const meshes=@[@"200",@"400",@"800"];
 NSString *const pressureLabel=@"Pressure", *const reactedLabel=@"Reacted fraction", *const position=@"Position  x";
 NSString *const frontFormat=@"Front   x = %.3f", *const tickFormat=@"%.1f";
 NSString *const playIcon=@"play.fill", *const pauseIcon=@"pause.fill";
 NSString *const previousIcon=@"backward.frame.fill", *const nextIcon=@"forward.frame.fill";
-NSString *const play=@"Play   Space", *const pauseTitle=@"Pause   Space", *const scrub=@"Recorded sample";
+NSString *const play=@"Play   Space", *const pauseTitle=@"Pause   Space", *const scrub=@"Baked sample";
+NSString *const restartIcon=@"arrow.counterclockwise", *const restart=@"Reset to initial state";
 NSString *const previous=@"Previous sample   ←", *const next=@"Next sample   →", *const space=@" ";
 NSString *const keyFormat=@"%C";
 NSString *const timeFormat=@"t = %.3f     %ld / %ld", *const empty=@"", *const loading=@"Solving wave…";
@@ -59,6 +64,10 @@ void line(CGFloat x, CGFloat y, CGFloat toX, CGFloat toY, unsigned rgb, BOOL das
 void legend(NSString *label, unsigned rgb, CGFloat x, CGFloat y) {
     line(x,y,x+legendLength,y,rgb,rgb==marker);
     type(label,x+legendInset,y,rgb,13);
+}
+double pressureScale(const Frame& frame) {
+    const double peak=*std::max_element(frame.pressure.begin(),frame.pressure.end());
+    return std::ceil(peak/tickStep)*tickStep;
 }
 
 // The two profiles share the same horizontal scale. Cell centres carry the
@@ -149,13 +158,14 @@ NSImage *icon(NSString *name,NSString *title) {
 @end
 @implementation WaveStudy {
     WavePlot *_plot;
-    NSSegmentedControl *_reaction, *_cells;
+    NSSegmentedControl *_runMode, *_reaction, *_cells;
     NSButton *_play, *_prev, *_next;
     NSSlider *_track;
-    NSTextField *_clock;
+    NSTextField *_clock, *_liveHint;
     NSTimer *_timer;
     NSTimeInterval _origin;
     Run _run;
+    std::unique_ptr<LiveGrid> _live;
     NSInteger _index;
     NSUInteger _request;
     double _scale;
@@ -183,8 +193,8 @@ NSImage *icon(NSString *name,NSString *title) {
         [root addSubview:field];
         return field;
     };
-    label(heading,NSMakeRect(margin,height-44,360,28),21,text,NSViewMinYMargin);
-    label(subtitle,NSMakeRect(margin,height-65,390,18),12,muted,NSViewMinYMargin);
+    label(heading,NSMakeRect(margin,height-44,titleWidth,28),21,text,NSViewMinYMargin);
+    label(subtitle,NSMakeRect(margin,height-65,titleWidth,18),12,muted,NSViewMinYMargin);
     label(note,NSMakeRect(margin,14,width-2*margin,19),12,muted,NSViewWidthSizable);
     auto choice=[&](NSArray *items,NSString *title,CGFloat left,CGFloat size,NSInteger initial) {
         auto c=[NSSegmentedControl segmentedControlWithLabels:items trackingMode:NSSegmentSwitchTrackingSelectOne
@@ -198,8 +208,10 @@ NSImage *icon(NSString *name,NSString *title) {
         return c;
     };
     const auto cellLeft=width-margin-cellsWidth;
+    const auto reactionLeft=cellLeft-reactionWidth-controlGap;
     _cells=choice(meshes,cellsLabel,cellLeft,cellsWidth,defaultMesh);
-    _reaction=choice(modes,reactionLabel,cellLeft-reactionWidth-controlGap,reactionWidth,reactionOn);
+    _reaction=choice(modes,reactionLabel,reactionLeft,reactionWidth,reactionOn);
+    _runMode=choice(runModes,runModeLabel,reactionLeft-modeWidth-controlGap,modeWidth,liveSegment);
     auto plotFrame=NSMakeRect(margin,footer,width-2*margin,height-header-footer);
     _plot=[[WavePlot alloc] initWithFrame:plotFrame];
     _plot.autoresizingMask=NSViewWidthSizable|NSViewHeightSizable;
@@ -232,6 +244,7 @@ NSImage *icon(NSString *name,NSString *title) {
     _track.continuous=YES;
     _track.accessibilityLabel=scrub;
     [root addSubview:_track];
+    _liveHint=label(liveHint,_track.frame,12,muted,NSViewWidthSizable);
     _clock=label(empty,NSMakeRect(width-timeWidth-margin,controlsY+6,timeWidth,20),13,text,NSViewMinXMargin);
     _clock.font=[NSFont monospacedDigitSystemFontOfSize:13 weight:NSFontWeightMedium];
     _clock.alignment=NSTextAlignmentRight;
@@ -240,7 +253,7 @@ NSImage *icon(NSString *name,NSString *title) {
 
 - (void)showWindow:(id)sender {
     [self.window makeKeyAndOrderFront:sender];
-    if (!_run) [self solve:nil];
+    if (!_run && !_live) [self solve:nil];
 }
 - (void)windowWillClose:(NSNotification *)note { [self pause]; ++_request; }
 - (void)solve:(id)sender {
@@ -248,10 +261,27 @@ NSImage *icon(NSString *name,NSString *title) {
     const NSUInteger request=++_request;
     const unsigned cells=meshes[_cells.selectedSegment].intValue;
     const bool reactive=_reaction.selectedSegment==reactionOn;
-    const BOOL autoplay=!sender;
+    const BOOL live=_runMode.selectedSegment==liveSegment;
     _run.reset();
+    _live.reset();
+    _index=0;
+    _scale=initialScale;
     _prev.enabled=_next.enabled=_track.enabled=_play.enabled=NO;
+    _prev.toolTip=_prev.accessibilityLabel=live ? restart : previous;
+    _prev.image=icon(live ? restartIcon : previousIcon,_prev.toolTip);
+    _prev.keyEquivalent=live ? empty : [NSString stringWithFormat:keyFormat,unichar(NSLeftArrowFunctionKey)];
+    _track.hidden=live;
+    _liveHint.hidden=!live;
     _clock.stringValue=empty;
+    if (live) {
+        try {
+            _live=std::make_unique<LiveGrid>(cells,reactive);
+            [self advanceLive];
+        } catch (const std::exception& ex) {
+            [_plot message:[NSString stringWithUTF8String:ex.what()]];
+        }
+        return;
+    }
     [_plot message:loading];
     __weak WaveStudy *owner=self;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0),^{
@@ -268,18 +298,13 @@ NSImage *icon(NSString *name,NSString *title) {
             if (!study || study->_request!=request) return;
             if (error) { [study->_plot message:error]; return; }
             [study load:result];
-            if (autoplay) [study toggle:nil];
         });
     });
 }
 - (void)load:(Run)result {
     _run=result;
     // Fix the pressure range across time so movement reflects solved values.
-    _scale=initialScale;
-    for (const Frame& frame:_run->frames) {
-        const auto peak=*std::max_element(frame.pressure.begin(),frame.pressure.end());
-        _scale=std::max(_scale,std::ceil(peak/tickStep)*tickStep);
-    }
+    for (const Frame& frame:_run->frames) _scale=std::max(_scale,pressureScale(frame));
     _track.enabled=_play.enabled=YES;
     _track.maxValue=_run->frames.size()-1;
     [self moveTo:_index];
@@ -294,24 +319,61 @@ NSImage *icon(NSString *name,NSString *title) {
     _clock.stringValue=[NSString stringWithFormat:timeFormat,f.time,long(_index+1),long(last+1)];
     [_plot sample:f scale:_scale];
 }
+- (void)advanceLive {
+    if (!_live || _live->done()) return;
+    try {
+        const auto f=_live->next();
+        // Keep only the current grid. Increase the range from observed data
+        // without solving ahead to find the future pressure maximum.
+        _scale=std::max(_scale,pressureScale(f));
+        [_plot sample:f scale:_scale];
+        _prev.enabled=_live->produced()>1;
+        _play.enabled=YES;
+        _next.enabled=!_live->done();
+        _clock.stringValue=[NSString stringWithFormat:timeFormat,f.time,long(_live->produced()),long(cad::wave::frameCount)];
+        if (!_next.enabled) [self pause];
+    } catch (const std::exception& ex) {
+        [self pause];
+        _live.reset();
+        _play.enabled=_prev.enabled=_next.enabled=NO;
+        [_plot message:[NSString stringWithUTF8String:ex.what()]];
+    }
+}
 - (void)pause {
     [_timer invalidate];
     _timer=nil;
     _play.image=icon(playIcon,play);
     _play.toolTip=_play.accessibilityLabel=play;
 }
-- (void)step:(id)sender { [self pause]; [self moveTo:_index+(sender==_next?1:-1)]; }
-- (void)scrub:(id)sender { [self pause]; [self moveTo:std::lround(_track.doubleValue)]; }
+- (void)step:(id)sender {
+    [self pause];
+    if (_live) {
+        if (sender==_next) [self advanceLive];
+        else [self solve:nil];
+    } else if (_run) [self moveTo:_index+(sender==_next?1:-1)];
+}
+- (void)scrub:(id)sender {
+    if (!_run) return;
+    [self pause];
+    [self moveTo:std::lround(_track.doubleValue)];
+}
 - (void)toggle:(id)sender {
     if (_timer) { [self pause]; return; }
-    if (!_next.enabled) [self moveTo:0];
-    const auto& frames=_run->frames;
-    _origin=NSProcessInfo.processInfo.systemUptime-playDuration*frames[_index].time/frames.back().time;
+    if (_live && _live->done()) [self solve:nil];
+    if (!_play.enabled) return;
+    if (_run) {
+        if (!_next.enabled) [self moveTo:0];
+        const auto& frames=_run->frames;
+        _origin=NSProcessInfo.processInfo.systemUptime-playDuration*frames[_index].time/frames.back().time;
+    }
     _play.image=icon(pauseIcon,pauseTitle);
     _play.toolTip=_play.accessibilityLabel=pauseTitle;
-    _timer=[NSTimer scheduledTimerWithTimeInterval:refresh target:self selector:@selector(tick:) userInfo:nil repeats:YES];
+    const auto interval=_live ? liveInterval : refresh;
+    _timer=[NSTimer scheduledTimerWithTimeInterval:interval target:self selector:@selector(tick:) userInfo:nil repeats:YES];
 }
 - (void)tick:(id)sender {
+    if (_live) { [self advanceLive]; return; }
+    if (!_run) return;
     const auto& frames=_run->frames;
     const double elapsed=NSProcessInfo.processInfo.systemUptime-_origin;
     const double t=frames.back().time*elapsed/playDuration;

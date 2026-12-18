@@ -335,3 +335,31 @@ test("a blocked plugin cannot hold back a different worker's reply", DEADLINE, a
   assert.notEqual(first.result.message, second.result.message)
   assert.match(await finish(), /loaded worker/)
 })
+
+for (const study of ["engine","burst-disk"]) {
+  test("agent inspects "+study+" diagnostics without sending mesh or pose buffers",DEADLINE,async t=>{
+    const file=fileURLToPath(new URL("../examples/"+study+".ts",import.meta.url))
+    const {input,send,next,finish}=start(t,"--jobs","1","--model",file)
+    send({id:0,op:"describe"})
+    send({id:1,op:"trace",maxSamples:1})
+    send({id:2,op:"trace",maxSamples:17})
+    input.end()
+    const info=await next()
+    assert.ok(info.result.operations.includes("trace"))
+    assert.ok(!info.result.operations.includes("physics"))
+    assert.equal((await next()).ok,false)
+    const trace=await next()
+    assert.ok(trace.ok,trace.error)
+    const {duration,samples}=trace.result
+    assert.ok(samples.length<=17 && samples.length>2)
+    assert.equal(samples[0].time,0)
+    assert.equal(samples.at(-1).time,duration)
+    assert.ok(samples.some((s:{pressureBar:number})=>s.pressureBar>1))
+    for (const sample of samples) {
+      assert.ok(!("poses" in sample || "replacement" in sample))
+      if (study==="engine") assert.ok(sample.rpm>0)
+      else assert.ok(Number.isFinite(sample.peakStress))
+    }
+    await finish()
+  })
+}

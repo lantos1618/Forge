@@ -2,7 +2,7 @@ import { encode } from "./IrEncoder.ts"
 import { coilMesh } from "./CoilMesh.ts"
 import { createMechanism, type MechanismSpec } from "./Mechanism.ts"
 import { native, type Body, type SolidMesh } from "./Native.ts"
-import { sampleMotion, simulate, type Trace } from "./Simulation.ts"
+import { motionFrames, sampleMotion, simulate, type Trace } from "./Simulation.ts"
 import { u, type Controls, type Infer, type Scalar, type Parts } from "./ModelBuilders.ts"
 import type { Model, PhysicsStudy, StressStudy, StressResult, Search, Candidate } from "./Studies.ts"
 
@@ -26,8 +26,8 @@ export interface MeshPart extends SolidMesh {
   readonly color: string
 }
 
-type Studies<M extends Model> = Record<string, StressStudy<M>>
-interface Config<C extends Controls, M extends Model, S extends Studies<M>> {
+type Studies<M extends Model, C extends Controls> = Record<string, StressStudy<M, Infer<C>>>
+interface Config<C extends Controls, M extends Model, S extends Studies<M, C>> {
   controls: C
   model: (settings: Infer<C>) => M
   physics?: PhysicsStudy<M>
@@ -37,7 +37,7 @@ interface Config<C extends Controls, M extends Model, S extends Studies<M>> {
 type Solvers<S> = { readonly [K in keyof S]: { solve(): Promise<StressResult> } }
 type Bodies<M extends Model> = { readonly [K in keyof M["parts"]]: Body }
 
-function evaluate<C extends Controls, M extends Model, S extends Studies<M>>(
+function evaluate<C extends Controls, M extends Model, S extends Studies<M, C>>(
   config: Config<C, M, S>, settings: Infer<C>,
 ) {
   const model = config.model(settings)
@@ -58,6 +58,14 @@ function evaluate<C extends Controls, M extends Model, S extends Studies<M>>(
     if (!config.physics) throw new Error(MISSING_PHYSICS)
     return motion ??= simulate(scene, model, ir.jointIds, config.physics)
   }
+  function frames() {
+    if (!config.physics) throw new Error(MISSING_PHYSICS)
+    // Each stream owns its native state so traces, dependent stress queries
+    // and other iterators cannot advance or rewind it.
+    const live = new native.Scene(ir.bytes)
+    live.resolve()
+    return motionFrames(live, model, ir.jointIds, config.physics)
+  }
   function trace(maxSamples?: number) {
     if (!config.physics) throw new Error(MISSING_PHYSICS)
     const result = sampleMotion(scene, model, ir.jointIds, config.physics, maxSamples)
@@ -68,12 +76,14 @@ function evaluate<C extends Controls, M extends Model, S extends Studies<M>>(
     }
     return result
   }
-  function solve(study: StressStudy<M>) {
+  function solve(study: StressStudy<M, Infer<C>>) {
     const previous = stresses.get(study)
     if (previous) return previous
     const { body, child } = ir.location(study.bar(model.parts))
-    const force = typeof study.force === "symbol" ? run().peakReactionForce : study.force
-    const result = scene.stress(body, child, force, study.resolution)
+    const force = typeof study.force === "symbol" ? run().peakReactionForce
+      : typeof study.force === "function" ? study.force(settings) : study.force
+    const resolution = typeof study.resolution === "function" ? study.resolution(settings) : study.resolution
+    const result = scene.stress(body, child, force, resolution, study.loadCase)
     const record = Object.freeze({ ...result, force, passed: result.safetyFactor >= study.targetSafetyFactor })
     stresses.set(study, record)
     return record
@@ -97,16 +107,16 @@ function evaluate<C extends Controls, M extends Model, S extends Studies<M>>(
     for (const wire of coils) result.push(coilMesh(wire))
     return result
   }
-  return { model, resolved, run, trace, solve, mesh, mechanism }
+  return { model, resolved, run, frames, trace, solve, mesh, mechanism }
 }
 
-export function createEngine<C extends Controls, M extends Model, S extends Studies<M> = {}>(
+export function createEngine<C extends Controls, M extends Model, S extends Studies<M, C> = {}>(
   config: Config<C, M, S>,
 ) {
   const { controls, physics, model, mechanism } = config
   if (physics && mechanism) throw new Error(AMBIGUOUS_MOTION)
-  const studies = Object.entries(config.stress ?? {}) as [string, StressStudy<M>][]
-  const registered = new Map<object, StressStudy<M>>()
+  const studies = Object.entries(config.stress ?? {}) as [string, StressStudy<M, Infer<C>>][]
+  const registered = new Map<object, StressStudy<M, Infer<C>>>()
   if (physics && physics.model !== model) throw new Error(BAD_MODEL)
   for (const [, study] of studies) {
     if (study.model !== model) throw new Error(BAD_MODEL)
@@ -177,7 +187,8 @@ export function createEngine<C extends Controls, M extends Model, S extends Stud
   const solvers = Object.fromEntries(studies.map(([key, study]) => [key, {
     async solve() {
       const result = active().solve(study)
-      return { ...result, field: result.field.slice() }
+      return { ...result, field: result.field.slice(), axialStress: result.axialStress.slice(),
+        displacements: result.displacements.slice() }
     },
   }])) as Solvers<S>
   return {
@@ -191,6 +202,7 @@ export function createEngine<C extends Controls, M extends Model, S extends Stud
     mesh: () => active().mesh(),
     physics: {
       run: async () => active().run(),
+      frames: () => active().frames(),
       trace: async (maxSamples?: number) => active().trace(maxSamples),
     },
     stress: solvers,

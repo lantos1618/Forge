@@ -21,7 +21,7 @@ constexpr auto frontLabel="Wave front x at t=2.2, cells=";
 constexpr auto reactiveLabel="  reactive=";
 constexpr auto inertLabel="  inert=";
 constexpr auto peakLabel="  mean late peak p=";
-constexpr auto passed="Wave passed: positivity, boundary flux balance, reaction switch and grid convergence";
+constexpr auto passed="Wave passed: incremental and baked profiles, positivity, boundary flux balance, reaction switch and grid convergence";
 
 void check(bool test,std::source_location where=std::source_location::current()) {
     if (test) return;
@@ -75,12 +75,31 @@ void validate(const Solution& result,unsigned cells) {
     }
 }
 
+void incremental(unsigned cells,bool reactive,const Solution& baked) {
+    detail::Grid live(cells,reactive);
+    check(!live.done() && live.produced()==0);
+    for (unsigned k=0;k<frameCount;++k) {
+        check(!live.done());
+        const auto frame=live.next();
+        const auto& reference=baked.frames[k];
+        check(live.produced()==k+1);
+        check(frame.time==reference.time && frame.front==reference.front);
+        check(frame.pressure==reference.pressure && frame.reacted==reference.reacted);
+    }
+    check(live.done());
+    try { (void)live.next(); }
+    catch (const std::out_of_range&) { check(live.produced()==frameCount); return; }
+    throw std::runtime_error(mismatch);
+}
+
 void grids() {
     double lastFrontError=xMax-xMin, lastPeakError=idealPeak;
     for (auto cells:resolutions) {
         const auto active=solve(cells,true), inert=solve(cells,false);
         validate(active,cells);
         validate(inert,cells);
+        incremental(cells,true,active);
+        incremental(cells,false,inert);
         check(active.frames.front().pressure==inert.frames.front().pressure);
         check(active.frames.front().reacted==inert.frames.front().reacted);
         const auto& end=active.frames.back();

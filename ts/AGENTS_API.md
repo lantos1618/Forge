@@ -31,21 +31,44 @@ The input requires an `id` (string or safe integer) and an `op`. Give each job a
 
 | Operation | Request options | Successful result |
 | --- | --- | --- |
-| `wave` | Optional `cells` (200, 400 or 800), `reactive` (Boolean) | Standalone dimensionless [1D wave study](../docs/motion.md#reactive-wave-benchmark). Returns domain bounds, mass and energy balances, and `frames` of `time`, `front`, `peakPressure` and `meanReacted`. Omit model settings. Use the TypeScript `waveBenchmark` function for full fields. |
-| `describe` or `schema` | | Control names, bounds and values, available operations, `hasPhysics` for guided motion, `hasMechanism` for 3D rigid bodies, stress study names, tools and indexed parts with assembly paths. Live models also return `mechanism.bodies` with each root's name and fixed flag, plus `mechanism.joints` with each joint's name, kind and endpoint names `a` and `b`. `mechanism.coils` gives the method, rate in N/m, mass in kg, peak stress per metre of compression and yield strength in Pa. |
+| `wave` | Optional `cells` (200, 400 or 800), `reactive` (Boolean) | Runs the complete dimensionless [1D wave study](../docs/motion.md#reactive-wave-benchmark). Returns domain bounds, mass and energy balances, and `frames` of `time`, `front`, `peakPressure` and `meanReacted`. Omit model settings. Use the TypeScript `waveBenchmark` function for full fields. |
+| `describe` or `schema` | | Control names, bounds and values, available operations, `hasPhysics` for guided motion, `hasMechanism` for 3D rigid bodies, stress study names, tools and indexed parts with assembly paths. Models with `hasMechanism` also return `mechanism.bodies` with each root's name and fixed flag, plus `mechanism.joints` with each joint's name, kind and endpoint names `a` and `b`. `mechanism.coils` gives the method, rate in N/m, mass in kg, peak stress per metre of compression and yield strength in Pa. |
 | `resolve` | | Total `mass` in kg, geometric degrees of freedom, residual and named bodies. Each body has a mass in kg, translation in metres and a quaternion ordered w, x, y, z. |
 | `physics` | | Guided motion summary. Position is in metres, velocity in m/s, forces in N and times in s. |
-| `trace` | Optional `maxSamples`, integer 2–8192, default 2048 | Motion summary plus `samples`. Each sample includes `time`, position, velocity, spring and stop forces, and running peak reaction in SI units. |
+| `trace` | Optional `maxSamples`, integer 2–8192, default 2048 | Summary and samples of a motion study or static load sweep. Each slide sample includes `time`, position, velocity, spring and stop forces, and running peak reaction in SI units. |
 | `mechanism` | Required `actions` array | Simulated `duration` in seconds and `samples` of body motion, joints and detected contacts in SI units. |
 | `stress` | Required `study` name | Static stress summary including force in N, peak von Mises stress in Pa, maximum displacement in metres, safety factor, pass flag and solver diagnostics. The nodal field stays in the worker. |
 | `mesh` | Optional `solved` boolean | Scene with per-part `triangles` and `edges` as base64 Float32 buffers in world metres, packed xyz in native byte order. Triangles group three vertices and lines group two. `grams` is in g. |
 | `tool` | Required `tool` ID, zero-based `part` for part tools, optional `solved` boolean | `data` contains base64 file bytes or `message` contains text. Discover the extension and scope with `describe`. |
 
-For a model with physics, `solved: true` runs its motion study. The mesh response includes the final displacement in `motion.offset` in millimetres and the moving top-level names in `motion.names`. Apply that displacement to those meshes once. The tool operation already applies the displacement before export.
+The CLI starts a fresh model for each job. Where `describe` exposes `runMode`, set `values.runMode` to 0 for **Live** or 1 for **Baked**. With `solved: true`, the result depends on the study.
+
+- **Guided slide** runs the finite study to the end in either mode. The mesh response gives final displacement in `motion.offset` in millimetres and moving top-level names in `motion.names`. Apply that displacement to those meshes once. The tool operation already applies the displacement before export.
+- **Custom studies** return the initial live frame or the baked sequence in `motion.samples` for a solved mesh. A solved tool export uses the initial dynamic frame or the full applied load for a static study. The loaded arm exports the complete solid with physical displacement, even if the displayed section or scale differs.
 
 Each output line contains `{"id":…,"ok":true,"result":…}` or `{"id":…,"ok":false,"error":…}`. Malformed JSON, missing IDs and oversized requests get a null ID. A failed job leaves the stream usable. JSON represents nonfinite study values such as an infinite unloaded safety factor as null.
 
 ## Motion samples
+
+`trace` explicitly requests a fresh finite run even when a model defaults to Live in Forge. It leaves the desktop run alone. `steps` counts intervals before downsampling. The sample budget preserves both endpoints and retains spark markers when space permits. Meshes, poses, overlay buffers and audio stay out of the response.
+
+For `examples/engine.ts` and `examples/burst-disk.ts`, samples report `time` in seconds, `pressureBar` in absolute bar and `temperatureK` in kelvin.
+
+- The [engine](../docs/engine.md) adds `angleDeg`, `rpm`, `torqueNm`, `mm` and `velocity` in m/s. `intakeKg` is positive into the cylinder, `exhaustKg` is positive out, and `exhaustJetJ` gives outgoing jet energy in joules. These three quantities describe a single integration step. Downsampling drops the intervening transfers.
+- The disk includes `maxZ` in m, `peakStress` in Pa and `openingArea` in m². The cumulative counters `torn` and `sheared` count mesh splits and released rim supports respectively. All triangles remain in the mesh.
+
+For `examples/loaded-arm.ts`, `trace` returns a static sweep of eleven load levels before downsampling. Each sample includes `loadN`, downward tip deflection `mm` and `peakStress` in Pa. Static samples omit time. Use `{"op":"stress","study":"tip","id":"full","values":{"loadN":380}}` to solve only the requested force. Both aluminium studies include an illustrative, uncalibrated `materialLabel` in the trace.
+
+```sh
+node agent.ts --model examples/burst-disk.ts --jobs 1 <<'JOBS'
+{"id":"off","op":"trace","values":{"spark":0},"maxSamples":2}
+{"id":"pulse","op":"trace","values":{"thickness":0.5}}
+JOBS
+```
+
+### Guided slides
+
+In TypeScript, use `const slide = engine.physics` and `const states = slide.frames()` for a live iterator. The first `states.next()` yields the initial pose. Each subsequent call solves one outer step and returns the next sample in SI units. Pausing calls leaves that iterator's state untouched. It can run beyond the duration given to `sim.record()`. Each call to `engine.physics.frames()` starts an independent simulation with the current settings.
 
 Use `await engine.physics.trace(maxSamples)` in TypeScript or the `trace` operation above. Both run the native dynamics from the initial pose. Samples always include time zero and the final state. The stride in outer steps is `ceil(steps / (maxSamples - 1))`. The final interval can be shorter. A smaller budget skips intermediate observations, while drive checks and integration substeps still run at full frequency. The summary records the release time even if that tick falls between samples.
 
@@ -61,7 +84,7 @@ Run `node agent.ts --model examples/lever.ts --jobs 2` from [ts](./). Use `descr
 {"id":"miss","op":"mechanism","values":{"clearance":36},"actions":[{"grab":{"body":"lever","point":[0,90,30]}},{"drag":[60,70,30]},{"ms":600},{"release":true},{"ms":300}]}
 ```
 
-Each job starts at rest. Send 1–128 actions with one key each.
+Each job starts at rest. Send 1–128 actions with one key each. The desktop’s [Capture and Finish controls](../docs/motion.md#run-live-or-replay-a-capture) keep an in-memory replay in the viewer. To reproduce an interaction in the CLI, supply the actions and timing explicitly.
 
 | Action | Effect |
 | --- | --- |

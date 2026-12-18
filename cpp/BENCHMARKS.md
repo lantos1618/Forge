@@ -6,6 +6,50 @@ Measured on an Apple M2 Pro running macOS 26.6.2, with Apple Clang 21.0.0 and No
 
 ## 3D air at 300 bar
 
+The **3 mm uniform** grid was the fastest option in the [paired comparison](results/lod-300bar.json). It advanced 32 simulated milliseconds in **334 ms** on the M2 Pro. That is **0.096× real time**, about 10.5 seconds of wall time for each simulated second at that average rate. The same workload took 468 ms in the previous benchmark below. Clocks and system load vary between runs.
+
+The [benchmark](../ts/bench-lod.ts) alternates the order of both modes, after one warmup each. Each row shows medians of five runs with profiling disabled. The valve uses a 300 bar absolute source, the sheet and open gate, 24 ms of filling and 8 ms of venting. Timing includes snapshots at 24, 26 and 32 ms and excludes rendering, reset and shader compilation. Vent is included in the total.
+
+| Cell size | Resolution | Vent | Total | Real-time factor | Air passes | Fluid cell updates |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 3 mm | Uniform | 273 ms | 334 ms | 0.0957× | 6,358 | 26.42 M |
+| 3 mm | Adaptive | 337 ms | 399 ms | 0.0802× | 6,379 | 22.13 M |
+| 2 mm | Uniform | 480 ms | 549 ms | 0.0583× | 9,454 | 134.97 M |
+| 2 mm | Adaptive | 584 ms | 652 ms | 0.0491× | 9,484 | 97.82 M |
+
+**Adaptive costs more on these grids.** At 2 mm, merged volumes save about 28% of cell updates. Indexing the leaves, reducing mixed-size faces, writing eight copies of each parent state and rebuilding the layout add overhead. Every acoustic pass still includes the chamber controller and the finest cells still set the timestep. Adaptive keeps full-resolution buffers for geometry and sampling. Its main benefit here is fewer finite-volume updates. Uniform remains the default.
+
+### Where the time goes
+
+A separate instrumented run uses [Metal stage counters](https://developer.apple.com/documentation/metal/mtlcountersamplingpoint). Each dispatch has its own encoder, including reserved slots that turn out to be idle. These samples locate the expensive stages. Encoder boundaries and clock changes can make their sums exceed the uninstrumented wall times above.
+
+| Grid | Resolution | Valve, slides and step control | 3D transport | Body impulses |
+| --- | --- | ---: | ---: | ---: |
+| 3 mm | Uniform | 204.5 ms | 62.8 ms | 3.2 ms |
+| 3 mm | Adaptive | 346.0 ms | 198.4 ms | 4.5 ms |
+| 2 mm | Uniform | 364.9 ms | 159.3 ms | 7.0 ms |
+| 2 mm | Adaptive | 428.9 ms | 277.8 ms | 8.1 ms |
+
+The coupled solver now sums the wave-speed bounds in each direction for its CFL check. That reduced the uniform pass count by about 18% at both pitches. A SIMD group reduces wall impulses per body. When both discharges remain sonic throughout an interval and the lip stays shut, the solver integrates the two independent adiabatic discharges analytically. It falls back to the split flow calculation when those conditions cannot be established. Pressure work, body motion, gas transport and Jolt contact still run.
+
+### Checks
+
+Across both grids, at the three checkpoints, the worst adaptive differences from uniform were 0.020% or less for cylinder pressure, 0.002% for pilot pressure, 0.0013% for net port mass and 0.008 mm for the sheet. At the end of venting, matched fluid cells differed by 348 Pa RMS at 3 mm and 545 Pa RMS at 2 mm. The largest absolute mass residual was below 0.23 µg.
+
+Separate three-repeat comparisons against the CPU at [3 mm](results/check-300bar-3.json) and [2 mm](results/check-300bar-2.json) passed the [benchmark limits](../ts/bench-air.ts). The largest coupled differences were below 0.047% for cylinder pressure and 0.023% for net port mass. These are implementation comparisons. They cannot establish real-gas accuracy or safe pressure limits.
+
+Run from the repository root on a Mac with Metal. Use `--no-profile` on devices without stage timestamp support.
+
+```sh
+cd ts
+npm run build
+npm run bench:lod -- --repeats 5
+npm run bench:air -- --backend all --spacing 3 --repeats 3
+npm run bench:air -- --backend all --spacing 2 --repeats 3
+```
+
+## Previous coupled Metal baseline
+
 [Benchmark source](../ts/bench-air.ts) · [3 mm results](results/coupled-300bar-3mm.json) · [2 mm results](results/coupled-300bar-2mm.json) · [Processor assignments](../docs/motion.md#where-forge-runs-the-physics)
 
 The [valve](../ts/examples/qev.ts) starts with both chambers at 1 bar absolute, a 300 bar absolute supply, the gate clear and the sheet free to move. Each trial fills for 24 simulated ms, switches to vent and advances another 8 ms. Real time would take **32 ms**. The fastest median on the M2 Pro took **468 ms** or **0.0684× real time**.

@@ -50,7 +50,7 @@ inline void moveSlide(thread Slide& s,float gas,float dt) {
 // to the rigid contact solver. A closed seat can advance while air is idle.
 kernel void couple(device Run& stored [[buffer(6)]],
                    device const Gas *field [[buffer(0)]],
-                   device const float4 *stats [[buffer(5)]],
+                   device const Reduction *stats [[buffer(5)]],
                    device const uint *ports [[buffer(7)]],
                    constant Coupling& cfg [[buffer(8)]],
                    constant uint& finish [[buffer(9)]],
@@ -58,10 +58,12 @@ kernel void couple(device Run& stored [[buffer(6)]],
                    uint lanes [[threads_per_simdgroup]]) {
     if (stored.failed || (!stored.pending && stored.rigid==cfg.steps && stored.remaining<=0)) return;
     float4 maxima=0;
+    float2 transverse=0;
     float escaped=0;
     if (stored.pending) {
         for (uint j=lane;j<cfg.partials;j+=lanes) {
-            const float4 v=stats[j];
+            const float4 v=stats[j].peak;
+            transverse=max(transverse,stats[j].transverse);
             maxima=max(maxima,v);
             escaped+=v.w;
         }
@@ -72,12 +74,17 @@ kernel void couple(device Run& stored [[buffer(6)]],
         port+=float3(cell.p,cell.q.w,cell.energy+stored.step.ambientEnergy);
     }
     maxima=simd_max(maxima);
+    transverse=simd_max(transverse);
     escaped=simd_sum(escaped);
     port=simd_sum(port);
     if (lane) return;
     Run r=stored;
     if (r.pending) {
-        r.wave=max(cfg.ambientSound,maxima.x);
+        // Unsplit Rusanov uses the sum of the directional spectral radii.
+        // cfg.cfl already contains the division by three. Include ambient
+        // in every direction, even for a cold expanding jet.
+        const float3 radii=max(float3(transverse,maxima.x),cfg.ambientSound);
+        r.wave=(radii.x+radii.y+radii.z)/float(dimensions);
         r.speed=sqrt(maxima.y);
         r.active=maxima.z>cfg.pressureTolerance || r.speed>cfg.velocityTolerance;
         r.escaped+=escaped*cfg.area*r.step.wallTime;
@@ -152,14 +159,16 @@ kernel void integrateBodies(device RigidBody *bodies [[buffer(0)]],
                             device const float *loads [[buffer(2)]],
                             constant Coupling& cfg [[buffer(3)]],
                             device const Run& run [[buffer(4)]],
-                            uint id [[thread_position_in_grid]]) {
+                            uint id [[threadgroup_position_in_grid]],
+                            uint lane [[thread_index_in_simdgroup]],
+                            uint lanes [[threads_per_simdgroup]]) {
     if (id>=cfg.bodies || run.failed || run.rigid!=cfg.steps || run.remaining>0) return;
     RigidBody b=bodies[id];
     const float inv=b.centreAndInverseMass.w;
     if (!inv) return;
     float3 impulse=0, torque=0;
     if (run.passes) {
-        for (uint i=0;i<cfg.walls;++i) {
+        for (uint i=lane;i<cfg.walls;i+=lanes) {
             const WallFace wall=faces[i];
             if (wall.body!=id) continue;
             float3 f=0;
@@ -168,6 +177,9 @@ kernel void integrateBodies(device RigidBody *bodies [[buffer(0)]],
             torque+=cross(wall.centre.xyz-b.centreAndInverseMass.xyz,f);
         }
     }
+    impulse=simd_sum(impulse);
+    torque=simd_sum(torque);
+    if (lane) return;
     const float h=cfg.dt*float(cfg.steps);
     const float3 axis=b.slideAxis.xyz;
     const float3 friction=axis*(b.slideAxis.w*dot(axis,b.velocity.xyz));

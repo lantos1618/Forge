@@ -4,6 +4,8 @@
 
 // Uses the resolved model in memory for the entire drag, including coast-down.
 @interface Interaction : NSObject
+@property(class,nonatomic,readonly) CGFloat transportHeight;
+- (BOOL)handleKey:(NSEvent *)event;
 - (instancetype)initWithViewport:(Viewport *)view readout:(NSTextField *)label title:(NSTextField *)title;
 - (void)load:(NSDictionary *)model;
 - (BOOL)updateLiveFrom:(NSDictionary *)previous to:(NSDictionary *)next;

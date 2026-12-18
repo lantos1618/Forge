@@ -26,6 +26,11 @@ namespace cad::air { struct State; }
 @property(nonatomic,copy) void (^grabMoved)(simd_float3 worldPoint);
 @property(nonatomic,copy) void (^grabEnded)(void);
 @property(nonatomic) BOOL showEdges, showGrid;
+// World coordinates (m) and instantaneous velocity (m/s) as x,y,z,vx,vy,vz.
+@property(nonatomic,copy) NSArray<NSNumber *> *studyVectors;
+// Axial chamber for recorded motion. Base Z, height, radius (m) and pressure (Pa).
+@property(nonatomic,copy) NSArray<NSNumber *> *studyGas;
+@property(nonatomic) BOOL showStudyVectors;
 // Color solved wire and flexure stresses relative to the material's yield.
 @property(nonatomic) BOOL showStress;
 @property(nonatomic) PressureMode pressureMode;
@@ -34,6 +39,8 @@ namespace cad::air { struct State; }
 @property(nonatomic) NSInteger selection;
 - (instancetype)initWithFrame:(NSRect)frame error:(NSError **)error;
 - (void)load:(NSDictionary *)scene fit:(BOOL)fit;
+// Update a deformed solid while preserving camera, visibility and all other buffers.
+- (void)replacePart:(NSDictionary *)item atIndex:(NSUInteger)index;
 // Absolute world-space translation in millimetres from the design pose.
 - (void)applySlideOffset:(simd_float3)offset;
 // Each matrix maps design world coordinates to current world coordinates in mm.

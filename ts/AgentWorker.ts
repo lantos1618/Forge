@@ -2,7 +2,8 @@ import { parentPort, workerData } from "node:worker_threads"
 import type { createEngine } from "./src/index.ts"
 import { runMechanism } from "./src/AgentMechanism.ts"
 import { waveBenchmark } from "./src/WaveBenchmark.ts"
-import { session } from "./viewer.ts"
+import { session, type Study } from "./viewer.ts"
+import { sampleLimit } from "./src/Simulation.ts"
 
 const OP = {
   wave: "wave",
@@ -23,6 +24,7 @@ const NEWLINE = "\n"
 const ENCODING = "base64-float32"
 const COORDINATES = "m"
 const READY = "ready"
+const SECONDS_PER_MS = 1e-3
 
 type Job = {
   id: string | number
@@ -54,7 +56,7 @@ async function execute({ op, values = {}, study, tool, part, solved, maxSamples,
       time,front,peakPressure:Math.max(...pressure),meanReacted:reacted.reduce((a,b)=>a+b,0)/reacted.length,
     }))}
   }
-  const engine: ReturnType<typeof createEngine> = await model.default()
+  const engine: ReturnType<typeof createEngine> & { materialLabel?:string, recording?():Study | Promise<Study> } = await model.default()
   engine.set(values)
   switch (op) {
     case OP.resolve: {
@@ -66,13 +68,34 @@ async function execute({ op, values = {}, study, tool, part, solved, maxSamples,
     }
     case OP.physics:
       return engine.physics.run()
-    case OP.trace:
-      return engine.physics.trace(maxSamples)
+    case OP.trace: {
+      if (!engine.recording) return engine.physics.trace(maxSamples)
+      const budget=sampleLimit(maxSamples)
+      const {samples}=await engine.recording()
+      const last=samples.length-1
+      const stride=Math.max(1,Math.ceil(last/(budget-1)))
+      const indices=samples.map((_,i)=>i).filter(i=>i===last || i%stride===0)
+      // Preserve discrete spark events under decimation whenever possible.
+      for (let i=0; i<=last; ++i) {
+        if (!samples[i].spark || indices.includes(i)) continue
+        if (indices.length<budget) { indices.push(i); continue }
+        let nearest=-1
+        for (let k=1;k<indices.length;k++) {
+          const j=indices[k]
+          if (j===last || samples[j].spark) continue
+          if (nearest<0 || Math.abs(i-j)<Math.abs(i-indices[nearest])) nearest=k
+        }
+        if (nearest>=0) indices[nearest]=i
+      }
+      const frames=indices.sort((a,b)=>a-b).map(i=>samples[i])
+      return {materialLabel:engine.materialLabel,...(samples[0].loadN===undefined && {duration:samples[last].ms*SECONDS_PER_MS}), steps:last,
+        samples:frames.map(({replacement,physical,poses,gas,vectors,ms,...metrics})=>({...metrics,...(metrics.loadN===undefined && {time:ms*SECONDS_PER_MS})}))}
+    }
     case OP.mechanism:
       return runMechanism(engine.mechanism, actions)
     case OP.stress: {
       if (typeof study !== "string" || !Object.hasOwn(engine.stress, study)) throw new Error(BAD_STUDY)
-      const { field, ...summary } = await engine.stress[study].solve()
+      const { field, displacements, axialStress, ...summary } = await engine.stress[study].solve()
       return summary
     }
     case OP.describe:
@@ -105,12 +128,13 @@ async function execute({ op, values = {}, study, tool, part, solved, maxSamples,
       const studies = Object.keys(engine.stress)
       const operations = Object.values(OP).filter(name => {
         if (name === OP.mechanism) return hasMechanism
-        if (name === OP.physics || name === OP.trace) return scene.hasPhysics
+        if (name === OP.trace) return scene.hasPhysics || !!engine.recording
+        if (name === OP.physics) return scene.hasPhysics
         if (name === OP.stress) return studies.length > 0
         return true
       })
       return {
-        operations, controls: scene.controls, hasPhysics: scene.hasPhysics, hasMechanism, mechanism,
+        operations, materialLabel:scene.materialLabel, controls: scene.controls, hasPhysics: scene.hasPhysics, hasMechanism, mechanism,
         studies, tools: scene.tools,
         parts: scene.parts.map(({ path, color, grams }, index) => ({ index, path, color, grams })),
       }

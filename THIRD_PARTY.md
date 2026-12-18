@@ -1,5 +1,9 @@
 # Third-party notices
 
+## Engine spectrum reference
+
+The overlay and [comparison plot](docs/engine.md) use spectral data derived from [WWS Lawnmower.ogg](https://commons.wikimedia.org/wiki/File:WWS_Lawnmower.ogg), recorded by Leena Ahonen for Work With Sounds / Werstas on 14 June 2015. The 48–51 s excerpt was mixed to mono, resampled, windowed, averaged and converted to relative spectral power. The source and derived reference data are available under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Forge synthesizes the exhaust sound independently.
+
 ## Jolt Physics 5.3.0
 
 Forge links [Jolt Physics](https://github.com/jrouwe/JoltPhysics/tree/v5.3.0) into the native 3D solver. The Make and CMake builds verify the source archive against SHA-256 `e7f9621e480646c434150e1fbe3a9410f4ec4b04ffe54791e0678326b741b918` before extraction.

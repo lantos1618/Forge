@@ -53,6 +53,8 @@ export interface ValvePassage {
 }
 /** Outlet centre and cubic cell spacing in design-world mm. Cell counts are dimensionless. */
 export interface AirOutlet {
+  /** Allow smooth blocks of eight cells to merge on coupled Metal. */
+  readonly adaptive?: boolean
   readonly origin: XYZ
   readonly axis: Vec3
   readonly spacing: Millimeters
@@ -131,6 +133,16 @@ export interface AirDiagnostics {
   readonly contactSteps: number
   /** Sum of GPU command execution intervals, excluding host submission and wait overhead. */
   readonly gpuSeconds: Seconds
+  readonly adaptive: boolean
+  readonly leafCells: number
+  readonly coarseCells: number
+  readonly cellUpdates: number
+  readonly uniformUpdates: number
+  readonly remeshes: number
+  /** Metal stage timestamps when FORGE_AIR_PROFILE=1. */
+  readonly controllerSeconds: Seconds
+  readonly transportSeconds: Seconds
+  readonly bodySeconds: Seconds
   readonly grid: AirGrid
   readonly ambient: Pascals
   readonly outletPressure: Pascals
@@ -257,7 +269,9 @@ function outletSettings(outlet: AirOutlet, bore: Millimeters, parameters: number
     throw new RangeError(BAD_OUTLET_BORE)
   const axis = unitAxis(outlet.axis,BAD_OUTLET_AXIS)
   parameters.push(...metres(origin), ...axis, u.mm(spacing), width, depth)
-  return Object.freeze({origin:Object.freeze([...origin] as const),axis,spacing,width,depth})
+  if (outlet.adaptive) parameters.push(1)
+  return Object.freeze({origin:Object.freeze([...origin] as const),axis,spacing,width,depth,
+    ...(outlet.adaptive && {adaptive:true})})
 }
 
 function valveSettings(valve: QuickExhaustSpec, links: readonly [string, LiveJoint][], parameters: number[]) {

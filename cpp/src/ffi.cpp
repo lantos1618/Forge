@@ -22,10 +22,10 @@ constexpr auto noSlide = "Begin a slide before applying a load, stepping or read
 constexpr auto invalidLoad = "Slide load and gravity must be finite";
 constexpr auto notResolved = "Geometric constraints did not converge";
 constexpr auto notRectangular = "Bar study requires an uncut rectangular extrusion";
-constexpr auto invalidBar = "Expected finite axial force and positive resolution";
+constexpr auto invalidBar = "Expected a valid load case, finite force and positive resolution";
 constexpr auto noStudy = "Unknown bar study";
 constexpr auto noResults = "Solve this bar study first";
-constexpr auto invalidField = "Nodal stress exceeds Float32 range";
+constexpr auto invalidField = "Nodal field exceeds Float32 range";
 constexpr auto invalidVertex = "World coordinate exceeds Float32 range";
 constexpr auto oversizedMesh = "Mesh exceeds the CAD buffer size limit";
 constexpr uint32_t components = 3;
@@ -36,9 +36,17 @@ struct BarStudy {
     cad::Material material;
     double force;
     uint32_t resolution;
+    cad::fea::BarLoad load;
     CadStress summary{};
-    std::vector<float> field{};
+    uint32_t nx{}, ny{}, nz{};
+    std::vector<float> field{}, displacements{}, axialStress{};
 };
+
+float nodalValue(double value) {
+    if (!std::isfinite(value) || std::abs(value) > std::numeric_limits<float>::max())
+        throw std::overflow_error(invalidField);
+    return static_cast<float>(value);
+}
 
 void worldVertices(std::vector<float>& out, const std::vector<cad::Vec3>& vertices,
                    const cad::resolver::Pose& pose) {
@@ -208,14 +216,21 @@ int32_t cad_slide_read(EngineHandle* e, CadSlide* out) {
 
 int32_t cad_define_bar(EngineHandle* e, uint32_t study_id, uint32_t body_id, uint32_t child,
                        double force_n, uint32_t resolution) {
+    return cad_define_bar_load(e,study_id,body_id,child,force_n,resolution,CAD_BAR_AXIAL);
+}
+
+int32_t cad_define_bar_load(EngineHandle* e, uint32_t study_id, uint32_t body_id, uint32_t child,
+                            double force_n, uint32_t resolution, CadBarLoad load) {
     return guarded(e, [&] {
-        if (!std::isfinite(force_n) || !resolution) throw std::invalid_argument(invalidBar);
+        if (!std::isfinite(force_n) || !resolution || (load!=CAD_BAR_AXIAL && load!=CAD_BAR_CANTILEVER))
+            throw std::invalid_argument(invalidBar);
         if (!e->scene.rectangular.at(body_id).at(child)) throw std::invalid_argument(notRectangular);
         const auto& solid = e->scene.assembly.solids(body_id).at(child);
         const auto bounds = solid.bounds();
-        // The axial load is along local X, independent of the resolved assembly pose.
+        // Boundary conditions use the local solid axes, independent of assembly pose.
+        const auto mode = load==CAD_BAR_AXIAL ? cad::fea::BarLoad::Axial : cad::fea::BarLoad::Cantilever;
         e->studies.insert_or_assign(study_id, BarStudy{
-            bounds.max - bounds.min, solid.material(), force_n, resolution});
+            bounds.max - bounds.min, solid.material(), force_n, resolution, mode});
     });
 }
 
@@ -226,15 +241,23 @@ int32_t cad_stress_solve(EngineHandle* e, uint32_t study_id, double* safety, dou
         if (it == e->studies.end()) throw std::invalid_argument(noStudy);
         auto& bar = it->second;
         const auto [x,y,z] = bar.dimensions;
-        const auto r = cad::fea::solveBar(x,y,z,bar.material,bar.force,bar.resolution);
-        std::vector<float> field;
+        const auto r = cad::fea::solveBar(x,y,z,bar.material,bar.force,bar.resolution,bar.load);
+        std::vector<float> field, axialStress, displacements;
         field.reserve(r.nodeCount);
-        for (double vm : r.nodalVonMises) {
-            if (!std::isfinite(vm) || std::abs(vm) > std::numeric_limits<float>::max())
-                throw std::overflow_error(invalidField);
-            field.push_back(static_cast<float>(vm));
+        axialStress.reserve(r.nodeCount);
+        displacements.reserve(r.nodeCount*components);
+        for (std::size_t i = 0; i < r.nodeCount; ++i) {
+            field.push_back(nodalValue(r.nodalVonMises[i]));
+            axialStress.push_back(nodalValue(r.nodalAxialStress[i]));
+            for (uint32_t axis=0; axis<components; ++axis)
+                displacements.push_back(nodalValue(r.displacement[i][axis]));
         }
+        bar.nx = r.nx;
+        bar.ny = r.ny;
+        bar.nz = r.nz;
         bar.field = std::move(field);
+        bar.displacements = std::move(displacements);
+        bar.axialStress = std::move(axialStress);
         bar.summary = {r.safetyFactor, r.maxVonMises, r.maxDisplacement, r.relativeResidual,
                        static_cast<uint32_t>(r.iterations), static_cast<uint32_t>(r.nodeCount),
                        static_cast<uint32_t>(r.elementCount)};
@@ -260,5 +283,13 @@ const float* cad_stress_field(const EngineHandle* e, uint32_t study_id, uint32_t
         data = field.data();
     });
     return data;
+}
+
+int32_t cad_bar_fields(const EngineHandle* e, uint32_t study_id, CadBarFields* out) {
+    return guarded(e,[&] {
+        if (!out) throw std::invalid_argument(noOutput);
+        const auto& bar = e->results(study_id);
+        *out = {bar.nx,bar.ny,bar.nz,bar.displacements.data(),bar.axialStress.data()};
+    });
 }
 }

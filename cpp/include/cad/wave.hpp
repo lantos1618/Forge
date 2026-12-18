@@ -33,6 +33,7 @@ constexpr double freshPressure=1-gamma*delta;
 constexpr double courant=0.42, limiter=1.5, roundoff=1e-12;
 constexpr unsigned coarse=200, medium=400, fine=800;
 constexpr auto invalidGrid="Wave benchmark expects 200, 400 or 800 cells";
+constexpr auto endOfRun="Wave benchmark has reached its final sample";
 constexpr auto invalidGas="Nonphysical reactive Euler state";
 constexpr auto lostFront="Leading pressure jump left the benchmark domain";
 
@@ -112,8 +113,15 @@ inline double increment(double a,double b,double c) {
 }
 
 class Grid {
+    static unsigned checkSize(unsigned count) {
+        if (count!=coarse && count!=medium && count!=fine) throw std::invalid_argument(invalidGrid);
+        return count;
+    }
     const unsigned n;
     const double dx;
+    const bool reactive;
+    unsigned output{};
+    double time{};
     std::vector<State> cells,stage,flux;
     std::vector<Primitive> w;
     State inflow{};
@@ -149,7 +157,7 @@ class Grid {
         }
         flux[n-1]=interfaceFlux(previous,w.back());
     }
-    void advance(double dt,bool reactive) {
+    void advance(double dt) {
         // Strang splitting, second-order SSP Runge–Kutta transport on a
         // uniform grid. This uses a simpler flux and mesh than the paper.
         if (reactive) react(cells,dt/2);
@@ -164,7 +172,7 @@ class Grid {
         if (reactive) react(cells,dt/2);
     }
 
-    Frame sample(double time) const {
+    Frame sample() const {
         Frame frame{time,0,std::vector<double>(n),std::vector<double>(n)};
         for (unsigned i=0;i<n;++i) {
             const auto p=primitive(cells[i]);
@@ -183,34 +191,40 @@ class Grid {
         throw std::runtime_error(lostFront);
     }
 public:
-    explicit Grid(unsigned count):n(count),dx((xMax-xMin)/n),cells(n),stage(n),flux(n+1),w(n) {
+    Grid(unsigned count,bool reaction):n(checkSize(count)),dx((xMax-xMin)/n),reactive(reaction),
+        cells(n),stage(n),flux(n+1),w(n) {
         for (unsigned i=0;i<n;++i) cells[i]=initial(centre(i)).conserved();
     }
-    Solution run(bool reactive) {
-        Solution result;
-        const auto begin=integral();
-        result.frames.reserve(frameCount);
-        double t=0;
-        for (unsigned k=0;k<frameCount;++k) {
-            const double target=tEnd*k/(frameCount-1);
-            while (t<target) {
-                const double dt=std::min(stableStep(),target-t);
-                advance(dt,reactive);
-                t+=dt;
-            }
-            result.frames.push_back(sample(t));
+    unsigned produced() const { return output; }
+    bool done() const { return output==frameCount; }
+    // The first request returns only the initial condition. Pause between
+    // requests without losing the grid or taking any extra transport steps.
+    Frame next() {
+        if (done()) throw std::out_of_range(endOfRun);
+        const double target=tEnd*output/(frameCount-1);
+        while (time<target) {
+            const double dt=std::min(stableStep(),target-time);
+            advance(dt);
+            time+=dt;
         }
-        const auto end=integral();
-        result.mass={begin.rho,end.rho,inflow.rho};
-        result.energy={begin.energy,end.energy,inflow.energy};
+        ++output;
+        return sample();
+    }
+    static Solution run(unsigned count,bool reaction) {
+        Grid grid(count,reaction);
+        Solution result;
+        const auto begin=grid.integral();
+        result.frames.reserve(frameCount);
+        while (!grid.done()) result.frames.push_back(grid.next());
+        const auto end=grid.integral();
+        result.mass={begin.rho,end.rho,grid.inflow.rho};
+        result.energy={begin.energy,end.energy,grid.inflow.energy};
         return result;
     }
 };
 } // namespace detail
 
 inline Solution solve(unsigned cells,bool reactive) {
-    if (cells!=detail::coarse && cells!=detail::medium && cells!=detail::fine)
-        throw std::invalid_argument(detail::invalidGrid);
-    return detail::Grid(cells).run(reactive);
+    return detail::Grid::run(cells,reactive);
 }
 } // namespace cad::wave

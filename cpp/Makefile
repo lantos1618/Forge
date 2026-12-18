@@ -73,8 +73,9 @@ ifeq ($(shell uname),Darwin)
 APP := ../Forge.app
 CONTENTS := $(APP)/Contents
 NODE ?= $(shell command -v node)
-VIEWER_OBJECTS := $(addprefix $(BUILD)/viewer_,App.o Viewport.o ModelSession.o ProjectTree.o AssemblyTree.o MotionBar.o SourceEditor.o Interaction.o WaveStudy.o PressureBar.o)
-VIEWER_LIBS := -framework Cocoa -framework Metal -framework MetalKit -framework QuartzCore -framework UniformTypeIdentifiers
+MOTION_LIBS := -framework Cocoa -framework QuartzCore -framework AVFAudio -framework Accelerate
+VIEWER_OBJECTS := $(addprefix $(BUILD)/viewer_,App.o Viewport.o ModelSession.o ProjectTree.o AssemblyTree.o MotionBar.o SpectrumView.o SourceEditor.o Interaction.o WaveStudy.o PressureBar.o)
+VIEWER_LIBS := $(MOTION_LIBS) -framework Metal -framework MetalKit -framework UniformTypeIdentifiers
 VIEWER_FLAGS := -std=c++20 -Wall -Wextra -fobjc-arc -MMD -MP -Iinclude
 
 .PHONY: viewer camera-test viewer-test
@@ -85,6 +86,8 @@ viewer: addon $(BUILD)/Forge
 	cp viewer/Info.plist "$(CONTENTS)/"
 	cp viewer/Viewport.metal "$(CONTENTS)/Resources/"
 	cp $(JOLT_ROOT)/LICENSE "$(CONTENTS)/Resources/Jolt-LICENSE.txt"
+	cp ../THIRD_PARTY.md "$(CONTENTS)/Resources/"
+	cp ../docs/media/engine-spectrogram.png "$(CONTENTS)/Resources/"
 	printf '%s\n' "$(NODE)" > "$(CONTENTS)/Resources/node-path"
 	codesign --force --sign - "$(APP)"
 $(BUILD)/viewer_%.o: viewer/%.mm | $(BUILD)
@@ -93,13 +96,16 @@ $(BUILD)/Forge: $(VIEWER_OBJECTS) $(LIBRARIES)
 	$(CXX) $(VIEWER_FLAGS) $(CXXFLAGS) $^ $(VIEWER_LIBS) -o $@
 camera-test: $(BUILD)/camera_test
 	$(BUILD)/camera_test
-viewer-test: camera-test $(BUILD)/motion_bar_test $(BUILD)/project_tree_test
+viewer-test: camera-test $(BUILD)/motion_bar_test $(BUILD)/project_tree_test $(BUILD)/mechanism_tape_test
 	$(BUILD)/motion_bar_test
 	$(BUILD)/project_tree_test
+	$(BUILD)/mechanism_tape_test
+$(BUILD)/mechanism_tape_test: viewer/MechanismTapeTest.cpp viewer/MechanismTape.hpp | $(BUILD)
+	$(CXX) $(COMMON) $(CXXFLAGS) $< -o $@
 $(BUILD)/project_tree_test: $(BUILD)/viewer_ProjectTreeTest.o $(BUILD)/viewer_ProjectTree.o
 	$(CXX) $(VIEWER_FLAGS) $(CXXFLAGS) $^ -framework Cocoa -o $@
-$(BUILD)/motion_bar_test: $(BUILD)/viewer_MotionBarTest.o $(BUILD)/viewer_MotionBar.o
-	$(CXX) $(VIEWER_FLAGS) $(CXXFLAGS) $^ -framework Cocoa -framework QuartzCore -o $@
+$(BUILD)/motion_bar_test: $(BUILD)/viewer_MotionBarTest.o $(BUILD)/viewer_MotionBar.o $(BUILD)/viewer_SpectrumView.o
+	$(CXX) $(VIEWER_FLAGS) $(CXXFLAGS) $^ $(MOTION_LIBS) -o $@
 $(BUILD)/camera_test: viewer/CameraTest.cpp viewer/Camera.hpp | $(BUILD)
 	$(CXX) $(COMMON) $(CXXFLAGS) $< -o $@
 endif

@@ -15,6 +15,7 @@
     "agent": "node agent.ts",
     "bench:agent": "node bench-agent.ts",
     "bench:air": "node bench-air.ts",
+    "bench:lod": "node bench-lod.ts",
     "view": "make -C ../cpp viewer && '../Forge.app/Contents/MacOS/Forge'",
     "bench": "node bench.ts"
   },

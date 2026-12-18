@@ -1,0 +1,574 @@
+{
+  "node": "v24.24.0",
+  "supplyBarAbs": 300,
+  "spacingMm": 3,
+  "warmups": 1,
+  "repeats": 3,
+  "simulatedMs": {
+    "fill": 24,
+    "firstPulse": 2,
+    "vent": 8,
+    "total": 32
+  },
+  "ventIncludesFirstPulse": true,
+  "runs": [
+    {
+      "requested": "cpu",
+      "backend": "cpu",
+      "device": "CPU",
+      "grid": [
+        15,
+        15,
+        19
+      ],
+      "wallMsByRepeat": [
+        {
+          "fill": 201.5655,
+          "firstPulse": 165.35912,
+          "vent": 627.9785,
+          "total": 829.544
+        },
+        {
+          "fill": 231.74371,
+          "firstPulse": 171.92004,
+          "vent": 638.68525,
+          "total": 870.42896
+        },
+        {
+          "fill": 235.32617,
+          "firstPulse": 169.4145,
+          "vent": 638.28525,
+          "total": 873.61142
+        }
+      ],
+      "gpuExecutionMsByRepeat": [
+        0,
+        0,
+        0
+      ],
+      "medianRates": {
+        "fill": {
+          "wallMs": 231.74371,
+          "gpuExecutionMs": 0,
+          "simMsPerWallSecond": 103.56268,
+          "realTimeFactor": 0.10356268,
+          "speedupToRealTime": 9.6559878
+        },
+        "firstPulse": {
+          "wallMs": 169.4145,
+          "gpuExecutionMs": 0,
+          "simMsPerWallSecond": 11.805365,
+          "realTimeFactor": 0.011805365,
+          "speedupToRealTime": 84.70725
+        },
+        "vent": {
+          "wallMs": 638.28525,
+          "gpuExecutionMs": 0,
+          "simMsPerWallSecond": 12.533581,
+          "realTimeFactor": 0.012533581,
+          "speedupToRealTime": 79.785656
+        },
+        "total": {
+          "wallMs": 870.42896,
+          "gpuExecutionMs": 0,
+          "simMsPerWallSecond": 36.763483,
+          "realTimeFactor": 0.036763483,
+          "speedupToRealTime": 27.200905
+        }
+      },
+      "medianGpuExecutionMs": 0,
+      "firstRun": {
+        "snapshots": {
+          "fill": {
+            "transportSteps": 0,
+            "rigidSteps": 0,
+            "chamberSteps": 0,
+            "contactSteps": 7605,
+            "submissions": 0,
+            "gpuSeconds": 0,
+            "cylinderBarAbs": 299.99998,
+            "pilotBarAbs": 300,
+            "outletBarAbs": 1,
+            "peakOutletBarAbs": 1,
+            "ramMm": 30.000014,
+            "sheetZmm": 0,
+            "cylinderMg": 3044.1645,
+            "airMg": 133.34964,
+            "portMg": 0,
+            "boundaryMg": 0,
+            "airResidualKg": 2.9273459e-18,
+            "peakExhaustGps": 0,
+            "peakSpeedMps": 0
+          },
+          "firstPulse": {
+            "transportSteps": 1928,
+            "rigidSteps": 0,
+            "chamberSteps": 0,
+            "contactSteps": 8239,
+            "submissions": 0,
+            "gpuSeconds": 0,
+            "cylinderBarAbs": 141.42867,
+            "pilotBarAbs": 114.05317,
+            "outletBarAbs": 32.414001,
+            "peakOutletBarAbs": 50.503332,
+            "ramMm": 30.000014,
+            "sheetZmm": 51.39823,
+            "cylinderMg": 1814.597,
+            "airMg": 170.59655,
+            "portMg": 1229.5676,
+            "boundaryMg": 1192.3206,
+            "airResidualKg": -1.7347235e-18,
+            "peakExhaustGps": 1049.2921,
+            "peakSpeedMps": 553.7612
+          },
+          "vent": {
+            "transportSteps": 7774,
+            "rigidSteps": 0,
+            "chamberSteps": 0,
+            "contactSteps": 10141,
+            "submissions": 0,
+            "gpuSeconds": 0,
+            "cylinderBarAbs": 9.0423517,
+            "pilotBarAbs": 7.4298908,
+            "outletBarAbs": 2.5960372,
+            "peakOutletBarAbs": 50.503332,
+            "ramMm": 30.000014,
+            "sheetZmm": 51.17672,
+            "cylinderMg": 254.70518,
+            "airMg": 145.4196,
+            "portMg": 2789.4593,
+            "boundaryMg": 2777.3894,
+            "airResidualKg": 8.2399365e-18,
+            "peakExhaustGps": 1049.2921,
+            "peakSpeedMps": 176.24475
+          }
+        },
+        "meanExhaustGps": {
+          "firstPulse": 614.78378,
+          "vent": 348.68242
+        }
+      }
+    },
+    {
+      "requested": "metal",
+      "backend": "metal",
+      "device": "Apple M2 Pro",
+      "grid": [
+        15,
+        15,
+        19
+      ],
+      "wallMsByRepeat": [
+        {
+          "fill": 203.05708,
+          "firstPulse": 128.76529,
+          "vent": 456.42537,
+          "total": 659.48246
+        },
+        {
+          "fill": 231.82013,
+          "firstPulse": 130.43704,
+          "vent": 459.66296,
+          "total": 691.48308
+        },
+        {
+          "fill": 234.42133,
+          "firstPulse": 128.95821,
+          "vent": 453.33042,
+          "total": 687.75175
+        }
+      ],
+      "gpuExecutionMsByRepeat": [
+        55.023911,
+        58.417582,
+        55.532751
+      ],
+      "medianRates": {
+        "fill": {
+          "wallMs": 231.82013,
+          "gpuExecutionMs": 0,
+          "simMsPerWallSecond": 103.52854,
+          "realTimeFactor": 0.10352854,
+          "speedupToRealTime": 9.6591719
+        },
+        "firstPulse": {
+          "wallMs": 128.95821,
+          "gpuExecutionMs": 14.398625,
+          "simMsPerWallSecond": 15.5089,
+          "realTimeFactor": 0.0155089,
+          "speedupToRealTime": 64.479104
+        },
+        "vent": {
+          "wallMs": 456.42537,
+          "gpuExecutionMs": 55.532751,
+          "simMsPerWallSecond": 17.527509,
+          "realTimeFactor": 0.017527509,
+          "speedupToRealTime": 57.053172
+        },
+        "total": {
+          "wallMs": 687.75175,
+          "gpuExecutionMs": 55.532751,
+          "simMsPerWallSecond": 46.528417,
+          "realTimeFactor": 0.046528417,
+          "speedupToRealTime": 21.492242
+        }
+      },
+      "medianGpuExecutionMs": 55.532751,
+      "firstRun": {
+        "snapshots": {
+          "fill": {
+            "transportSteps": 0,
+            "rigidSteps": 0,
+            "chamberSteps": 0,
+            "contactSteps": 7605,
+            "submissions": 0,
+            "gpuSeconds": 0,
+            "cylinderBarAbs": 299.99998,
+            "pilotBarAbs": 300,
+            "outletBarAbs": 1,
+            "peakOutletBarAbs": 1,
+            "ramMm": 30.000014,
+            "sheetZmm": 0,
+            "cylinderMg": 3044.1645,
+            "airMg": 133.34964,
+            "portMg": 0,
+            "boundaryMg": 0,
+            "airResidualKg": 2.9273459e-18,
+            "peakExhaustGps": 0,
+            "peakSpeedMps": 0
+          },
+          "firstPulse": {
+            "transportSteps": 1931,
+            "rigidSteps": 0,
+            "chamberSteps": 0,
+            "contactSteps": 8239,
+            "submissions": 473,
+            "gpuSeconds": 0.013569081,
+            "cylinderBarAbs": 141.42867,
+            "pilotBarAbs": 114.05319,
+            "outletBarAbs": 32.414081,
+            "peakOutletBarAbs": 50.502383,
+            "ramMm": 30.000014,
+            "sheetZmm": 51.39823,
+            "cylinderMg": 1814.597,
+            "airMg": 170.5965,
+            "portMg": 1229.5675,
+            "boundaryMg": 1192.3206,
+            "airResidualKg": -5.233883e-12,
+            "peakExhaustGps": 1049.2706,
+            "peakSpeedMps": 553.76148
+          },
+          "vent": {
+            "transportSteps": 7842,
+            "rigidSteps": 0,
+            "chamberSteps": 0,
+            "contactSteps": 10141,
+            "submissions": 2375,
+            "gpuSeconds": 0.055023911,
+            "cylinderBarAbs": 9.0423512,
+            "pilotBarAbs": 7.4298923,
+            "outletBarAbs": 2.59604,
+            "peakOutletBarAbs": 50.502383,
+            "ramMm": 30.000014,
+            "sheetZmm": 51.176729,
+            "cylinderMg": 254.70517,
+            "airMg": 145.4196,
+            "portMg": 2789.4594,
+            "boundaryMg": 2777.3893,
+            "airResidualKg": -4.2832295e-11,
+            "peakExhaustGps": 1049.2706,
+            "peakSpeedMps": 176.24486
+          }
+        },
+        "meanExhaustGps": {
+          "firstPulse": 614.78375,
+          "vent": 348.68242
+        }
+      }
+    },
+    {
+      "requested": "coupled",
+      "backend": "coupled",
+      "device": "Apple M2 Pro",
+      "grid": [
+        15,
+        15,
+        19
+      ],
+      "wallMsByRepeat": [
+        {
+          "fill": 57.404667,
+          "firstPulse": 95.097667,
+          "vent": 267.50787,
+          "total": 324.91254
+        },
+        {
+          "fill": 72.969542,
+          "firstPulse": 99.090708,
+          "vent": 273.99854,
+          "total": 346.96808
+        },
+        {
+          "fill": 57.361333,
+          "firstPulse": 94.851542,
+          "vent": 267.17658,
+          "total": 324.53792
+        }
+      ],
+      "gpuExecutionMsByRepeat": [
+        250.52404,
+        258.03404,
+        249.47446
+      ],
+      "medianRates": {
+        "fill": {
+          "wallMs": 57.404667,
+          "gpuExecutionMs": 29.640833,
+          "simMsPerWallSecond": 418.08447,
+          "realTimeFactor": 0.41808447,
+          "speedupToRealTime": 2.3918611
+        },
+        "firstPulse": {
+          "wallMs": 95.097667,
+          "gpuExecutionMs": 65.170625,
+          "simMsPerWallSecond": 21.03101,
+          "realTimeFactor": 0.02103101,
+          "speedupToRealTime": 47.548834
+        },
+        "vent": {
+          "wallMs": 267.50787,
+          "gpuExecutionMs": 220.88321,
+          "simMsPerWallSecond": 29.905662,
+          "realTimeFactor": 0.029905662,
+          "speedupToRealTime": 33.438484
+        },
+        "total": {
+          "wallMs": 324.91254,
+          "gpuExecutionMs": 250.52404,
+          "simMsPerWallSecond": 98.488042,
+          "realTimeFactor": 0.098488042,
+          "speedupToRealTime": 10.153517
+        }
+      },
+      "medianGpuExecutionMs": 250.52404,
+      "firstRun": {
+        "snapshots": {
+          "fill": {
+            "transportSteps": 4,
+            "rigidSteps": 977,
+            "chamberSteps": 979,
+            "contactSteps": 132,
+            "submissions": 133,
+            "gpuSeconds": 0.029640833,
+            "cylinderBarAbs": 299.99998,
+            "pilotBarAbs": 300,
+            "outletBarAbs": 1,
+            "peakOutletBarAbs": 1,
+            "ramMm": 29.999995,
+            "sheetZmm": 0,
+            "cylinderMg": 3043.9219,
+            "airMg": 133.34964,
+            "portMg": 1.4535125e-10,
+            "boundaryMg": 0,
+            "airResidualKg": 2.9405013e-18,
+            "peakExhaustGps": 4.1167868e-8,
+            "peakSpeedMps": 1.107059e-8
+          },
+          "firstPulse": {
+            "transportSteps": 1670,
+            "rigidSteps": 1611,
+            "chamberSteps": 2810,
+            "contactSteps": 263,
+            "submissions": 265,
+            "gpuSeconds": 0.094811458,
+            "cylinderBarAbs": 141.44869,
+            "pilotBarAbs": 114.0684,
+            "outletBarAbs": 32.410847,
+            "peakOutletBarAbs": 50.45672,
+            "ramMm": 29.999995,
+            "sheetZmm": 51.373415,
+            "cylinderMg": 1814.6303,
+            "airMg": 170.58325,
+            "portMg": 1229.2916,
+            "boundaryMg": 1192.058,
+            "airResidualKg": -2.0392192e-11,
+            "peakExhaustGps": 1048.1143,
+            "peakSpeedMps": 553.77911
+          },
+          "vent": {
+            "transportSteps": 6358,
+            "rigidSteps": 3513,
+            "chamberSteps": 7498,
+            "contactSteps": 346,
+            "submissions": 348,
+            "gpuSeconds": 0.25052404,
+            "cylinderBarAbs": 9.0465199,
+            "pilotBarAbs": 7.4331218,
+            "outletBarAbs": 2.5964932,
+            "peakOutletBarAbs": 50.45672,
+            "ramMm": 29.999995,
+            "sheetZmm": 51.159406,
+            "cylinderMg": 254.76759,
+            "airMg": 145.4187,
+            "portMg": 2789.1543,
+            "boundaryMg": 2777.0852,
+            "airResidualKg": -2.0700425e-11,
+            "peakExhaustGps": 1048.1143,
+            "peakSpeedMps": 176.27695
+          }
+        },
+        "meanExhaustGps": {
+          "firstPulse": 614.64582,
+          "vent": 348.64428
+        }
+      }
+    }
+  ],
+  "comparison": {
+    "limits": {
+      "cylinderRelative": 0.05,
+      "pilotRelative": 0.05,
+      "portMassRelative": 0.02,
+      "ramMm": 1,
+      "sheetMm": 2
+    },
+    "coupled": {
+      "speedupVsCpu": {
+        "fill": 4.0370186,
+        "firstPulse": 1.781479,
+        "vent": 2.3860428,
+        "total": 2.6789639
+      },
+      "passed": true,
+      "worst": {
+        "cylinderRelative": 0.00046095702,
+        "pilotRelative": 0.00043487361,
+        "portMassRelative": 0.00022440984,
+        "ramMm": 0.000019073486,
+        "sheetMm": 0.024814606
+      },
+      "firstRunMinusCpu": {
+        "fill": {
+          "cylinderBarAbs": -0.0000017447626,
+          "pilotBarAbs": 0,
+          "ramMm": -0.000019073486,
+          "outletBarAbs": 0,
+          "sheetZmm": 0,
+          "portMg": 1.4535125e-10,
+          "peakExhaustGps": 4.1167868e-8,
+          "field": {
+            "cells": 4156,
+            "maskDifferences": 0,
+            "pressureRmsPa": 0,
+            "velocityRmsMps": 5.1653874e-10,
+            "densityRmsKgM3": 0
+          }
+        },
+        "firstPulse": {
+          "cylinderBarAbs": 0.020025378,
+          "pilotBarAbs": 0.015229326,
+          "ramMm": -0.000019073486,
+          "outletBarAbs": -0.0031538347,
+          "sheetZmm": -0.024814606,
+          "portMg": -0.27592705,
+          "peakExhaustGps": -1.1778172,
+          "field": {
+            "cells": 4156,
+            "maskDifferences": 0,
+            "pressureRmsPa": 19.327979,
+            "velocityRmsMps": 0.012830266,
+            "densityRmsKgM3": 0.00039753882
+          }
+        },
+        "vent": {
+          "cylinderBarAbs": 0.0041681355,
+          "pilotBarAbs": 0.0032310634,
+          "ramMm": -0.000019073486,
+          "outletBarAbs": 0.00045604192,
+          "sheetZmm": -0.017313957,
+          "portMg": -0.30508899,
+          "peakExhaustGps": -1.1778172,
+          "field": {
+            "cells": 4156,
+            "maskDifferences": 0,
+            "pressureRmsPa": 2.6841865,
+            "velocityRmsMps": 0.0066483486,
+            "densityRmsKgM3": 0.000024857773
+          }
+        }
+      }
+    },
+    "metal": {
+      "speedupVsCpu": {
+        "fill": 0.99967036,
+        "firstPulse": 1.3137163,
+        "vent": 1.3984438,
+        "total": 1.265615
+      },
+      "passed": true,
+      "worst": {
+        "cylinderRelative": 5.614615e-8,
+        "pilotRelative": 2.1589107e-7,
+        "portMassRelative": 4.1260918e-8,
+        "ramMm": 0,
+        "sheetMm": 0.000019073486
+      },
+      "firstRunMinusCpu": {
+        "fill": {
+          "cylinderBarAbs": 0,
+          "pilotBarAbs": 0,
+          "ramMm": 0,
+          "outletBarAbs": 0,
+          "sheetZmm": 0,
+          "portMg": 0,
+          "peakExhaustGps": 0,
+          "field": {
+            "cells": 4156,
+            "maskDifferences": 0,
+            "pressureRmsPa": 0,
+            "velocityRmsMps": 0,
+            "densityRmsKgM3": 0
+          }
+        },
+        "firstPulse": {
+          "cylinderBarAbs": 0.0000011665606,
+          "pilotBarAbs": 0.00002462306,
+          "ramMm": 0,
+          "outletBarAbs": 0.000080887528,
+          "sheetZmm": 0,
+          "portMg": -0.000050733086,
+          "peakExhaustGps": -0.02152413,
+          "field": {
+            "cells": 4156,
+            "maskDifferences": 0,
+            "pressureRmsPa": 0.45066098,
+            "velocityRmsMps": 0.00029130993,
+            "densityRmsKgM3": 0.0000027012381
+          }
+        },
+        "vent": {
+          "cylinderBarAbs": -5.0769324e-7,
+          "pilotBarAbs": 0.0000015337217,
+          "ramMm": 0,
+          "outletBarAbs": 0.0000028474783,
+          "sheetZmm": 0.0000095367432,
+          "portMg": 0.000004598176,
+          "peakExhaustGps": -0.02152413,
+          "field": {
+            "cells": 4156,
+            "maskDifferences": 0,
+            "pressureRmsPa": 0.017406538,
+            "velocityRmsMps": 0.0000230126,
+            "densityRmsKgM3": 3.8769598e-7
+          }
+        }
+      }
+    },
+    "coupledSpeedupVsMetal": {
+      "fill": 4.0383498,
+      "firstPulse": 1.3560607,
+      "vent": 1.7062129,
+      "total": 2.1167288
+    }
+  }
+}

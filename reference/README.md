@@ -2,7 +2,7 @@
 
 These files preserve measurements and designs from the retired desktop simulator. The C++ library and Node addon build independently of this directory.
 
-- [Valve cycle recording](valve-lab.gif) shows 92 snapshots over 10.38 ms of simulated time. The [discharge section](measurements/section-0.19.0.png) shows the original workspace.
+- [Valve cycle recording](forge-valve-cycle.gif) shows 92 snapshots over 10.38 ms of simulated time. The [discharge section](measurements/section-0.19.0.png) shows the original workspace.
 - [Valve](designs/QEV.ts) and [car](designs/Car.ts) use the old editor's global scripting API. For a runnable model using the current API, see the [enclosure](../ts/examples/enclosure.ts).
 - [GPU kernels](Flow.metal) preserve the original gas update and measurement calculations. The native engine has no host for these kernels.
 - [Measurements](measurements) include flow probes, timing reports and a [numerical baseline](measurements/reference.json). To compare a candidate with the same schema, run `python3 reference/measurements/compare.py candidate.json` from the repository root.

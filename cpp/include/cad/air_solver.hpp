@@ -159,6 +159,8 @@ private:
                 }
             }
         }
+        state.leafCells=cells.size();
+        state.coarseCells=0;
     }
 
     Primitive unpack(const Gas& q) const {
@@ -299,6 +301,8 @@ public:
     void advance(double h,const qev::Flux& source) {
         if (!needsTransport(source)) return;
         ++state.transportSteps;
+        state.cellUpdates+=cells.size();
+        state.uniformUpdates+=cells.size();
         const auto ratio=h/grid.spacing;
         std::fill(delta.begin(),delta.end(),Gas{});
         transport<0>(ratio);

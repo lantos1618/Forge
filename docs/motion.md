@@ -1,5 +1,16 @@
 # Mechanism simulation in Forge
 
+## Run live or replay a capture
+
+The lever, flexure, air piston, power stroke and quick exhaust valve open in **Live**. The bottom bar shows elapsed simulation time. **Space** pauses or resumes. At rest the solver can sleep until a new interaction. Capture is off by default.
+
+1. Choose **Capture** to start from the current pose. To include the entire stroke of a moving piston, press **R** while capturing. This restarts the solver and the capture at time zero.
+2. Drag a body or operate the valve in **Live**. Choose **Finish** to pause the solver and open the first captured frame in **Baked**.
+3. Drag the slider, step with **←** and **→**, or use **Space** to play or pause. For models with a **Playback** setting, that speed also applies to replay. Export uses the displayed pose.
+4. Choose **Live** to return to the latest solved state. Scrubbing leaves the live state intact. The air solver can complete one pending batch when paused.
+
+**Baked** becomes available after capture starts. It replays completed solver states, including the bodies, contact and stress readouts, and any chamber pressures or free-air grid. The capture stays in memory until you begin another capture or rebuild the model. Forge keeps the first and latest frames and thins intermediate frames when the history reaches 4,096 frames or about 96 MiB. Stepping through a long capture can therefore skip short events.
+
 ## Grab the lever
 
 On macOS, [launch Forge](../README.md#inspect-the-model-on-macos) and choose **File → Lever**. Press **2** for a top view. Drag the orange grip clockwise toward the right. The pin takes up the initial 3 mm gap, pushes the carriage along its guide and compresses the spring. Release the mouse or press **Esc** to remove the hand force. Press **R** to reset the mechanism.
@@ -20,7 +31,13 @@ The lever rotates around Z and the carriage travels along X because of the joint
 
 Jolt tests convex pieces made from the extrusions, including the material around holes and slots. Curves are faceted, so check small clearances carefully. The solver applies contact, friction, restitution, joint limits, damping and spring forces together. See the [API reference](../DSL.md#interactive-contact) for units and contact records.
 
-**File → Enclosure** opens a separate recorded slide study. **Motion** calculates the slide’s reaction at the travel limit. The TypeScript study can pass the peak reaction into a static bar analysis.
+## Guided slide
+
+**File → Enclosure** opens the sliding cover at its starting pose. In **Live**, press **→** to solve the next interval or **Space** to run and pause. The drive releases when the cover reaches 18 mm of travel or registers a stop reaction. With the defaults this takes 4 ms. Try **0.01×** to watch the cover hit the stop. Live can keep advancing beyond the 1.5 s study window.
+
+Choose **Baked** on the bottom bar to calculate the 1.5 s run from the initial pose. Drag the slider or use **←** and **→** to inspect individual samples. The chart button jumps to the first sample reporting the peak stop reaction. Changing modes starts a new calculation.
+
+The [TypeScript model](../ts/examples/enclosure.ts) defines the guide, drive and release condition once. `engine.physics.frames()` advances on demand. `engine.physics.trace()` returns a finite run, and `engine.physics.run()` returns its summary. The separate static stress study uses the peak reaction from a finite run.
 
 ## Choose a spring model
 
@@ -54,7 +71,7 @@ The blade consists of short rigid sections joined by elastic hinges. Each hinge 
 
 ## Drive a piston with air
 
-Choose **File → Air piston**. Press **3** for a front view and **R** to repeat the stroke. **Playback** defaults to 0.02× to make the first few milliseconds visible. Choose 1× for wall-clock playback. Each change to a model parameter rebuilds the initial state.
+Choose **File → Air piston**. Press **3** for a front view and **R** to repeat the stroke. **Playback** defaults to 0.02× to make the first few milliseconds visible. Choose 1× for wall-clock playback. Changing only playback speed preserves the current state and capture. Changing model dimensions or the initial charge rebuilds the initial state.
 
 **Pressure** shows the gas between the end cap and the piston. The chamber solver supplies one absolute pressure per chamber. Both views use the same colour scale in bar absolute. The marker follows the first chamber. The scale expands if a new peak exceeds its range.
 
@@ -135,13 +152,22 @@ Pointer grabs use CPU chamber and body steps with GPU air until release. With li
 
 ### Grid resolution and limits
 
+To add a chamber, set **Exhaust** to **Open receiver** or **Closed receiver**. The [receiver comparison](exhaust.md) shows the CAD walls and how to probe the resulting 3D field.
+
+**Resolution → Adaptive** combines smooth groups of eight cells into one volume on coupled Metal. The solver checks pressure, density and velocity differences within each block and across its neighbours at contact boundaries. It sums fine fluxes on coarse-to-fine faces. The nozzle and walls keep fine cells. Hover over the solver badge for active cells, merged blocks and total work. The visible grid still uses the selected finest pitch. On the two supplied grids the extra indexing and mesh changes cost more wall time than the saved updates. **Uniform** remains the default.
+
 The [geometry mask](../cpp/src/air_mask.hpp) marks occupied cell centres and intersections between neighbours as the solids move. Pressure forces act at those walls and can translate or rotate a body. The external boundaries exchange air with an atmospheric reservoir. The [air API](../DSL.md#inspecting-air-cells) exposes the raw cells and a signed mass balance.
 
 The default **Air Cell Size** of 3 mm gives 15 × 15 × 19 cells, covering 45 × 45 mm and reaching 51 mm beyond the exit. The 2 mm option uses 23 × 23 × 28 cells. Finer cells cost more per simulated millisecond. Objects outside the box receive no pressure load from it. Narrow gaps can close numerically and the wall positions and moving gas volumes are approximate. The grid is inviscid and diffuses sharp fronts. It does not resolve boundary layers, turbulent mixing or paper flutter. Treat the numbers as model comparisons. They have no experimental calibration.
 
 ## Reactive wave benchmark
 
-**File → Reactive wave benchmark…** opens a separate one-dimensional calculation. All quantities are dimensionless. Scrub through pressure and reacted fraction with the slider, toggle playback with Space and step with the arrow keys. Change **Reaction** or **Cells** to compare the same instant.
+**File → Reactive wave benchmark…** opens a separate one-dimensional calculation. All quantities are dimensionless. The two plots show pressure and reacted fraction. Changing **Run mode**, **Reaction** or **Cells** restarts the study.
+
+- **Live** starts paused at the initial condition. Press **→** to solve the next sample or **Space** to run and pause. The circular arrow resets the grid. The pressure scale grows as higher pressures appear.
+- **Baked** calculates the entire interval through time 2.2 and fixes the pressure scale across all frames. Scrub with the slider, step with **←** and **→**, or use **Space** for playback.
+
+The TypeScript `waveBenchmark()` function and the [agent's `wave` operation](../ts/AGENTS_API.md#protocol) both run the full benchmark.
 
 The [native solver](../cpp/include/cad/wave.hpp) starts with a moving front using the non-stiff test in [Roussel and Schneider, §4.1.1](https://arxiv.org/pdf/1502.05235#page=14). It integrates reactive Euler transport on a uniform finite-volume grid with limited reconstruction, HLLC fluxes and split reaction steps. The dashed line follows the leading half-height crossing in the calculated pressure field. Turning off the reaction preserves the initial fields and transports the existing reacted fraction without further conversion.
 

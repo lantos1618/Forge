@@ -5,7 +5,7 @@ Import the API from [`ts/src/index.ts`](ts/src/index.ts). The [getting started g
 ## Inputs and evaluation
 
 1. Declare a control schema with `b.inputs`. A model function takes `Infer<typeof controls>` and returns an assembly.
-2. Pass the same model function to each study and to `createEngine({ controls, model, physics, stress, mechanism })`. Choose at most one of `physics` for a recorded study and `mechanism` for interactive contact. Named stress studies are optional.
+2. Pass the same model function to each study and to `createEngine({ controls, model, physics, stress, mechanism })`. Choose at most one of `physics` for a guided slide and `mechanism` for interactive contact. Named stress studies are optional.
 3. Use `engine.set(patch)` to change dimensions, counts or selections. The engine validates the complete patch before applying it. Read the current values from `engine.settings`.
 4. Call `engine.resolve()` or run a study to evaluate the design. Builders return new objects, so a profile can be reused across parts.
 
@@ -34,8 +34,8 @@ Define a material with `b.material({ density, youngsModulus, poissonsRatio, yiel
 | `b.assembly(parts)` | Object keys identify parts. Each top-level part is one body. Nested assemblies form rigid groups. |
 | `.resolve(parts => mates)` | Declare geometric mates with `Mate.fix`, `Mate.flush` and `Mate.coplanar`. Plane mates use child bounds and the nearest normal orientation. |
 | `.joints(p => ({ … }))` | Define named `b.joint.fixed` and `b.joint.slide` connections at the root. Slides accept signed coordinate axes, limits, damping and a spring. |
-| `b.physics(model, options)` | Run one slide on a grounded guide. Gravity is a world vector, e.g. `Axis.NegZ.scale(u.mPerS2(9.81))`. |
-| `b.stress(model, options)` | Load an uncut rectangular extrusion along local X using `u.N(150)` or a registered physics study's `.peakLoads`. |
+| `b.physics(model, options)` | Run one slide on a grounded guide. Supply gravity as a world vector in m/s². |
+| `b.stress(model, options)` | Apply axial tension or cantilever bending to an uncut rectangular extrusion. Select a force, a settings callback or a registered physics study's `.peakLoads`. |
 | `b.optimize({ controls, vary, minimize, require })` | Search bounded control ranges with Nelder–Mead. `require` returns Boolean checks. The result is the best feasible point evaluated. |
 
 ## Interactive contact
@@ -102,11 +102,13 @@ The optional `quickExhaust` property of a mechanism connects two distinct slide 
 
 ### Free air
 
-Set `quickExhaust.outlet` to `{ origin, axis, spacing, width, depth }`. The world point `origin` in mm is the centre of the exit plane. The nonzero vector `axis` points downstream. The grid has `width × width × depth` cubic cells with side length `spacing` in mm. Two layers extend into the bore. The rest extend downstream.
+Set `quickExhaust.outlet` to `{ origin, axis, spacing, width, depth, adaptive? }`. The world point `origin` in mm is the centre of the exit plane. The nonzero vector `axis` points downstream. The grid has `width × width × depth` cubic cells with side length `spacing` in mm. Two layers extend into the bore. The rest extend downstream.
 
 - Choose an odd `width` from 7 to 63 and an integer `depth` from 5 to 96.
 - The exhaust diameter must span at least two cells and leave at least one cell of clearance on each side.
 - Set the spacing small enough to resolve the gaps that matter. At fixed spacing, increasing the counts moves the open atmospheric boundaries farther away.
+
+Set `adaptive: true` to allow 2 × 2 × 2 blocks to merge in smooth regions on the coupled Metal backend. The finest spacing and visible grid bounds stay fixed. The first four axial layers, cells touching walls and inlet faces stay at full resolution. Uniform is the default. The CPU and air-only Metal paths use the fine grid, including while a body is grabbed.
 
 Any assembly body inside the grid can obstruct flow. Its collision geometry blocks cells and faces. The solver applies pressure impulses to moving bodies and feeds pressure at the open bore back into the exhaust flow. A thin wall can block a face between two fluid cells. Only the main exhaust has this spatial flow model. The pilot vent discharges to atmosphere and each chamber retains a uniform pressure. Omitting `outlet` connects the main exhaust directly to atmosphere.
 
@@ -150,20 +152,55 @@ Explicit GPU requests fail on unsupported hardware. The Metal solvers use single
 
 `transportSteps` counts accepted active grid passes. `chamberSteps` and `rigidSteps` count GPU valve and driven slide updates. `contactSteps` counts CPU contact updates. `submissions` counts Metal command buffers, and `gpuSeconds` sums their GPU execution intervals. All counters start at zero on reset. Measure wall time around `step()` to include CPU work and queueing.
 
+When `air.adaptive` is true the coupled solver has adaptive resolution enabled. `leafCells` counts active fluid volumes including `coarseCells` merged blocks. Each block appears as eight identical cells in the returned field. `remeshes` counts layout rebuilds. Compare `cellUpdates` against `uniformUpdates` for work on the same accepted passes.
+
+For stage timings, set `FORGE_AIR_PROFILE=1` before creating a coupled Metal mechanism on a device supporting stage timestamps. `controllerSeconds`, `transportSeconds` and `bodySeconds` accumulate GPU seconds per stage. Profiling uses separate encoders and affects timing. Disable it for throughput measurements.
+
 Call `airCell(air, x, y, z)` with zero-based integer indices. The first two coordinates run across the grid and the third follows the exhaust axis. The result includes the cell centre `position` in world metres, `velocity` in world m/s, absolute `pressure` in Pa, `density` in kg/m³ and a `solid` flag. Solid cells store zeros for the gas values.
 
 For bulk reads, `air.grid.first` gives the world centre of cell (0, 0, 0), `axes` gives the three world directions and `spacing` is in metres. The `Float32Array` at `air.field` stores pressure, three world velocity components and density. Use `AirChannel.stride * (x + width * (y + width * z))` as the base offset and add `AirChannel.pressure`, `velocityX`, `velocityY`, `velocityZ` or `density`.
 
 To omit the array from the returned snapshot, use `state({airField:false})` or `step(u.ms(dt), {airField:false})`. This keeps the solver and diagnostics active.
 
+## Static stress
+
+Use `analysis: Analysis.LinearStatic` and select one rectangular solid with `bar: parts => parts[name]`. The solid's length runs along its local X axis. The solver distributes the total `force` across the positive X face. With the default `BarLoad.Axial`, positive force acts along +X. With `loadCase: BarLoad.Cantilever`, the negative X face is clamped and positive force acts along −Z. Supply a force in newtons with `u.N`. Both `force` and `resolution` accept functions of the current settings.
+
+The tetrahedral mesh has `nx`, `ny`, `nz` cells along the three axes. The node at grid coordinates `x, y, z` has index `x + (nx+1)*(y + (ny+1)*z)`. At that index, `field` gives von Mises stress and `axialStress` gives signed axial stress, both in Pa. `displacements` packs local XYZ metres starting at three times that index. The solver assumes linear elasticity. The yield comparison indicates where that assumption may fail.
+
+## Live and baked studies
+
+**Live** computes the requested state on demand. **Baked** lets the viewer scrub through a finite set of results. Guided slides support both automatically. Interactive mechanisms use **Capture** and **Finish** to build a replay of the actual interactions. Returning to Live resumes from the latest solved state.
+
+For a custom solver, include the exported `runMode` control in `b.inputs` and expose `live()` and `recording()` on the model returned to the viewer. Either method may return a promise. The [study types](ts/src/Recording.ts) define the shared frame format.
+
+| Mode | What the viewer requests |
+| --- | --- |
+| `runModes.live` (0, default) | Return a `LiveStudy` with `frames: Iterator<StudySample>` from `live()`. Forge consumes the initial frame, then advances on play or step. Optional `maxAdvanceMs` limits the requested simulation interval. |
+| `runModes.baked` (1) | Return `undefined` from `live()`. The viewer then calls `recording()` for a `Study` with a finite `samples` array. The older name `runModes.recorded` remains an alias. |
+
+`playbackScale` sets the initial speed. Sample times `ms` begin at zero and increase strictly. Supply one of three measurements per sample.
+
+- `pressureBar` gives absolute pressure in bar.
+- `peakN` gives the running peak reaction in newtons. For guided motion, `slide` holds moving root `names` and a world unit `axis`. Each sample gives displacement `mm`, `velocity` in m/s and forces `springN` and `stopN` in newtons.
+- `loadN` gives the applied force for a static equilibrium. In Live, return one frame at the current force. A control named `loadN` enables direct adjustment in the viewer. A baked sweep uses `ms` only to order the loads.
+
+Optional fields control what the viewer draws, exports and plays.
+
+- List rigid root names in `bodies`. Supply matching `poses` relative to the design pose, with translations in metres and rotations as unit quaternions in WXYZ order.
+- `gas` is a cylinder along +Z with base Z, height and radius in metres followed by absolute pressure in Pa. `vectors` packs world XYZ positions in metres and XYZ velocities in m/s. Optional `pressureScale` and `speedScale` establish the initial display ranges.
+- `replacement` updates one top-level solid. Its `FieldMesh` can carry a `Float32Array` of `stressRatios`, one stress-to-yield ratio per triangle vertex. Provide `physical()` for full-scale export when displaying a cut or magnified deflection. Use `materialLabel` on the model to identify material assumptions.
+- Live `audio` consumes the intervening integration steps through `LiveAudio` when the listener enables sound. `exhaustStream()` uses signed mass transfer `exhaustKg` per step and optional outward jet energy `exhaustJetJ` to estimate mono audio at 48 kHz. Pass `false` to omit the estimated broadband noise. A baked study can supply `audioWav` as a base64 WAV preview.
+
 ## Units and results
 
 Sketch coordinates, solid placement, slide limits and coil dimensions use **plain millimetres**. Material properties, loads, times, ideal slide spring coordinates and solver outputs use **SI**. Counts and choices are integers. The constructors in [Units.ts](ts/src/Units.ts) convert once. Compare a displacement with `u.mm(0.25)` or divide by `u.mm(1)` for display. TypeScript checks branded quantities at function boundaries. Ordinary JavaScript arithmetic returns numbers.
 
 - `engine.resolve()` returns mass in kg, the typed part graph, body translations in metres, rotations as [w, x, y, z], residual and geometric degrees of freedom before applying dynamics joints.
-- `engine.controls` exposes input definitions and bounds. `engine.joints` returns the named connections for the current assembly. `engine.hasPhysics` indicates a recorded motion study. Check `engine.mechanism` for interactive contact.
+- `engine.controls` exposes input definitions and bounds. `engine.joints` returns the named connections for the current assembly. `engine.hasPhysics` indicates a guided slide study. Check `engine.mechanism` for interactive contact.
 - `engine.mesh()` produces a caller-owned design-pose snapshot per solid and mounted coil. Each `MeshPart` carries its assembly path as an array of keys, colour, mass in kg and two flat Float32 arrays of XYZ points in world metres. `triangles` groups three vertices per face and `edges` groups two per feature segment.
-- `engine.physics.run()` returns the final position and velocity, spring and stop forces, release time, step count and peak reaction. `until` runs at outer step boundaries. A recording must span a whole number of outer steps. Constant loads execute in native batches with the original substeps. A rigid stop's force depends on substep size.
+- `engine.physics.frames()` returns a fresh synchronous iterator for the current settings. Its first `next()` yields time zero. Each subsequent call advances one outer step with all substeps and drive checks. It can continue past the duration declared with `sim.record()`. Each iterator owns its native state. Request a new iterator to apply changed settings.
+- `engine.physics.run()` returns the final position and velocity, spring and stop forces, release time, step count and peak reaction. `until` runs at outer step boundaries. The finite duration must span a whole number of outer steps. Constant loads execute in native batches with the original substeps. A rigid stop's force depends on substep size.
 - `engine.physics.trace(maxSamples?)` records a fresh run with time in seconds, position in metres, velocity in m/s, spring force, stop force and running peak reaction in N. It retains the initial and final states. The integer sample budget defaults to 2,048 and accepts 2 through 8,192. The recording stride only affects which outer steps are retained. A short impact can occur between samples.
 - `engine.stress[name].solve()` returns peak element stress in Pa, maximum displacement in metres, yield margin, solver diagnostics and a copy of the nodal stress field. `resolution` counts cells along X. Stress is a separate static calculation.
 - `engine.optimize(spec)` evaluates fresh trial scenes without changing the active controls. Apply the returned candidate with `engine.set(best.settings)`. No feasible candidate in the budget raises an error.
@@ -172,7 +209,7 @@ Changing a control invalidates the current scene. Unchanged settings reuse the c
 
 ## One-dimensional wave benchmark
 
-Import `waveBenchmark` from the main entry point. Call `waveBenchmark({cells, reactive})` independently of a model. Choose 200, 400 (default) or 800 cells and a Boolean reaction switch (default on). The solver uses fixed dimensionless initial data. It starts with a moving front.
+Import `waveBenchmark` from the main entry point. Calling `waveBenchmark({cells, reactive})` runs the full finite calculation independently of a model or the desktop run mode. Choose 200, 400 (default) or 800 cells and a Boolean reaction switch (default on). The solver uses fixed dimensionless initial data. It starts with a moving front.
 
 - `xMin` and `xMax` bound a uniform grid. Each frame in `frames` holds `time`, measured front position `front` and cell-centred `Float64Array` fields `pressure` and `reacted` in increasing x order.
 - `mass` and `energy` each contain `initial`, `final` and `netInflow`. Subtract the initial value and net inflow from the final value to check the balance.

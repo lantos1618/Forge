@@ -8,3 +8,9 @@ export { AirChannel, airCell } from "./Mechanism.ts"
 export type { MechanismSpec, MechanismState, Mechanism, MechanismDescription, RigidPose, RigidState,
   JointState, CoilDescription, CoilState, QuickExhaustSpec, ValvePassage, ValveState,
   AirOutlet, AirGrid, AirState, AirDiagnostics } from "./Mechanism.ts"
+
+export { runMode, runModes, maximumSpeed, type FieldMesh, type Study, type LiveStudy, type StudySample, type LiveAudio } from "./Recording.ts"
+export { cantileverSample, cantileverSweep, barSections } from "./StressSurface.ts"
+export { Diaphragm, sheetAluminium, aluminiumLabel, type DiaphragmMesh, type DiaphragmOptions } from "./Diaphragm.ts"
+export { engineSteps, engineCycle, type EngineSpec } from "./EngineCycle.ts"
+export { exhaustSound, exhaustStream } from "./ExhaustSound.ts"

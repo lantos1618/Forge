@@ -57,6 +57,11 @@ const gravity = Axis.NegZ.scale(u.mPerS2(9.80665))
 export const outlet = {origin:[0,0,exhaustTop], axis:Axis.Z, spacing:3, width:15, depth:19} as const
 const grids = [outlet, {...outlet, spacing:2, width:23, depth:28}] as const
 const defaultGrid = 0, spacingSuffix = " mm"
+export const Resolution = {uniform:0, adaptive:1} as const
+const resolutions = ["Uniform", "Adaptive"] as const
+export const Exhaust = {free:0, openReceiver:1, closedReceiver:2} as const
+const exhaustOptions = ["Sheet and gate", "Open receiver", "Closed receiver"] as const
+const receiverRadius = 11, receiverWall = 4.5, receiverDepth = 24, receiverEnd = 6
 const gateWidth = exhaustDiameter + 2*nozzleWall, gateThickness = 1, gateTravel = 16
 const handleLength = 23, handleWidth = 8
 const gateDamping = u.NsPerM(2)
@@ -175,6 +180,22 @@ export function experiment(sheetX:number, gateX=-gateTravel) {
     .resolve(parts => [Mate.fix(parts.housing),Mate.fix(parts.stand)])
 }
 
+// The complete cup sits on the rim. Cutting a display section through
+// these solids would also open a path for the gas to escape.
+function withReceiver(closed:boolean) {
+  const {housing,shuttle,ram} = model().parts
+  const outside = b.circle(receiverRadius+receiverWall)
+  const base = outside.cut(b.circle(exhaustDiameter/2))
+    .extrude(receiverEnd).material(mount).on(housing.parts.exhaust.parts.rim.top)
+  const shell = outside.cut(b.circle(receiverRadius))
+    .extrude(receiverDepth).material(aluminium).on(base.top)
+  const receiver = closed
+    ? b.assembly({base,shell,lid:outside.extrude(receiverEnd).material(collar).on(shell.top)})
+    : b.assembly({base,shell})
+  const fitted = b.assembly({...housing.parts,receiver})
+  return b.assembly({housing:fitted,shuttle,ram}).resolve(parts => [Mate.fix(parts.housing)])
+}
+
 type ValveParts = ReturnType<typeof model>["parts"]
 
 export function mechanism({housing, shuttle, ram}:ValveParts, supplyBarAbs=defaultSupply, playback=defaultPlayback) {
@@ -211,22 +232,27 @@ export function mechanism({housing, shuttle, ram}:ValveParts, supplyBarAbs=defau
 
 export default function createQev() {
   const controls = b.inputs({
+    exhaust: b.choice(exhaustOptions, Exhaust.free),
     gateX: b.mm(-gateTravel).range(-gateTravel,0),
     sheetX: b.mm(0).range(-sideShift,0),
     airCellSize: b.choice(grids.map(grid=>grid.spacing+spacingSuffix), defaultGrid),
+    resolution: b.choice(resolutions, Resolution.uniform),
     supplyBarAbs: b.bar(defaultSupply).range(ambientBar,maxSupplyBar),
     playback: b.choice(rates.map(rate => rate + speedSuffix), defaultPlayback),
   })
   return createEngine({
     controls,
-    model: ({sheetX, gateX}) => experiment(sheetX,gateX),
-    mechanism: (parts, {supplyBarAbs, playback, gateX, airCellSize}) => {
+    model: ({sheetX, gateX, exhaust}) => exhaust===Exhaust.free
+      ? experiment(sheetX,gateX) : withReceiver(exhaust===Exhaust.closedReceiver),
+    mechanism: (parts, {supplyBarAbs, playback, gateX, airCellSize, resolution}) => {
       const valve = mechanism(parts, supplyBarAbs, playback)
+      const grid = {...grids[airCellSize],adaptive:resolution===Resolution.adaptive}
+      const quickExhaust = {...valve.quickExhaust,outlet:grid}
+      if (!("gate" in parts)) return {...valve,quickExhaust}
       const gate = b.joint.slide(parts.housing,parts.gate,{
         axis:Axis.X, limits:[-gateTravel-gateX,-gateX], damping:gateDamping,
       })
-      return {...valve, joints:{...valve.joints,gate},
-        quickExhaust:{...valve.quickExhaust,outlet:grids[airCellSize]}}
+      return {...valve,quickExhaust,joints:{...valve.joints,gate}}
     },
   })
 }

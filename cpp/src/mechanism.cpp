@@ -349,6 +349,7 @@ struct System::World {
                 if (p.a>=initial.size() || !initial[p.a].fixed) throw std::invalid_argument(invalidOutlet);
                 domain.emplace(*config.outlet,v->exhaustBore,*c.chamber);
                 accelerator=airBackend(*domain,canBatch(config,initial));
+                domain->state.adaptive=config.outlet->adaptive && domain->state.backend==air::coupledBackend;
                 mask.emplace(domain->state.grid,scale);
             }
             supplying=true;

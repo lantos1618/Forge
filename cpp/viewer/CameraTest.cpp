@@ -1,6 +1,7 @@
 #include "AirDisplay.hpp"
 #include "Camera.hpp"
 #include "PressureScale.hpp"
+#include "StudyVectors.hpp"
 
 #include <iostream>
 #include <stdexcept>
@@ -128,6 +129,37 @@ void fitAroundControls() {
     check(c.project(offset+rod).y>top && c.project(offset-rod).y<height-bottom);
 }
 
+void studyProjection() {
+    using namespace viewer::study;
+    Camera c;
+    c.resize(width,height);
+    c.orient(View::Front);
+    c.fit(-box,box);
+    constexpr float peak=12;
+    const Sample into{{0,1,0},{0,peak,0}}, toward{{0,-1,0},{0,-peak,0}};
+    const Sample awayFromView{{4*width,0,0},{peak,0,0}}, still{{},{0,0,lowSpeed}};
+    check(project(c,width,height,{still,awayFromView},peak).empty());
+    auto one=project(c,width,height,{into,toward},peak);
+    check(one.size()==1 && one.front().delta.z<0);
+    near(one.front().delta.w,1);
+    near(simd_length(one.front().delta.xy),0);
+    near(simd_distance(one.front().tint,speedRamp.back()/channelMax),0);
+    check(project(c,width,height,{into},peak).front().delta.z>0);
+    const Sample right{origin,{peak/2,0,0}};
+    auto glyph=project(c,width,height,{right},peak).front();
+    near(glyph.delta.x,1);
+    near(glyph.delta.y,0);
+    check(glyph.delta.w>0.5f && glyph.delta.w<1.f);
+    c.orient(View::Right);
+    glyph=project(c,width,height,{right},peak).front();
+    near(simd_length(glyph.delta.xy),0);
+    check(glyph.delta.z<0);
+    c.orient(View::Top);
+    c.zoom(2,width/2,height/2);
+    glyph=project(c,width,height,{toward},peak).front();
+    near(glyph.delta.y,-1);
+}
+
 void fitAndOrbit() {
     Camera c;
     c.resize(height, width);
@@ -156,6 +188,7 @@ int main() {
     fitAroundControls();
     chamberPlacement();
     airPlacement();
+    studyProjection();
     fitAndOrbit();
     std::cout << success << '\n';
 }

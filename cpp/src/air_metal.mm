@@ -3,6 +3,9 @@
 #import <simd/simd.h>
 
 #include "air_step.hpp"
+#include "air_lod.hpp"
+#include <cstdlib>
+#include <string_view>
 
 namespace cad::air {
 namespace {
@@ -14,14 +17,14 @@ constexpr auto kernelSource=
 constexpr auto shaderFailure="Metal air kernel failed";
 constexpr auto allocationFailure="Could not allocate Metal air buffers";
 constexpr auto submitFailure="Metal air command failed";
-constexpr auto kernelName="transport", controllerName="couple", bodyName="integrateBodies";
+constexpr auto kernelName="transport", adaptiveName="adaptiveTransport", controllerName="couple", bodyName="integrateBodies";
 constexpr auto invalidBatch="Coupled Metal step left the positive gas domain";
 constexpr unsigned commandLimit=128;
 constexpr int exterior=-1,firstWall=-2;
 constexpr unsigned maxBatch=6,groupSize=128;
 constexpr double predictionSafety=0.98;
 enum Buffer : unsigned { Before, After, Neighbors, Velocities, Loads, Statistics, Parameters,
-                         PortCells, BatchSettings, Finish, DensityTail };
+                         PortCells, BatchSettings, Finish, DensityTail, LeafMap, LeafGrid };
 
 // Mirrors the shader layout. The reference Valve remains in double precision.
 struct Gas {
@@ -31,6 +34,10 @@ struct Gas {
 struct Links {
     int neighbor[6];
     unsigned fluid, inlet;
+};
+struct Reduction {
+    simd_float4 peak;
+    simd_float2 transverse;
 };
 struct Step {
     Gas ambient;
@@ -57,13 +64,73 @@ struct WallFace {
     simd_float4 centre;
     unsigned body,axis,pad0,pad1;
 };
+static_assert(sizeof(Reduction)==32);
 static_assert(sizeof(Gas)==32 && sizeof(Links)==32 && sizeof(Step)==80);
 static_assert(sizeof(RigidBody)==128 && sizeof(Slide)==64 && sizeof(WallFace)==32);
 static_assert(sizeof(Run)==368 && sizeof(Coupling)==160);
 
+
+// Stage boundaries are opt-in. Ending an encoder changes command latency, so
+// these samples are for attribution only. Benchmark wall time without them.
+class StageTimer {
+    static constexpr auto enable="FORGE_AIR_PROFILE";
+    static constexpr auto unavailable="Metal stage timestamps unavailable";
+    static constexpr unsigned pair=2, stagesPerSlot=2, finalStages=2;
+    static constexpr double nanos=1.e-9;
+    id<MTLCounterSampleBuffer> samples=nil;
+    unsigned count{};
+public:
+    explicit StageTimer(id<MTLDevice> device) {
+        const char* flag=std::getenv(enable);
+        if (!flag || std::string_view(flag)!="1") return;
+        if (@available(macOS 11.0,*)) {
+            if ([device supportsCounterSampling:MTLCounterSamplingPointAtStageBoundary]) {
+                for (id<MTLCounterSet> set in device.counterSets) {
+                    if (![set.name isEqual:MTLCommonCounterSetTimestamp]) continue;
+                    auto descriptor=[MTLCounterSampleBufferDescriptor new];
+                    descriptor.counterSet=set;
+                    descriptor.storageMode=MTLStorageModeShared;
+                    descriptor.sampleCount=pair*(commandLimit*stagesPerSlot+finalStages);
+                    samples=[device newCounterSampleBufferWithDescriptor:descriptor error:nil];
+                    break;
+                }
+            }
+        }
+        if (!samples) throw std::runtime_error(unavailable);
+    }
+    bool enabled() const { return samples!=nil; }
+    id<MTLComputeCommandEncoder> start(id<MTLCommandBuffer> command) {
+        if (@available(macOS 11.0,*)) {
+            if (samples) {
+                auto pass=[MTLComputePassDescriptor new];
+                auto point=pass.sampleBufferAttachments[0];
+                point.sampleBuffer=samples;
+                point.startOfEncoderSampleIndex=count++;
+                point.endOfEncoderSampleIndex=count++;
+                return [command computeCommandEncoderWithDescriptor:pass];
+            }
+        }
+        return [command computeCommandEncoder];
+    }
+    void collect(State& state) {
+        if (!samples) return;
+        auto data=[samples resolveCounterRange:NSMakeRange(0,count)];
+        const auto* results=static_cast<const MTLCounterResultTimestamp*>(data.bytes);
+        if (data.length<count*sizeof(*results)) throw std::runtime_error(unavailable);
+        for (unsigned i=0;i<count;i+=pair) {
+            const auto a=results[i].timestamp, b=results[i+1].timestamp;
+            if (b<a || b==MTLCounterErrorValue) throw std::runtime_error(unavailable);
+            auto& total=i+pair==count ? state.bodySeconds :
+                ((i/pair)%stagesPerSlot ? state.transportSeconds : state.controllerSeconds);
+            total+=double(b-a)*nanos;
+        }
+        count=0;
+    }
+};
+
 struct Pipeline {
     id<MTLDevice> device=MTLCreateSystemDefaultDevice();
-    id<MTLComputePipelineState> kernel=nil, controller=nil, body=nil;
+    id<MTLComputePipelineState> kernel=nil, adaptive=nil, controller=nil, body=nil;
 
     Pipeline() {
         if (!device) return;
@@ -86,9 +153,12 @@ struct Pipeline {
             return state;
         };
         kernel=compile(kernelName);
+        adaptive=compile(adaptiveName);
         controller=compile(controllerName);
         body=compile(bodyName);
-        if (groupSize>kernel.maxTotalThreadsPerThreadgroup || groupSize%kernel.threadExecutionWidth) kernel=nil;
+        if (groupSize>kernel.maxTotalThreadsPerThreadgroup || groupSize%kernel.threadExecutionWidth ||
+            groupSize>adaptive.maxTotalThreadsPerThreadgroup ||
+            adaptive.threadExecutionWidth!=kernel.threadExecutionWidth) kernel=nil;
     }
 };
 
@@ -117,8 +187,11 @@ bool sameSource(const qev::Flux& a,const qev::Flux& b) {
 
 class Metal final : public Accelerator {
     const Pipeline& pipeline;
+    StageTimer timer;
     id<MTLCommandQueue> queue;
     Storage<Links> links;
+    AirLod lod;
+    Storage<simd_uint2> leaves;
     Storage<float> velocities,densityTail;
     Storage<Run> run;
     Storage<Coupling> settings;
@@ -130,7 +203,7 @@ class Metal final : public Accelerator {
     struct Frame {
         Storage<Gas> gas;
         Storage<float> loads;
-        Storage<simd_float4> stats;
+        Storage<Reduction> stats;
     };
     std::array<Frame,maxBatch+1> frames;
     unsigned groups,partials;
@@ -147,7 +220,7 @@ class Metal final : public Accelerator {
     }
 
 public:
-    Metal(const Pipeline& p,Domain& d):pipeline(p),queue([p.device newCommandQueue]) {
+    Metal(const Pipeline& p,Domain& d):pipeline(p),timer(p.device),queue([p.device newCommandQueue]) {
         if (!queue) throw std::runtime_error(allocationFailure);
         groups=(d.count+groupSize-1)/groupSize;
         partials=groups*groupSize/p.kernel.threadExecutionWidth;
@@ -167,6 +240,7 @@ public:
     }
 
     void upload(const Domain& d) override {
+        lod.dirty();
         velocities.reserve(pipeline.device,d.walls.size());
         faces.reserve(pipeline.device,d.walls.size());
         ports.reserve(pipeline.device,d.ports.size());
@@ -268,7 +342,8 @@ private:
         double exchange=0;
         simd_float4 peak{};
         for (unsigned i=0;i<partials;++i) {
-            const auto v=frame.stats.ptr[i];
+            auto v=frame.stats.ptr[i].peak;
+            v.x=std::max(v.x,simd_reduce_max(frame.stats.ptr[i].transverse));
             peak=simd_max(peak,v);
             exchange+=v.w;
         }
@@ -285,6 +360,8 @@ private:
         state.boundaryMass+=exchange*d.area*pass.dt;
         state.portMass+=pass.flux.mass;
         ++state.transportSteps;
+        state.cellUpdates+=d.cells.size();
+        state.uniformUpdates+=d.cells.size();
         return true;
     }
 
@@ -294,46 +371,76 @@ private:
     void submitBatch(Domain& d,unsigned slots) {
         @autoreleasepool {
             auto command=[queue commandBuffer];
-            auto encoder=[command computeCommandEncoder];
+            auto encoder=timer.start(command);
             if (!encoder) throw std::runtime_error(submitFailure);
             const auto lanes=pipeline.controller.threadExecutionWidth;
             auto& stats=frames[0].stats;
             auto& loads=frames[0].loads;
             // Keep the controller and transport bindings identical. Only the
             // ping-pong buffers change between successive acoustic passes.
-            [encoder setBuffer:links.buffer offset:0 atIndex:Neighbors];
-            [encoder setBuffer:velocities.buffer offset:0 atIndex:Velocities];
-            [encoder setBuffer:loads.buffer offset:0 atIndex:Loads];
-            [encoder setBuffer:stats.buffer offset:0 atIndex:Statistics];
-            [encoder setBuffer:run.buffer offset:0 atIndex:Parameters];
-            [encoder setBuffer:ports.buffer offset:0 atIndex:PortCells];
-            [encoder setBuffer:settings.buffer offset:0 atIndex:BatchSettings];
-            [encoder setBuffer:densityTail.buffer offset:0 atIndex:DensityTail];
+            const simd_uint3 grid{unsigned(d.state.coarseCells),d.grid.width,d.plane};
+            const auto transport=d.state.adaptive ? pipeline.adaptive : pipeline.kernel;
+            const auto bind=[&] {
+                if (d.state.adaptive) {
+                    [encoder setBuffer:leaves.buffer offset:0 atIndex:LeafMap];
+                    [encoder setBytes:&grid length:sizeof(grid) atIndex:LeafGrid];
+                }
+                [encoder setBuffer:links.buffer offset:0 atIndex:Neighbors];
+                [encoder setBuffer:velocities.buffer offset:0 atIndex:Velocities];
+                [encoder setBuffer:loads.buffer offset:0 atIndex:Loads];
+                [encoder setBuffer:stats.buffer offset:0 atIndex:Statistics];
+                [encoder setBuffer:run.buffer offset:0 atIndex:Parameters];
+                [encoder setBuffer:ports.buffer offset:0 atIndex:PortCells];
+                [encoder setBuffer:settings.buffer offset:0 atIndex:BatchSettings];
+                [encoder setBuffer:densityTail.buffer offset:0 atIndex:DensityTail];
+            };
+            const auto newStage=[&] {
+                [encoder endEncoding];
+                encoder=timer.start(command);
+                if (!encoder) throw std::runtime_error(submitFailure);
+            };
+            bind();
             for (unsigned k=0;k<=slots;++k) {
                 const unsigned last=k==slots;
+                if (k && timer.enabled()) { newStage(); bind(); }
                 [encoder setComputePipelineState:pipeline.controller];
                 [encoder setBuffer:frames[k%2].gas.buffer offset:0 atIndex:Before];
-                if (!k || last) [encoder setBytes:&last length:sizeof(last) atIndex:Finish];
+                if (!k || last || timer.enabled()) [encoder setBytes:&last length:sizeof(last) atIndex:Finish];
                 [encoder dispatchThreadgroups:MTLSizeMake(1,1,1) threadsPerThreadgroup:MTLSizeMake(lanes,1,1)];
                 if (last) break;
-                [encoder setComputePipelineState:pipeline.kernel];
+                if (timer.enabled()) {
+                    newStage(); bind();
+                    [encoder setBuffer:frames[k%2].gas.buffer offset:0 atIndex:Before];
+                }
+                [encoder setComputePipelineState:transport];
                 [encoder setBuffer:frames[1-k%2].gas.buffer offset:0 atIndex:After];
                 [encoder dispatchThreadgroups:MTLSizeMake(groups,1,1) threadsPerThreadgroup:MTLSizeMake(groupSize,1,1)];
             }
+            if (timer.enabled()) newStage();
             [encoder setComputePipelineState:pipeline.body];
             [encoder setBuffer:bodies.buffer offset:0 atIndex:0];
             [encoder setBuffer:faces.buffer offset:0 atIndex:1];
             [encoder setBuffer:loads.buffer offset:0 atIndex:2];
             [encoder setBuffer:settings.buffer offset:0 atIndex:3];
             [encoder setBuffer:run.buffer offset:0 atIndex:4];
-            [encoder dispatchThreadgroups:MTLSizeMake(1,1,1)
-                    threadsPerThreadgroup:MTLSizeMake(settings.ptr->bodies,1,1)];
+            [encoder dispatchThreadgroups:MTLSizeMake(settings.ptr->bodies,1,1)
+                    threadsPerThreadgroup:MTLSizeMake(pipeline.body.threadExecutionWidth,1,1)];
             complete(d,encoder,command);
+            timer.collect(d.state);
         }
     }
 
 public:
     void integrate(Domain& d,Batch& batch) override {
+        unsigned particles=d.count;
+        if (d.state.adaptive) {
+            leaves.reserve(pipeline.device,d.count);
+            lod.update(d.state,d.cells,links.ptr,frames.front().gas.ptr,densityTail.ptr,
+                       leaves.ptr,params.gamma,d.speedBound);
+            particles=unsigned(d.state.leafCells);
+            groups=std::max(1u,(particles+groupSize-1)/groupSize);
+            partials=groups*groupSize/pipeline.adaptive.threadExecutionWidth;
+        }
         run.reserve(pipeline.device,1);
         settings.reserve(pipeline.device,1);
         bodies.reserve(pipeline.device,batch.bodies.size());
@@ -343,7 +450,7 @@ public:
         *settings.ptr={batch.params,float(d.grid.spacing),float(d.area),float(d.volume),
             float(d.wallSpeed),batch.dt,float(Domain::cfl/Domain::dimensions),float(Domain::minStep),
             float(Domain::pressureTolerance),float(Domain::velocityTolerance),params.ambient.sound,
-            float(d.port().fraction),float(Domain::airR),d.count,unsigned(d.ports.size()),partials,
+            float(d.port().fraction),float(Domain::airR),particles,unsigned(d.ports.size()),partials,
             unsigned(d.walls.size()),batch.steps,unsigned(batch.supplying),unsigned(batch.bodies.size())};
         auto& r=*run.ptr;
         r={};
@@ -380,6 +487,8 @@ public:
         state.portMass+=r.exhaust;
         state.boundaryMass+=r.escaped;
         state.transportSteps+=r.passes;
+        state.cellUpdates+=state.leafCells*r.passes;
+        state.uniformUpdates+=d.cells.size()*r.passes;
         state.chamberSteps+=r.chambers;
         state.rigidSteps+=r.rigid;
         std::copy_n(bodies.ptr,batch.bodies.size(),batch.bodies.begin());
@@ -394,6 +503,15 @@ public:
     }
 
     void advance(Domain& d,qev::Valve& valve,Interval& step) override {
+        // Grabbing a body switches to the host contact path. Its speculative
+        // passes address the entire lattice and can split every coarse cell.
+        if (d.state.adaptive) {
+            lod.dirty();
+            groups=(d.count+groupSize-1)/groupSize;
+            partials=groups*groupSize/pipeline.kernel.threadExecutionWidth;
+            d.state.leafCells=d.cells.size();
+            d.state.coarseCells=0;
+        }
         for (unsigned j=0;j<d.walls.size();++j) velocities.ptr[j]=d.walls[j].velocity;
         bool batch=true;
         double limit=step.duration;

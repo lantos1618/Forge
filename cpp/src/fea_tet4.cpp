@@ -255,23 +255,26 @@ void apply(const TetMesh& m, const BoundaryCondition& bc, double density, Mask& 
     }
 }
 
-// von Mises depends only on the deviatoric stress. The common volumetric
-// lambda*trace(strain) term cancels from all three diagonal differences.
-double vonMises(const Tet4& t, const Shape& s, const std::vector<Vec3>& u, double mu) {
+struct Stress { double vonMises, axial; };
+
+Stress elementStress(const Tet4& t, const Shape& s, const std::vector<Vec3>& u, Elastic mat) {
     Block du{};
     for (unsigned a = 0; a < 4; ++a)
         for (unsigned i = 0; i < 3; ++i)
             for (unsigned j = 0; j < 3; ++j)
                 du[i][j] += u[t.n[a]][i]*s.grad[a][j];
+    // The volumetric term contributes to signed axial stress, but cancels
+    // from the diagonal differences used for the von Mises equivalent.
+    const double axial = mat.lambda*(du[0][0]+du[1][1]+du[2][2]) + 2*mat.mu*du[0][0];
     double squared = 0;
     for (unsigned i = 0; i < 3; ++i) {
         const unsigned j = (i+1)%3;
-        const double difference = 2*mu*(du[i][i]-du[j][j]);
-        const double shear = mu*(du[i][j]+du[j][i]);
+        const double difference = 2*mat.mu*(du[i][i]-du[j][j]);
+        const double shear = mat.mu*(du[i][j]+du[j][i]);
         squared += 0.5*difference*difference + 3*shear*shear;
     }
-    if (!std::isfinite(squared)) throw std::runtime_error(breakdown);
-    return std::sqrt(squared);
+    if (!std::isfinite(squared) || !std::isfinite(axial)) throw std::runtime_error(breakdown);
+    return {std::sqrt(squared),axial};
 }
 
 enum BarTag : Tag { MinX, MinY, MinZ, End };
@@ -308,18 +311,23 @@ Result solveLinearStatic(const TetMesh& m, const Material& material,
     }
     result.elementVonMises.reserve(m.elements.size());
     result.nodalVonMises.resize(m.nodes.size());
+    result.nodalAxialStress.resize(m.nodes.size());
     ScalarField volume(m.nodes.size());
     for (const auto& t : m.elements) {
         const Shape s = gradients(m,t);
-        const double vm = vonMises(t,s,result.displacement,mat.mu);
+        const auto [vm,axial] = elementStress(t,s,result.displacement,mat);
         result.elementVonMises.push_back(vm);
         result.maxVonMises = std::max(result.maxVonMises,vm);
         for (auto id : t.n) {
             result.nodalVonMises[id] += vm*s.volume;
+            result.nodalAxialStress[id] += axial*s.volume;
             volume[id] += s.volume;
         }
     }
-    for (std::size_t i = 0; i < volume.size(); ++i) result.nodalVonMises[i] /= volume[i];
+    for (std::size_t i = 0; i < volume.size(); ++i) {
+        result.nodalVonMises[i] /= volume[i];
+        result.nodalAxialStress[i] /= volume[i];
+    }
     result.safetyFactor = result.maxVonMises > 0 ? material.yieldStrength.si/result.maxVonMises
                                                 : std::numeric_limits<double>::infinity();
     result.passed = result.safetyFactor >= options.targetSafetyFactor;
@@ -327,7 +335,7 @@ Result solveLinearStatic(const TetMesh& m, const Material& material,
 }
 
 Result solveBar(double length, double width, double height, const Material& material,
-                double forceN, unsigned resolution) {
+                double forceN, unsigned resolution, BarLoad load) {
     if (!(length > 0 && width > 0 && height > 0 && std::isfinite(length+width+height) &&
           resolution > 0 && resolution < maxBarNodes)) throw std::invalid_argument(invalidBar);
     auto divisions = [&](double size) {
@@ -365,9 +373,19 @@ Result solveBar(double length, double width, double height, const Material& mate
                     } while (std::next_permutation(step.begin(),step.end()));
                 }
             }
-    auto result = solveLinearStatic(m,material,{{Kind::FixX,MinX}, {Kind::FixY,MinY}, {Kind::FixZ,MinZ},
-                                              {Kind::Force,End,{1,0,0},forceN}});
-    for (const auto id : m.taggedNodes.at(End)) result.endDisplacement += result.displacement[id].x;
+    const bool cantilever = load == BarLoad::Cantilever;
+    const auto conditions = cantilever
+        ? std::vector<BoundaryCondition>{{Kind::FixXYZ,MinX}, {Kind::Force,End,{0,0,-1},forceN}}
+        : std::vector<BoundaryCondition>{{Kind::FixX,MinX}, {Kind::FixY,MinY}, {Kind::FixZ,MinZ},
+                                         {Kind::Force,End,{1,0,0},forceN}};
+    auto result = solveLinearStatic(m,material,conditions);
+    result.nx = nx;
+    result.ny = ny;
+    result.nz = nz;
+    for (const auto id : m.taggedNodes.at(End)) {
+        const auto u = result.displacement[id];
+        result.endDisplacement += cantilever ? u.z : u.x;
+    }
     result.endDisplacement /= static_cast<double>(m.taggedNodes.at(End).size());
     return result;
 }

@@ -22,6 +22,12 @@ typedef struct {
     double safety_factor, max_von_mises, max_displacement, residual;
     uint32_t iterations, nodes, elements;
 } CadStress;
+typedef enum { CAD_BAR_AXIAL, CAD_BAR_CANTILEVER } CadBarLoad;
+typedef struct {
+    uint32_t nx, ny, nz; // Cell counts, node index = x + (nx+1)*(y + (ny+1)*z)
+    const float *displacements; // Interleaved local xyz in m, three per node
+    const float *axial_stress; // Signed normal stress along local X in Pa
+} CadBarFields;
 
 EngineHandle* cad_engine_create(void);
 void cad_engine_destroy(EngineHandle*);
@@ -39,10 +45,14 @@ int32_t cad_physics_step(EngineHandle*, double dt, int32_t substeps);
 int32_t cad_slide_read(EngineHandle*, CadSlide* out);
 int32_t cad_define_bar(EngineHandle*, uint32_t study_id, uint32_t body_id, uint32_t child,
                        double force_n, uint32_t resolution);
+int32_t cad_define_bar_load(EngineHandle*, uint32_t study_id, uint32_t body_id, uint32_t child,
+                            double force_n, uint32_t resolution, CadBarLoad);
 int32_t cad_stress_solve(EngineHandle*, uint32_t study_id, double* safety, double* von_mises);
 int32_t cad_stress_read(EngineHandle*, uint32_t study_id, CadStress* out);
 // Borrowed nodal stress in Pa, valid until redefinition, re-solve, reload or destruction.
 const float* cad_stress_field(const EngineHandle*, uint32_t study_id, uint32_t* count);
+// The nodal arrays have the same lifetime as cad_stress_field.
+int32_t cad_bar_fields(const EngineHandle*, uint32_t study_id, CadBarFields* out);
 #ifdef __cplusplus
 }
 #endif

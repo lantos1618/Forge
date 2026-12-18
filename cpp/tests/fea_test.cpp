@@ -41,15 +41,46 @@ void bar() {
     require(r.passed && r.nodeCount == 325 && r.elementCount == 1152,"Bar topology or FoS");
     for (double vm : r.elementVonMises) near(vm,stress,"Constant element stress");
     for (double vm : r.nodalVonMises) near(vm,stress,"Projected nodal stress");
+    for (double sx : r.nodalAxialStress) near(sx,stress,"Projected axial stress");
     require(r.iterations > 0 && r.relativeResidual <= Options{}.tolerance,"Residual convergence");
     const auto reverse = solveBar(lengthM,sideM,sideM,aluminium,-forceN);
     near(reverse.endDisplacement,-extension,"Compression");
+    for (double sx : reverse.nodalAxialStress) near(sx,-stress,"Signed compression");
     const auto unloaded = solveBar(lengthM,sideM,sideM,aluminium,0);
     require(unloaded.iterations == 0 && std::isinf(unloaded.safetyFactor) &&
             unloaded.maxDisplacement == 0,"Zero load");
     std::cout << "Tet4 bar: " << r.elementCount << " elements, " << r.iterations
               << " PCG iterations, relative residual " << r.relativeResidual
               << ", extension " << r.endDisplacement << " m, stress " << r.maxVonMises << " Pa\n";
+}
+
+void cantilever() {
+    constexpr Index through = 6, span = 6, resolution = span*through;
+    constexpr double length = span*sideM;
+    constexpr double inertia = sideM*sideM*sideM*sideM/12;
+    constexpr double idealTip = -forceN*length*length*length/(3*young*inertia);
+    constexpr double bendingTolerance = 0.15; // Linear Tet4 is stiff on coarse bending meshes.
+    const auto bending = [&](Index n) {
+        return solveBar(length,sideM,sideM,aluminium,forceN,n,BarLoad::Cantilever);
+    };
+    const auto r = bending(resolution);
+    const auto coarse = bending(resolution/2);
+    require(r.nx==resolution && r.ny==through && r.nz==through,"Cantilever mesh dimensions");
+    require(r.relativeResidual<=Options{}.tolerance,"Cantilever residual convergence");
+    require(std::abs(r.endDisplacement/idealTip-1)<bendingTolerance &&
+            std::abs(r.endDisplacement-idealTip)<std::abs(coarse.endDisplacement-idealTip),
+            "Cantilever tip should approach the beam estimate with refinement");
+    const auto node = [&](Index x, Index y, Index z) { return x+(r.nx+1)*(y+(r.ny+1)*z); };
+    for (Index y=0; y<=r.ny; ++y)
+        for (Index z=0; z<=r.nz; ++z) {
+            require(norm(r.displacement.at(node(0,y,z)))==0,"Entire root must be clamped");
+            require(r.displacement.at(node(r.nx,y,z)).z<0,"Positive transverse load bends down");
+        }
+    require(r.nodalAxialStress.at(node(through,through/2,through))>0 &&
+            r.nodalAxialStress.at(node(through,through/2,0))<0,"Tension above, compression below");
+    const auto unloaded = solveBar(length,sideM,sideM,aluminium,0,resolution/2,BarLoad::Cantilever);
+    require(unloaded.maxDisplacement==0 && unloaded.maxVonMises==0,"Unloaded cantilever");
+    std::cout << "Tet4 cantilever tip " << r.endDisplacement << " m, beam estimate " << idealTip << " m\n";
 }
 
 void simplex() {
@@ -96,6 +127,7 @@ void simplex() {
 int main() {
     try {
         bar();
+        cantilever();
         simplex();
         auto invalid = aluminium;
         invalid.poissonsRatio = 0.5;

@@ -23,6 +23,7 @@ constexpr auto position = "position", velocity = "velocity", spring = "springFor
 constexpr auto stop = "stopForce", peak = "peakReactionForce";
 constexpr auto safety = "safetyFactor", vm = "maxVonMises", displacement = "maxDisplacement";
 constexpr auto nodes = "nodes", elements = "elements", iterations = "iterations", field = "field";
+constexpr auto nx = "nx", ny = "ny", nz = "nz", displacements = "displacements", axialStress = "axialStress";
 constexpr auto mechanism = "Mechanism", grab = "grab", drag = "drag", release = "release";
 constexpr auto reset = "reset", state = "state", omega = "angularVelocity", speed = "speed";
 constexpr auto bodies = "bodies", joints = "joints", contacts = "contacts";
@@ -42,6 +43,9 @@ constexpr auto air = "air", grid = "grid", width = "width", spacing = "spacing",
 constexpr auto ambient = "ambient", outletPressure = "outletPressure", peakPressure = "peakPressure";
 constexpr auto portMass = "portMass", boundaryMass = "boundaryMass", initialMass = "initialMass";
 constexpr auto backend="backend", device="device", transportSteps="transportSteps", submissions="submissions";
+constexpr auto adaptive="adaptive", leafCells="leafCells", coarseCells="coarseCells", remeshes="remeshes";
+constexpr auto cellUpdates="cellUpdates", uniformUpdates="uniformUpdates";
+constexpr auto controllerSeconds="controllerSeconds", transportSeconds="transportSeconds", bodySeconds="bodySeconds";
 constexpr auto gpuSeconds="gpuSeconds";
 constexpr auto rigidSteps="rigidSteps", chamberSteps="chamberSteps", contactSteps="contactSteps";
 constexpr auto peakSpeed = "peakSpeed", active = "active";
@@ -53,6 +57,9 @@ constexpr auto depth = "depth", point = "point", normal = "normal";
 }
 constexpr auto invalidIR = "Expected a CAD scene encoded as Uint8Array";
 constexpr auto invalidField = "Missing native stress field";
+constexpr auto axialCase = "axial", cantileverCase = "cantilever";
+constexpr auto invalidBarLoad = "Expected an axial or cantilever bar load";
+constexpr uint32_t displacementComponents = 3;
 constexpr auto invalidNumber = "Expected a finite number";
 constexpr auto invalidIndex = "Expected a nonnegative integer within native range";
 constexpr auto invalidVector = "Expected a Float64Array";
@@ -153,8 +160,15 @@ class Scene : public ObjectWrap<Scene> {
         return motion(info.Env(),state);
     }
     Napi::Value stress(const CallbackInfo& info) {
-        check(cad_define_bar(handle,activeStudy,indexOf(info[0]),indexOf(info[1]),
-                             scalar(info[2]),indexOf(info[3])));
+        CadBarLoad load = CAD_BAR_AXIAL;
+        if (!info[4].IsUndefined()) {
+            if (!info[4].IsString()) throw std::invalid_argument(invalidBarLoad);
+            const auto mode = info[4].As<String>().Utf8Value();
+            if (mode == cantileverCase) load = CAD_BAR_CANTILEVER;
+            else if (mode != axialCase) throw std::invalid_argument(invalidBarLoad);
+        }
+        check(cad_define_bar_load(handle,activeStudy,indexOf(info[0]),indexOf(info[1]),
+                                  scalar(info[2]),indexOf(info[3]),load));
         double factor{}, stress{};
         check(cad_stress_solve(handle,activeStudy,&factor,&stress));
         CadStress s{};
@@ -162,8 +176,8 @@ class Scene : public ObjectWrap<Scene> {
         uint32_t count{};
         const auto data = cad_stress_field(handle,activeStudy,&count);
         if (!data || count != s.nodes) throw std::runtime_error(invalidField);
-        auto field = Float32Array::New(info.Env(),count);
-        std::copy_n(data,count,field.Data());
+        CadBarFields fields{};
+        check(cad_bar_fields(handle,activeStudy,&fields));
         auto out = Object::New(info.Env());
         out.Set(key::safety,factor);
         out.Set(key::vm,stress);
@@ -172,7 +186,12 @@ class Scene : public ObjectWrap<Scene> {
         out.Set(key::iterations,s.iterations);
         out.Set(key::nodes,s.nodes);
         out.Set(key::elements,s.elements);
-        out.Set(key::field,field);
+        out.Set(key::nx,fields.nx);
+        out.Set(key::ny,fields.ny);
+        out.Set(key::nz,fields.nz);
+        out.Set(key::field,coordinates(info.Env(),data,count));
+        out.Set(key::axialStress,coordinates(info.Env(),fields.axial_stress,count));
+        out.Set(key::displacements,coordinates(info.Env(),fields.displacements,count*displacementComponents));
         return out;
     }
 public:
@@ -254,6 +273,15 @@ class Mechanism : public ObjectWrap<Mechanism> {
         row.Set(key::transportSteps,double(air.transportSteps));
         row.Set(key::submissions,double(air.submissions));
         row.Set(key::gpuSeconds,air.gpuSeconds);
+        row.Set(key::adaptive,air.adaptive);
+        row.Set(key::leafCells,double(air.leafCells));
+        row.Set(key::coarseCells,double(air.coarseCells));
+        row.Set(key::remeshes,double(air.remeshes));
+        row.Set(key::cellUpdates,double(air.cellUpdates));
+        row.Set(key::uniformUpdates,double(air.uniformUpdates));
+        row.Set(key::controllerSeconds,double(air.controllerSeconds));
+        row.Set(key::transportSeconds,double(air.transportSeconds));
+        row.Set(key::bodySeconds,double(air.bodySeconds));
         row.Set(key::rigidSteps,double(air.rigidSteps));
         row.Set(key::chamberSteps,double(air.chamberSteps));
         row.Set(key::contactSteps,double(air.contactSteps));
