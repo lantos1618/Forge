@@ -1,5 +1,7 @@
 #import "MotionBar.h"
 #import "Schema.h"
+#include "AirPlayback.hpp"
+#include <cmath>
 #include <cassert>
 #include <cstdio>
 
@@ -11,7 +13,45 @@
 - (void)scrub:(id)sender;
 @end
 
+// Drive the same playback clock as Interaction with synthetic worker costs.
+// A delayed callback counts against achieved speed, never as additional gas time.
+static void checkAirPlayback() {
+    constexpr double fast=2, slow=0.04, tolerance=1.e-8;
+    constexpr double stalledSeconds=10, previousCap=200.e-6;
+    viewer::air::Playback clock;
+    double now=0;
+    clock.start(now);
+    auto advance=[&](double scale,double throughput,bool switching=false) {
+        const auto batch=clock.request(now,scale,switching);
+        const double work=batch.advance/throughput;
+        now=std::max(now+work,batch.displayAt);
+        clock.complete(batch,work,now);
+    };
+    for (double scale : {1.,0.1,0.02,0.005,1.}) {
+        const double until=now+1;
+        while (now<until) advance(scale,fast);
+        assert(std::abs(clock.liveRate-scale)<tolerance);
+    }
+    assert(clock.lastAdvance>previousCap);
+    const double before=clock.elapsed;
+    now+=stalledSeconds;
+    advance(1,slow,true);
+    assert(clock.elapsed-before>=stalledSeconds && clock.liveRate<slow);
+    const double until=now+1;
+    while (now<until) advance(1,slow);
+    assert(std::abs(clock.liveRate-slow)<tolerance);
+    assert(clock.lastAdvance>previousCap);
+    const double activeTime=clock.elapsed;
+    now+=stalledSeconds;
+    clock.start(now);
+    advance(1,fast);
+    assert(std::abs(clock.elapsed-activeTime-clock.lastAdvance)<tolerance);
+    clock={};
+    assert(!clock.running && !clock.elapsed && !clock.liveRate);
+}
+
 int main() {
+    checkAirPlayback();
     @autoreleasepool {
         [NSApplication sharedApplication];
         auto canvas=[[NSView alloc] initWithFrame:NSMakeRect(0,0,800,600)];
@@ -38,6 +78,6 @@ int main() {
         assert(bar.sampleIndex==0 && current==0);
         [bar load:nil];
         assert(bar.hidden && !bar.sample && bar.sampleIndex==NSNotFound);
-        std::puts("Motion bar passed: final pose, peak, scrub, replay and unload");
+        std::puts("Motion bar passed: final pose, peak, scrub, replay, unload and adaptive air playback");
     }
 }

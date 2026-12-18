@@ -2,6 +2,7 @@
 #import "Viewport.h"
 #import "PressureBar.h"
 #import <QuartzCore/QuartzCore.h>
+#include "AirPlayback.hpp"
 #include "../src/mechanism_config.hpp"
 #include <algorithm>
 #include <cmath>
@@ -30,18 +31,11 @@ double travelMM(double position) {
 }
 NSString *const timeFormat=@"%.1f ms  ·  %g×";
 constexpr double tickInterval=1.0/120, maxCatchUp=0.1;
-constexpr double activeAirStep=200.e-6, idleAirStep=0.5e-3, rateWindow=0.25;
-// Acoustic work per simulated second grows with both the cell count and
-// inverse pitch. Keep the active batch near one display frame at this load.
-constexpr double referencePitch=0.003, referenceCells=15*15*19;
-double airStep(const cad::air::Grid& grid) {
-    const double cells=grid.width*grid.width*grid.depth;
-    const double ratio=(referenceCells/cells)*std::min(1.,grid.spacing/referencePitch);
-    return activeAirStep*std::min(1.,ratio);
-}
 constexpr auto solverQueue="Forge.Air";
 NSString *const airTime=@"%.2f ms   %.3g× live / %g× set";
-NSString *const airTiming=@"%.2f s elapsed during playback. The live rate is simulated time divided by wall time. The selected rate is an upper limit.";
+NSString *const airIdle=@"%.2f ms   Idle / %g× set";
+NSString *const airTitle=@"Air · %@";
+NSString *const airTiming=@"3D air solver   %@\n%zu transport steps   %zu GPU submissions\n%.3f s wall time during playback   %.3g× average\nLast batch   %.4g ms simulated in %.4g ms of solver work\nLive speed uses completed simulation time divided by elapsed wall time. The selected speed is a target.";
 NSString *const airTravel=@"Lift %.2f   Ram %.2f mm";
 constexpr double quietAngularSpeed=0.001, quietSpeed=2e-5, quietDuration=0.06;
 constexpr auto invalid="Missing rigid assembly data";
@@ -68,7 +62,8 @@ cad::Vec3 metres(simd_float3 point) {
 
 @implementation Interaction {
     __weak Viewport *_view;
-    NSTextField *_label;
+    NSTextField *_label, *_title;
+    NSString *_defaultTitle;
     NSTimer *_timer;
     std::shared_ptr<System> _system;
     // Air worlds are mutated only on _worker. The UI owns a completed,
@@ -76,9 +71,10 @@ cad::Vec3 metres(simd_float3 point) {
     dispatch_queue_t _worker;
     std::shared_ptr<const State> _airFrame;
     std::vector<Command> _commands;
-    BOOL _inFlight;
+    BOOL _switching;
+    viewer::air::Playback _playback;
     NSUInteger _generation;
-    double _wallSeconds, _lastFrame, _rateStart, _rateSim, _liveRate;
+    double _supply;
     NSArray *_children, *_joints, *_coils;
     std::vector<bool> _hasSpring;
     double _last, _quiet, _scale, _simulated, _heatEnd;
@@ -87,10 +83,12 @@ cad::Vec3 metres(simd_float3 point) {
     std::size_t _pilotIndex, _cylinderIndex;
 }
 
-- (instancetype)initWithViewport:(Viewport *)view readout:(NSTextField *)label {
+- (instancetype)initWithViewport:(Viewport *)view readout:(NSTextField *)label title:(NSTextField *)title {
     if (!(self=[super init])) return nil;
     _view=view;
     _label=label;
+    _title=title;
+    _defaultTitle=title.stringValue;
     _worker=dispatch_queue_create(solverQueue,DISPATCH_QUEUE_SERIAL);
     __weak Interaction *owner=self;
     view.grabBegan=^(NSUInteger body,simd_float3 target) { [owner begin:body point:target]; };
@@ -108,6 +106,7 @@ cad::Vec3 metres(simd_float3 point) {
 - (void)setSupply:(BOOL)supplying {
     if (!self.hasValve) return;
     try {
+        _switching=YES;
         [self issue:[supplying](System& world){ world.setSupply(supplying); }];
         if (!_airFrame) [self drawState];
         [self start];
@@ -118,30 +117,43 @@ cad::Vec3 metres(simd_float3 point) {
 }
 - (BOOL)hasStress { return _hasFlexures || _coils.count; }
 
-// Keep a running solver only when the resolved assembly, links, air grid
-// and every other input agree. Check the encoded data too, since a single
-// builder input may drive both a pressure and a geometric dimension.
-- (BOOL)updateSupplyFrom:(NSDictionary *)previous to:(NSDictionary *)next {
+// Playback is a presentation choice. Pressure is a boundary condition.
+// Reuse the entire world only when every other solver input still matches.
+- (BOOL)updateLiveFrom:(NSDictionary *)previous to:(NSDictionary *)next {
     if (!self.hasValve || !next[valveKey]) return NO;
     NSNumber *before=previous[valveKey][supplyKey], *after=next[valveKey][supplyKey];
-    if (!before || !after || [before isEqual:after]) return NO;
-    NSArray *a=previous[parameters], *b=next[parameters];
-    if (a.count!=b.count) return NO;
-    NSUInteger changes=0;
-    for (NSUInteger i=0;i<a.count;++i) {
-        if ([a[i] isEqual:b[i]]) continue;
-        if (![before isEqual:a[i]] || ![after isEqual:b[i]]) return NO;
-        ++changes;
+    if (!before || !after) return NO;
+    const bool pressureChanged=![before isEqual:after];
+    const double scale=[next[playbackKey] doubleValue];
+    if (!(scale>0 && scale<=1) || (!pressureChanged && scale==_scale)) return NO;
+    NSMutableDictionary *expected=[previous mutableCopy];
+    expected[playbackKey]=next[playbackKey];
+    if (pressureChanged) {
+        // A single builder input can drive both pressure and a dimension.
+        // Only the encoded supply parameter is allowed to change here.
+        NSArray *a=previous[parameters], *b=next[parameters];
+        if (a.count!=b.count) return NO;
+        NSUInteger changes=0;
+        for (NSUInteger i=0;i<a.count;++i) {
+            if ([a[i] isEqual:b[i]]) continue;
+            if (![before isEqual:a[i]] || ![after isEqual:b[i]]) return NO;
+            ++changes;
+        }
+        if (changes!=1) return NO;
+        NSMutableDictionary *valve=[previous[valveKey] mutableCopy];
+        valve[supplyKey]=after;
+        expected[valveKey]=valve;
+        expected[parameters]=b;
     }
-    if (changes!=1) return NO;
-    NSMutableDictionary *expected=[previous mutableCopy], *valve=[previous[valveKey] mutableCopy];
-    valve[supplyKey]=after;
-    expected[valveKey]=valve;
-    expected[parameters]=b;
     if (![expected isEqual:next]) return NO;
-    const double pascals=after.doubleValue;
-    [self issue:[pascals](System& world){ world.setSupplyPressure(pascals); }];
-    [self start];
+    _scale=scale;
+    if (pressureChanged) {
+        _switching=YES;
+        _supply=after.doubleValue;
+        [self issue:[pascals=_supply](System& world){ world.setSupplyPressure(pascals); }];
+        [self start];
+    }
+    [self drawState];
     return YES;
 }
 
@@ -222,9 +234,21 @@ cad::Vec3 metres(simd_float3 point) {
         if (!details.count && !state.quickExhaust) [summary insertObject:pair atIndex:0];
         [details addObject:pair];
     }
-    if (state.air) {
-        [summary insertObject:[NSString stringWithFormat:airTime,_simulated*msPerSecond,_liveRate,_scale] atIndex:0];
-        [details insertObject:[NSString stringWithFormat:airTiming,_wallSeconds] atIndex:0];
+    if (const auto& air=state.air) {
+        NSString *backend=[NSString stringWithUTF8String:air->backend.c_str()];
+        backend=air->backend==cad::air::cpuBackend ? backend.uppercaseString : backend.capitalizedString;
+        auto device=[NSString stringWithUTF8String:air->device.c_str()];
+        auto caption=[NSString stringWithFormat:airTitle,backend];
+        if (![_title.stringValue isEqual:caption]) _title.stringValue=caption;
+        auto timing=_playback.running ?
+            [NSString stringWithFormat:airTime,_simulated*msPerSecond,_playback.liveRate,_scale] :
+            [NSString stringWithFormat:airIdle,_simulated*msPerSecond,_scale];
+        [summary insertObject:timing atIndex:0];
+        const double average=_playback.elapsed>0 ? _simulated/_playback.elapsed : 0;
+        auto help=[NSString stringWithFormat:airTiming,device,air->transportSteps,air->submissions,
+            _playback.elapsed,average,_playback.lastAdvance*msPerSecond,_playback.lastWork*msPerSecond];
+        [details insertObject:help atIndex:0];
+        _title.toolTip=help;
     } else if (!self.pressureBar.panel.hidden)
         [summary insertObject:[NSString stringWithFormat:timeFormat,_simulated*msPerSecond,_scale] atIndex:0];
     else if (!details.count) [summary insertObject:freeMotion atIndex:0];
@@ -252,15 +276,19 @@ cad::Vec3 metres(simd_float3 point) {
 - (void)stop {
     [_timer invalidate];
     _timer=nil;
+    _playback.running=false;
     _held=NO;
     _quiet=0;
 }
 - (void)start {
     _quiet=0;
-    if (_timer) return;
-    _last=_lastFrame=_rateStart=CACurrentMediaTime();
-    _rateSim=_simulated;
-    _liveRate=0;
+    if (_timer || _playback.running) return;
+    _last=CACurrentMediaTime();
+    if (_airFrame) {
+        _playback.start(_last);
+        [self stepAir];
+        return;
+    }
     __weak Interaction *owner=self;
     _timer=[NSTimer timerWithTimeInterval:tickInterval repeats:YES block:^(NSTimer *) { [owner tick]; }];
     [NSRunLoop.mainRunLoop addTimer:_timer forMode:NSRunLoopCommonModes];
@@ -268,15 +296,19 @@ cad::Vec3 metres(simd_float3 point) {
 - (void)clearClock {
     // Invalidate callbacks already queued by a reset or a replaced design.
     ++_generation;
-    _inFlight=NO;
+    _playback={};
+    _switching=NO;
     _commands.clear();
-    _simulated=_wallSeconds=_liveRate=0;
+    _simulated=0;
 }
 - (void)load:(NSDictionary *)model {
     [self stop];
     [_view cancelGrab];
     [self clearClock];
     _airFrame.reset();
+    _title.stringValue=_defaultTitle;
+    _title.toolTip=nil;
+    _supply=0;
     _system.reset();
     _coils=nil;
     _hasFlexures=NO;
@@ -304,6 +336,7 @@ cad::Vec3 metres(simd_float3 point) {
         _scale=model[playbackKey]?[model[playbackKey] doubleValue]:1;
         if (!(_scale>0 && _scale<=1)) throw std::invalid_argument(invalid);
         if (const auto& q=config.quickExhaust) {
+            _supply=q->supply;
             _pilotIndex=q->pilot;
             _cylinderIndex=q->cylinder;
             __weak Interaction *owner=self;
@@ -330,7 +363,12 @@ cad::Vec3 metres(simd_float3 point) {
     [_view cancelGrab];
     if (!_system) return;
     [self clearClock];
-    [self issue:[](System& world){ world.reset(); }];
+    // A reset can supersede a queued regulator edit. Keep its chosen
+    // pressure even when the old command never reached the worker.
+    [self issue:[pascals=_supply](System& world){
+        if (pascals>0) world.setSupplyPressure(pascals);
+        world.reset();
+    }];
     if (!_airFrame) [self drawState];
     [self start];
 }
@@ -359,18 +397,6 @@ cad::Vec3 metres(simd_float3 point) {
 - (void)presentStep:(double)dt {
     _simulated+=dt;
     const auto& s=[self frameState];
-    if (s.air) {
-        const auto now=CACurrentMediaTime();
-        _wallSeconds+=now-_lastFrame;
-        _lastFrame=now;
-        const double interval=now-_rateStart;
-        if (interval>=rateWindow || (_liveRate==0 && interval>0)) {
-            _liveRate=(_simulated-_rateSim)/interval;
-            _rateSim=_simulated;
-            _rateStart=now;
-        }
-    }
-    [self drawState];
     bool quiet=!_held && _commands.empty() && _simulated>=_heatEnd;
     if (s.air && s.air->active) quiet=false;
     if (const auto& q=s.quickExhaust)
@@ -380,11 +406,15 @@ cad::Vec3 metres(simd_float3 point) {
         quiet &= cad::norm(b.angularVelocity)<quietAngularSpeed && cad::norm(b.velocity)<quietSpeed;
     _quiet=quiet ? _quiet+dt : 0;
     if (_quiet>=quietDuration) [self stop];
+    // Submit before presentation so the next batch overlaps Metal drawing.
+    else if (s.air) [self stepAir];
+    [self drawState];
 }
-- (void)stepAir:(double)dt {
-    // Never build up a backlog of missed frames. New hand and pilot actions
-    // are applied in order at the next step boundary on the same queue.
-    _inFlight=YES;
+- (void)stepAir {
+    // Exactly one batch outstanding. The completion itself drives the
+    // worker, independently of the viewport and the rigid-only timer.
+    const auto batch=_playback.request(CACurrentMediaTime(),_scale,_switching);
+    _switching=NO;
     auto world=_system;
     auto commands=std::exchange(_commands,{});
     const auto generation=_generation;
@@ -392,17 +422,18 @@ cad::Vec3 metres(simd_float3 point) {
     dispatch_async(_worker,^{
         std::shared_ptr<const State> frame;
         NSString *failure=nil;
+        const double started=CACurrentMediaTime();
         try {
             for (const auto& command:commands) command(*world);
-            frame=std::make_shared<State>(world->step(dt));
+            frame=std::make_shared<State>(world->step(batch.advance));
         } catch (const std::exception& e) {
             world->release();
             failure=[NSString stringWithUTF8String:e.what()];
         }
-        dispatch_async(dispatch_get_main_queue(),^{
+        const double finished=CACurrentMediaTime();
+        auto publish=^{
             Interaction *live=owner;
             if (!live || generation!=live->_generation) return;
-            live->_inFlight=NO;
             if (failure) {
                 [live stop];
                 live->_commands.clear();
@@ -410,24 +441,22 @@ cad::Vec3 metres(simd_float3 point) {
                 live->_label.stringValue=failure;
             } else {
                 live->_airFrame=frame;
-                [live presentStep:dt];
+                live->_playback.complete(batch,finished-started,CACurrentMediaTime());
+                [live presentStep:batch.advance];
             }
-        });
+        };
+        const double remaining=batch.displayAt-finished;
+        if (failure || remaining<=0) dispatch_async(dispatch_get_main_queue(),publish);
+        else dispatch_after(dispatch_time(DISPATCH_TIME_NOW,int64_t(remaining*NSEC_PER_SEC)),
+                            dispatch_get_main_queue(),publish);
     });
 }
 - (void)tick {
-    if (!_timer || !_system || _inFlight) return;
+    if (!_timer || !_system) return;
     const auto now=CACurrentMediaTime();
     const double elapsed=_scale*std::min(now-_last,maxCatchUp);
     if (elapsed<=0) return;
     _last=now;
-    if (_airFrame) {
-        const auto& valve=_airFrame->quickExhaust;
-        const bool venting=valve && !valve->supplying && std::abs(valve->ventFlow)>=quietFlow;
-        const bool disturbed=_airFrame->air->active || venting || _held || !_commands.empty();
-        [self stepAir:std::min(elapsed,disturbed ? airStep(_airFrame->air->grid) : idleAirStep)];
-        return;
-    }
     try {
         _system->step(elapsed);
         [self presentStep:elapsed];

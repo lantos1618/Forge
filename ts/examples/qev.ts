@@ -52,7 +52,7 @@ const contactSteel = b.material({ ...steel, restitution:0 })
 // switching the boundary is commanded. Shuttle and ram motion are free.
 const ambientBar = 1, defaultSupply = 3, maxSupplyBar = 300
 const rates = [1, 0.1, 0.02, 0.005] as const
-const defaultPlayback = 2, speedSuffix = "×"
+const defaultPlayback = 0, speedSuffix = "×"
 const gravity = Axis.NegZ.scale(u.mPerS2(9.80665))
 export const outlet = {origin:[0,0,exhaustTop], axis:Axis.Z, spacing:3, width:15, depth:19} as const
 const grids = [outlet, {...outlet, spacing:2, width:23, depth:28}] as const

@@ -50,6 +50,8 @@ Try setting `leverLift` to **6 mm** and dragging again. The pin passes over the 
 
 The [motion guide](docs/motion.md) explains the assumptions. The coil model estimates elastic stresses. The valve couples uniform chambers to a local 3D air grid. Solid geometry redirects the flow, and pressure at the nozzle changes how quickly the cylinder empties. The other piston models use sealed chambers. The dimensionless wave study runs independently of the CAD assembly.
 
+On supported Macs, **Air · Metal** identifies GPU transport in the outlet grid. Hover over it to check the device, solver work and measured playback rate. See the [300 bar comparison](cpp/BENCHMARKS.md#3d-air-at-300-bar) for CPU and GPU timings on the same cycle.
+
 Choose **Code** (⌘E) to edit the open model. **Save As…** (⇧⌘S) creates a new `.ts` file in the same folder so relative imports work. **Save & Reload** (⌘S) writes your changes and runs the model. If you prefer an external editor, save there and press ⌘R in Forge. Open only trusted files with ⌘O. Models run with Node permissions.
 
 - Drag the background to orbit, Shift-drag to pan and scroll to zoom. Use **F** to frame a selection, **⌘0** to fit visible parts and **1–4** for preset views.
@@ -103,4 +105,4 @@ Explore [profile geometry](cpp/docs/geometry.md), [assembly constraints](cpp/inc
 
 ## Scope
 
-Forge supports extruded profiles, [3D rigid-body dynamics](docs/motion.md) with automatic contact, recorded single-slide studies and linear static elasticity. The enclosure study transfers the slide’s peak limit reaction to a separate specimen. The [archived valve data](reference/README.md) comes from the retired simulator. Forge has no live gas solver.
+Forge supports extruded profiles, [3D rigid-body dynamics](docs/motion.md) with automatic contact, live pneumatic studies, recorded single-slide studies and linear static elasticity. The enclosure study transfers the slide’s peak limit reaction to a separate specimen. The [archived valve data](reference/README.md) comes from the retired simulator.

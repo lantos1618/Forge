@@ -1,7 +1,8 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import createQev, { exhaustTop, mechanism, model, outlet } from "../examples/qev.ts"
-import { airCell, b, createEngine, Mate, u, type AirOutlet, type AirState, type Mechanism } from "../src/index.ts"
+import { AirChannel, airCell, b, createEngine, Mate, u,
+  type AirOutlet, type AirState, type Mechanism } from "../src/index.ts"
 
 const FILL = u.ms(24), SAMPLE = u.ms(1), UNSEAL = u.ms(5)
 const MASS_TOL = u.kg(1e-14), PRESSURE_TOL = u.Pa(1)
@@ -11,6 +12,26 @@ const HOLE_RADIUS = 3.5
 const FINE = {...outlet, spacing:2, width:23, depth:28}
 const CENTRE = Math.floor(outlet.width / 2), UNDER = 3, ABOVE = 5, EDGE = 2, BEYOND = 3
 const GATE = "gate", HANDLE_X = -25, GATE_HANDLE_Z = exhaustTop + 0.5, DRAG_X = -16
+const BACKEND = "FORGE_AIR_BACKEND", CPU = "cpu", METAL = "metal", AUTO = "auto", DARWIN = "darwin"
+const BAD_BACKEND = /FORGE_AIR_BACKEND must be auto, cpu or metal/
+const UNAVAILABLE = /Metal air requested but no Metal device is available/
+const NO_DEVICE = "Requires a supported Metal device"
+const MAX_BAR = 300, GAMMA = 1.4
+const CRITICAL_RATIO = (2/(GAMMA+1))**(GAMMA/(GAMMA-1))
+const FP32_MASS_REL = 2e-6, FIELD_REL_RMS = 0.005, PORT_MASS_REL = 0.001
+const SHEET_LIFT = u.mm(1), SHEET_TOL = u.mm(0.5)
+
+// Backend selection happens when constructing or resetting a world. Don't
+// leak an override to another test or to the caller's default configuration.
+function withBackend<T>(backend:string|undefined, fn:()=>T):T {
+  const original = process.env[BACKEND]
+  const set = (value?:string) => {
+    if (value===undefined) delete process.env[BACKEND]
+    else process.env[BACKEND]=value
+  }
+  set(backend)
+  try { return fn() } finally { set(original) }
+}
 
 // No stand, slide, sheet, or object bindings in this scene. Only the CAD
 // placement of an extra solid changes between the blockage trials.
@@ -31,7 +52,11 @@ function fixture(x:number, gap=0, thickness=FILM, grid:AirOutlet=outlet, holeRad
 
 function balance(air:AirState) {
   const residual = air.mass-air.initialMass-air.portMass+air.boundaryMass
-  assert.ok(Math.abs(residual)<MASS_TOL, "Unaccounted gas in kg " + residual)
+  // Only the Metal field and exterior flux reductions use single precision.
+  // Valve-to-port bookkeeping below stays double precision on both paths.
+  const tolerance = air.backend===METAL
+    ? FP32_MASS_REL*Math.max(air.initialMass,Math.abs(air.portMass)) : MASS_TOL
+  assert.ok(Math.abs(residual)<tolerance, "Unaccounted gas in kg " + residual)
   return air
 }
 
@@ -124,4 +149,86 @@ test("invalid grids fail before solving", () => {
   for (const invalid of [{width:8}, {spacing:6}, {depth:0}]) {
     assert.throws(()=>fixture(CLEAR,0,FILM,{...outlet,...invalid}),RangeError)
   }
+})
+
+test("air backend selection is explicit, re-evaluated at reset and rejects unsupported requests", () => {
+  const create = () => createQev().mechanism!
+  assert.throws(()=>withBackend("unknown",create),BAD_BACKEND)
+  const live = withBackend(CPU,create)
+  const initial = live.state().air!
+  assert.equal(initial.backend,CPU)
+  assert.ok(initial.device.length>0)
+  assert.equal(initial.transportSteps,0)
+  assert.equal(initial.submissions,0)
+  withBackend(AUTO,()=>live.reset())
+  const automatic = live.state().air!
+  assert.equal(automatic.backend,withBackend(undefined,create).state().air!.backend)
+  if (automatic.backend===CPU) {
+    assert.throws(()=>withBackend(METAL,create),UNAVAILABLE)
+  } else {
+    assert.equal(process.platform,DARWIN)
+    assert.equal(automatic.backend,METAL)
+    assert.ok(automatic.device.length>0 && automatic.device!==initial.device)
+    assert.equal(withBackend(METAL,create).state().air!.device,automatic.device)
+  }
+  withBackend(CPU,()=>live.reset())
+  assert.deepEqual(live.state().air,initial)
+})
+
+// Normalise by the pressure perturbation and the vector velocity. Counting
+// the ambient pressure as signal would hide errors in a weak plume.
+function compareFields(cpu:AirState, metal:AirState) {
+  const {pressure,velocityX,velocityY,velocityZ,density,stride} = AirChannel
+  const a=cpu.field, b=metal.field
+  assert.deepEqual(metal.grid,cpu.grid)
+  assert.equal(a.length,b.length)
+  let pressureError=0, pressureNorm=0, velocityError=0, velocityNorm=0
+  for (let i=0;i<a.length;i+=stride) {
+    assert.equal(a[i+density]===0,b[i+density]===0)
+    if (!a[i+density]) continue
+    assert.ok(a[i+density]>0 && b[i+density]>0 && a[i+pressure]>0 && b[i+pressure]>0)
+    pressureError+=(a[i+pressure]-b[i+pressure])**2
+    pressureNorm+=(a[i+pressure]-cpu.ambient)**2
+    for (const axis of [velocityX,velocityY,velocityZ]) {
+      velocityError+=(a[i+axis]-b[i+axis])**2
+      velocityNorm+=a[i+axis]**2
+    }
+  }
+  const pressureRms = Math.sqrt(pressureError/pressureNorm)
+  const velocityRms = Math.sqrt(velocityError/velocityNorm)
+  assert.ok(pressureRms<FIELD_REL_RMS,"Relative pressure RMS error " + pressureRms)
+  assert.ok(velocityRms<FIELD_REL_RMS,"Relative velocity RMS error " + velocityRms)
+}
+
+test("Metal resolves choked discharge and sheet motion at 300 bar, then reverse flow in a capped outlet", t => {
+  if (process.platform!==DARWIN || withBackend(AUTO,()=>createQev().mechanism!.state().air!.backend)!==METAL) {
+    t.skip(NO_DEVICE)
+    return
+  }
+  function discharge(backend:AirState["backend"]) {
+    const engine = createQev()
+    engine.set({supplyBarAbs:MAX_BAR})
+    const live = withBackend(backend,()=>engine.mechanism!)
+    const {start,late} = pulse(live)
+    const air = late.air!
+    assert.equal(air.backend,backend)
+    assert.ok(air.transportSteps>0)
+    if (backend===CPU) assert.equal(air.submissions,0)
+    else assert.ok(air.submissions>0 && air.submissions<=air.transportSteps)
+    assert.ok(start.joints.cylinder.pressure>u.bar(MAX_BAR-1))
+    assert.ok(air.peakPressure/late.joints.cylinder.pressure<CRITICAL_RATIO)
+    assert.ok(air.portMass>0 && air.boundaryMass>0 && late.quickExhaust!.exhaustFlow>0)
+    assert.ok(late.bodies.sheet.translation[Z]-start.bodies.sheet.translation[Z]>SHEET_LIFT)
+    return late
+  }
+  const cpu = discharge(CPU), metal = discharge(METAL)
+  compareFields(cpu.air!,metal.air!)
+  assert.ok(Math.abs(metal.air!.portMass/cpu.air!.portMass-1)<PORT_MASS_REL)
+  assert.ok(Math.abs(cpu.bodies.sheet.translation[Z]-metal.bodies.sheet.translation[Z])<SHEET_TOL)
+
+  const {early,late} = pulse(withBackend(METAL,()=>fixture(0)))
+  assert.equal(late.air!.backend,METAL)
+  assert.ok(early.quickExhaust!.exhaustFlow>0 && late.quickExhaust!.exhaustFlow<0)
+  assert.ok(late.air!.portMass<early.air!.portMass)
+  assert.ok(Math.abs(late.air!.boundaryMass)<MASS_TOL)
 })

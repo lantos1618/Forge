@@ -18,6 +18,8 @@ NODE_FLAGS := -isystem $(NODE_MODULES)/node-api-headers/include -isystem $(NODE_
 NODE_LINK := -shared
 ifeq ($(shell uname),Darwin)
 NODE_LINK := -bundle -undefined dynamic_lookup
+OBJECTS += $(BUILD)/air_metal.o
+AIR_LIBS := -framework Foundation -framework Metal
 endif
 
 .PHONY: all test bench addon
@@ -50,16 +52,18 @@ $(BUILD)/jolt/%.o: $(JOLT_ROOT)/Jolt/%.cpp $(JOLT_ROOT)/.verified Makefile
 endif
 $(BUILD)/mechanism.o: src/mechanism.cpp $(JOLT_ROOT)/.verified Makefile | $(BUILD)
 	$(CXX) $(COMMON) $(CXXFLAGS) $(JOLT_FLAGS) -c $< -o $@
+$(BUILD)/air_metal.o: src/air_metal.mm | $(BUILD)
+	$(CXX) $(COMMON) $(CXXFLAGS) -fobjc-arc -c $< -o $@
 $(BUILD)/%.o: src/%.cpp | $(BUILD)
 	$(CXX) $(COMMON) $(CXXFLAGS) -c $< -o $@
 $(BUILD)/libcad.a: $(OBJECTS)
 	$(AR) rcs $@ $^
 $(BUILD)/%_test: tests/%_test.cpp $(LIBRARIES)
-	$(CXX) $(COMMON) $(CXXFLAGS) $(filter %.cpp %.a,$^) -pthread -o $@
+	$(CXX) $(COMMON) $(CXXFLAGS) $(filter %.cpp %.a,$^) $(AIR_LIBS) -pthread -o $@
 $(BUILD)/benchmark: bench/benchmark.cpp $(LIBRARIES)
-	$(CXX) $(COMMON) $(CXXFLAGS) $(filter %.cpp %.a,$^) -pthread -o $@
+	$(CXX) $(COMMON) $(CXXFLAGS) $(filter %.cpp %.a,$^) $(AIR_LIBS) -pthread -o $@
 $(BUILD)/cad.node: src/node.cpp $(LIBRARIES)
-	$(CXX) $(COMMON) $(CXXFLAGS) $(NODE_FLAGS) $(NODE_LINK) $(filter %.cpp %.a,$^) -pthread -o $@
+	$(CXX) $(COMMON) $(CXXFLAGS) $(NODE_FLAGS) $(NODE_LINK) $(filter %.cpp %.a,$^) $(AIR_LIBS) -pthread -o $@
 
 -include $(wildcard $(BUILD)/*.d)
 

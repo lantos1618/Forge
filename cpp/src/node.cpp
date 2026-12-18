@@ -41,6 +41,8 @@ constexpr auto peakVentFlow = "peakVentFlow", peakExhaustFlow = "peakExhaustFlow
 constexpr auto air = "air", grid = "grid", width = "width", spacing = "spacing", first = "first", axes = "axes";
 constexpr auto ambient = "ambient", outletPressure = "outletPressure", peakPressure = "peakPressure";
 constexpr auto portMass = "portMass", boundaryMass = "boundaryMass", initialMass = "initialMass";
+constexpr auto backend="backend", device="device", transportSteps="transportSteps", submissions="submissions";
+constexpr auto gpuSeconds="gpuSeconds";
 constexpr auto peakSpeed = "peakSpeed", active = "active";
 constexpr auto wave = "waveBenchmark", time = "time", front = "front", reacted = "reacted";
 constexpr auto xMin = "xMin", xMax = "xMax", frames = "frames";
@@ -246,6 +248,11 @@ class Mechanism : public ObjectWrap<Mechanism> {
         layout.Set(key::axes,axes);
         auto row=Object::New(env);
         row.Set(key::grid,layout);
+        row.Set(key::backend,air.backend);
+        row.Set(key::device,air.device);
+        row.Set(key::transportSteps,double(air.transportSteps));
+        row.Set(key::submissions,double(air.submissions));
+        row.Set(key::gpuSeconds,air.gpuSeconds);
         row.Set(key::ambient,air.ambient);
         row.Set(key::outletPressure,air.outletPressure);
         row.Set(key::peakPressure,air.peakPressure);

@@ -4,9 +4,9 @@
 
 // Uses the resolved model in memory for the entire drag, including coast-down.
 @interface Interaction : NSObject
-- (instancetype)initWithViewport:(Viewport *)view readout:(NSTextField *)label;
+- (instancetype)initWithViewport:(Viewport *)view readout:(NSTextField *)label title:(NSTextField *)title;
 - (void)load:(NSDictionary *)model;
-- (BOOL)updateSupplyFrom:(NSDictionary *)previous to:(NSDictionary *)next;
+- (BOOL)updateLiveFrom:(NSDictionary *)previous to:(NSDictionary *)next;
 - (void)reset:(id)sender;
 - (NSArray *)pose;
 @property(nonatomic,readonly) BOOL active;

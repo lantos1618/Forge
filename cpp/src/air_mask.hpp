@@ -27,6 +27,7 @@ class Mask {
         bool operator==(const Mark&) const = default;
     };
     struct Geometry {
+        JPH::AABox bounds;
         std::vector<Hull> hulls;
         std::vector<Mark> marks;
         unsigned thinAxis=centre;
@@ -52,6 +53,7 @@ class Mask {
     void prepare(Geometry& g,const JPH::Shape *shape) {
         g.source=shape;
         g.hulls.clear();
+        g.bounds=shape->GetLocalBounds().Scaled(JPH::Vec3::sReplicate(1/pitch));
         const auto size=shape->GetLocalBounds().GetSize();
         g.thinAxis=size.ReduceMin()<pitch ? unsigned(size.GetLowestComponentIndex()) : centre;
         JPH::AllHitCollisionCollector<JPH::TransformedShapeCollector> leaves;
@@ -129,6 +131,8 @@ class Mask {
         const JPH::AABox domain{JPH::Vec3::sReplicate(-edgeTolerance),
             JPH::Vec3(float(count[0]-1),float(count[1]-1),float(count[2]-1))+JPH::Vec3::sReplicate(edgeTolerance)};
         scratch.clear();
+        // Reject a whole compound before testing its constituent hulls.
+        if (!domain.Overlaps(g.bounds.Transformed(pose))) return;
         for (const auto& h:g.hulls) {
             const auto box=h.bounds.Transformed(pose);
             if (!domain.Overlaps(box)) continue;

@@ -110,6 +110,8 @@ Compare the charged sample at 18 ms with the vented sample at 20 ms. Check `join
 
 Samples include `air.grid` in SI units. Its `first` point is the world centre of cell (0, 0, 0), `axes` are the three unit directions and `spacing` is in metres. The CLI skips transferring the large cell buffers. To inspect specific cells in TypeScript, pass the full air snapshot to [`airCell(air, x, y, z)`](../DSL.md#inspecting-air-cells).
 
+Use `air.backend` and `air.device` to check where the field ran. `air.transportSteps` counts active grid updates. `air.submissions` counts Metal command buffers, and `air.gpuSeconds` reports their cumulative execution time. Set `FORGE_AIR_BACKEND=cpu` or `FORGE_AIR_BACKEND=metal` when starting the agent to require a specific backend. Metal fields use single precision.
+
 ## Save binary output
 
 The CLI leaves file naming to the caller. Decode one completed STL job into the current directory with this pipeline.

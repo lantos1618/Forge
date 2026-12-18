@@ -120,6 +120,13 @@ export interface AirGrid {
   readonly spacing: Length
 }
 export interface AirDiagnostics {
+  readonly backend: "cpu" | "metal"
+  readonly device: string
+  /** Accepted, non-idle acoustic passes and actual GPU submissions since reset. */
+  readonly transportSteps: number
+  readonly submissions: number
+  /** Sum of GPU command execution intervals, excluding host submission and wait overhead. */
+  readonly gpuSeconds: Seconds
   readonly grid: AirGrid
   readonly ambient: Pascals
   readonly outletPressure: Pascals

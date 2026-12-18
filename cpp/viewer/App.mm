@@ -58,7 +58,7 @@ NSString *const revealIcon=@"eye", *const exportTitle=@"Tools", *const toolsIcon
 NSString *const saveComplete=@"Saved %@", *const toolsHint=@"Select a solid for part tools";
 NSString *const preparing=@"Preparing %@…", *const invalidTool=@"Invalid tool result";
 NSString *const partSeparator=@"-";
-NSString *const brandIcon=@"cube.transparent", *const hardware=@"Metal   ·   %@", *const stop=@"Quit Forge";
+NSString *const brandIcon=@"cube.transparent", *const hardware=@"Metal view   ·   %@", *const stop=@"Quit Forge";
 NSString *const file=@"File", *const edit=@"Edit", *const close=@"Close window", *const select=@"Select All";
 NSString *const copy=@"Copy", *const paste=@"Paste", *const cut=@"Cut", *const undo=@"Undo";
 NSString *const slash=@"-", *const emptyString=@"";
@@ -306,11 +306,11 @@ NSString *readable(NSString *key) {
     _poseControls.hidden=YES;
     auto live=palette(canvas,liveWidth,NO);
     live.hidden=YES;
-    label(live,drag,NSMakeRect(14,11,94,19),13,accent,NSFontWeightSemibold);
+    auto liveTitle=label(live,drag,NSMakeRect(14,11,94,19),13,accent,NSFontWeightSemibold);
     auto readout=label(live,emptyString,NSMakeRect(111,11,403,18),12,text);
     readout.font=[NSFont monospacedDigitSystemFontOfSize:12 weight:NSFontWeightMedium];
     readout.alignment=NSTextAlignmentCenter;
-    _interaction=[[Interaction alloc] initWithViewport:_view readout:readout];
+    _interaction=[[Interaction alloc] initWithViewport:_view readout:readout title:liveTitle];
     _wirePanel=palette(canvas,liveWidth,NO);
     [_wirePanel setFrameOrigin:NSMakePoint(_wirePanel.frame.origin.x,inset+panel+spacing)];
     _wirePanel.hidden=YES;
@@ -477,7 +477,7 @@ NSString *readable(NSString *key) {
     }
     const BOOL changed=_first || ![[_scene[field::parts] valueForKey:field::path] isEqual:[scene[field::parts] valueForKey:field::path]]
         || ![[_scene[field::controls] valueForKey:field::key] isEqual:[scene[field::controls] valueForKey:field::key]];
-    if (!changed && [_interaction updateSupplyFrom:_scene[ui::mechanism] to:scene[ui::mechanism]]) {
+    if (!changed && [_interaction updateLiveFrom:_scene[ui::mechanism] to:scene[ui::mechanism]]) {
         _scene=scene;
         [self syncControls];
         return;

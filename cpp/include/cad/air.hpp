@@ -2,9 +2,11 @@
 #include "cad/assembly.hpp"
 #include <array>
 #include <limits>
+#include <string>
 #include <vector>
 
 namespace cad::air {
+inline constexpr auto cpuBackend="cpu", metalBackend="metal", cpuDevice="CPU";
 inline constexpr BodyId fluid=std::numeric_limits<BodyId>::max();
 // World-space outlet centre, direction, cell size (SI), and cell counts.
 struct Outlet {
@@ -20,6 +22,9 @@ struct Grid {
 };
 struct State {
     Grid grid;
+    std::string backend{cpuBackend}, device{cpuDevice};
+    std::size_t transportSteps{}, submissions{};
+    double gpuSeconds{}; // summed Metal execution intervals, excluding CPU wait overhead
     // x-fastest. Each cell holds absolute Pa, world vx/vy/vz (m/s),
     // and kg/m^3. Solid cells have zero density and pressure.
     std::vector<float> field;

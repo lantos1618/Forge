@@ -4,6 +4,36 @@ A 1,500-step guided slide took **85.2 µs** in C++ and **94.3 µs** through Type
 
 Measured on an Apple M2 Pro running macOS 26.6.2, with Apple Clang 21.0.0 and Node 24.24.0. All timings are observations on this machine. Re-run the commands below to compare a change.
 
+## 3D air at 300 bar
+
+[Benchmark source](../ts/bench-air.ts) · [3 mm samples](results/air-300bar-3mm.json) · [2 mm samples](results/air-300bar-2mm.json)
+
+The [quick exhaust valve](../ts/examples/qev.ts) starts with both chambers at 1 bar absolute, the supply at 300 bar absolute, the gate clear and the sheet free to move. Each trial fills for 24 simulated ms, switches to vent and advances another 8 ms. The first 2 ms of venting are included in that 8 ms. Real time would take 32 ms for the whole cycle.
+
+| Grid | Air solver | Fill | Vent | Full cycle | Simulated ms per wall second |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 3 mm · 4,275 cells | CPU | 246 ms | 673 ms | 919 ms | 34.8 |
+| 3 mm · 4,275 cells | Metal | 248 ms | 762 ms | 979 ms | 32.7 |
+| 2 mm · 14,812 cells | CPU | 334 ms | 3,267 ms | 3,601 ms | 8.9 |
+| 2 mm · 14,812 cells | Metal | 330 ms | 815 ms | 1,149 ms | 27.8 |
+
+On this M2 Pro the finer grid ran **3.13× faster overall on Metal**, with a 4.01× speedup during venting. The smaller grid took 6.5% longer on Metal. Its five Metal cycles ranged from 918 to 1,079 ms. The median Metal cycle took 30.6 times real time at 3 mm and 35.9 times real time at 2 mm.
+
+The closed seat kept the external field at rest during filling. Jolt still solved the ram, guide, spring and contacts. Once the valve opened, the 3 mm grid took 7,842 active air steps in 2,375 Metal submissions. The 2 mm grid took 11,724 steps in 2,582 submissions. The CPU needs the resulting pressures and wall loads before it can advance the coupled bodies. GPU command execution alone took a median 267 ms and 221 ms respectively. The full timings also include CPU work, queueing, synchronisation and field snapshots.
+
+At 2 ms after venting, the root mean square pressure difference between Metal and the double-precision CPU across fluid cells was 0.45 Pa at 3 mm and 0.41 Pa at 2 mm. At 8 ms the two solvers agreed on cylinder pressure to within 0.000003 bar on both grids. The absolute Metal mass balance residual was at most 1.0 × 10⁻¹⁰ kg at that point. These comparisons establish agreement between implementations of the same ideal-gas model. They do not establish the physical accuracy of a 300 bar device.
+
+The Node benchmark alternates backend order, warms each backend once and takes five timed samples per grid and backend. Each column reports its own median. The benchmark excludes model creation, shader compilation, reset and rendering. Each timed run includes the selector change and three complete field snapshots. Run from the repository root on a Mac with a Metal device and the TypeScript dependencies installed.
+
+```sh
+make -C cpp -j4 addon
+cd ts
+npm run bench:air -- --backend both --spacing 3 --repeats 5
+npm run bench:air -- --backend both --spacing 2 --repeats 5
+```
+
+Use `--backend cpu` or `--backend metal` for individual runs. The default `auto` selects the same backend as the viewer. Explicit Metal requests fail if no compatible device is available.
+
 ## C++20 · native functions
 
 [Raw samples summary](results/native.csv) · [timing code](bench/benchmark.cpp) · [workload definitions](examples/enclosure.hpp)

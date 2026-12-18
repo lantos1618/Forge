@@ -9,5 +9,5 @@
     "allowImportingTsExtensions": true,
     "types": ["node"]
   },
-  "include": ["src", "tests", "examples", "plugins", "bench.ts", "bench-agent.ts", "viewer.ts", "agent.ts", "AgentWorker.ts"]
+  "include": ["src", "tests", "examples", "plugins", "bench.ts", "bench-agent.ts", "bench-air.ts", "viewer.ts", "agent.ts", "AgentWorker.ts"]
 }

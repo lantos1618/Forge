@@ -11,6 +11,7 @@ namespace cad::air {
 // Finite-volume compressible Euler in an orthonormal frame aligned with
 // the exit. Each interior face has a single flux shared by both cells.
 class Domain {
+    friend class Metal;
     static constexpr auto invalidGrid="Invalid air domain, spacing, orientation or bore";
     static constexpr auto invalidGas="Air left the positive density/pressure domain";
     static constexpr auto invalidMask="Air mask does not match grid";
@@ -290,10 +291,14 @@ public:
         if (!(h>=minStep)) throw std::runtime_error(invalidStep);
         return h;
     }
-    void advance(double h,const qev::Flux& source) {
+    bool needsTransport(const qev::Flux& source) const {
         // A quiescent field at rest is a fixed point. Never erase a small
         // source or renormalize the field to manufacture a quiet state.
-        if (!state.active && !source.mass && !source.energy && wallSpeed<velocityTolerance) return;
+        return state.active || source.mass || source.energy || wallSpeed>=velocityTolerance;
+    }
+    void advance(double h,const qev::Flux& source) {
+        if (!needsTransport(source)) return;
+        ++state.transportSteps;
         const auto ratio=h/grid.spacing;
         std::fill(delta.begin(),delta.end(),Gas{});
         transport<0>(ratio);

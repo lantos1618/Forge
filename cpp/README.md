@@ -21,6 +21,8 @@ ctest --test-dir build/cmake --output-on-failure
 
 The first build fetches and verifies [Jolt Physics 5.3.0](../THIRD_PARTY.md). Make needs `curl`, `tar` and either `shasum` or `sha256sum`. `make addon` also needs the development headers installed by `npm ci` in [ts](../ts). On macOS, `make viewer viewer-test` builds the optional Objective-C++ and Metal app and tests its camera and timeline. The viewer uses the Node executable found at build time.
 
+On macOS the build compiles the [Metal air backend](src/air_metal.mm) with Objective-C++ and links Foundation and Metal. When linking a program that uses the mechanism solver directly against the static archives, append `-framework Foundation -framework Metal` on macOS. Other platforms use the CPU implementation. See the [air benchmark](BENCHMARKS.md#3d-air-at-300-bar) to compare backends.
+
 ## Cut a frame
 
 Save as `frame.cpp` in this directory. After `make`, run `c++ -std=c++20 -Iinclude frame.cpp build/libcad.a build/libJolt.a -pthread -o build/frame && build/frame`. The default design weighs about 17.413 g.

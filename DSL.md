@@ -131,11 +131,15 @@ Read `engine.mechanism` again after editing a dimension. Rebuilding starts the n
 - `coils[name]` reports `span` and `compression` in metres, elastic `force` in N, current `stress` and running `peakStress` in Pa, and `bound` at solid height. Peaks include intermediate solver steps and clear on reset.
 - `quickExhaust` reports `supplying`, `lipGap` in metres, `pilotMass` and `cylinderMass` in kg. `inletFlow`, `ventFlow`, `transferFlow` and `exhaustFlow` are average kg/s over the last step or instantaneous rates immediately after switching. Positive transfer runs from pilot to cylinder. `peakVentFlow` and `peakExhaustFlow` retain the highest outward substep rates since switching.
 - `air` is present when the mechanism has an `outlet`. It reports `ambient`, `outletPressure` and the peak outlet pressure since reset (`peakPressure`) in absolute Pa. `peakSpeed` is the fastest cell in the current snapshot in m/s. Net flow into the grid through the valve (`portMass`) and out through the atmosphere (`boundaryMass`) accumulates in kg. Check conservation with `mass = initialMass + portMass − boundaryMass`.
-- `contacts` records the first encounter per solid pair during the last step, including brief impacts. Each entry gives assembly paths `a` and `b`, a world `point` in metres, a unit `normal` from A to B and signed penetration `depth` in metres. Small negative depths within 2 µm count as touching.
+- `contacts` records the first encounter per solid pair during the last step, including brief impacts. Each entry gives assembly paths `a` and `b`, a world `point` in metres, a unit `normal` from A to B and signed penetration `depth` in metres. Small negative depths within 2 µm count as touching. With an air grid, the guided pilot and its fixed housing can combine contacts with similar normals into one representative contact patch.
 
 The desktop and [agent protocol](ts/AGENTS_API.md) use the same native solver. The current world supports up to 128 root bodies. Interactive solids remain rigid.
 
 ### Inspecting air cells
+
+`air.backend` is `"metal"` or `"cpu"`. `air.device` identifies the compute device. `transportSteps` counts accepted, active grid updates, `submissions` counts Metal command buffers, and `gpuSeconds` sums their GPU execution intervals. These counters start at zero on reset. GPU execution time excludes CPU work and queueing. Measure elapsed wall time around `step()` for end-to-end throughput.
+
+Set `FORGE_AIR_BACKEND` before creating or resetting a mechanism. The default `auto` chooses Metal on supported Macs and CPU elsewhere. `metal` requires a compatible device. `cpu` selects double-precision transport. Metal uses single-precision fields and fluxes, so allow for rounding when checking mass conservation.
 
 Call `airCell(air, x, y, z)` with zero-based integer indices. The first two coordinates run across the grid and the third follows the exhaust axis. The result includes the cell centre `position` in world metres, `velocity` in world m/s, absolute `pressure` in Pa, `density` in kg/m³ and a `solid` flag. Solid cells store zeros for the gas values.
 

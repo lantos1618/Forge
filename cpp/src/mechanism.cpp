@@ -14,12 +14,14 @@
 #include <Jolt/Physics/Constraints/DistanceConstraint.h>
 #include <Jolt/Physics/Constraints/HingeConstraint.h>
 #include <Jolt/Physics/Constraints/SliderConstraint.h>
-#include "cad/air_solver.hpp"
+#include "air_step.hpp"
 #include "air_mask.hpp"
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <numbers>
 #include <stdexcept>
+#include <string_view>
 #include <utility>
 
 namespace cad::mechanism {
@@ -35,6 +37,9 @@ constexpr double maxValveStep=50.e-6;
 constexpr auto invalidValve="Quick exhaust needs separate pilot and cylinder slides. Pilot travel opens toward the negative stop";
 constexpr auto noValve="This mechanism has no quick exhaust valve";
 constexpr auto invalidOutlet="A free air domain needs a valve on a fixed housing";
+constexpr auto backendVariable="FORGE_AIR_BACKEND", autoBackend="auto";
+constexpr auto badBackend="FORGE_AIR_BACKEND must be auto, cpu or metal";
+constexpr auto noGPU="Metal air requested but no Metal device is available";
 constexpr unsigned maxBodies=128, maxPairs=8192, maxContacts=16384, mutexes=1;
 constexpr unsigned velocityIterations=20, positionIterations=6;
 constexpr float hullTolerance=1e-5f, penetrationSlop=0.0002f, speculativeDistance=0.01f;
@@ -69,6 +74,18 @@ struct Runtime {
         JPH::Factory::sInstance=nullptr;
     }
 };
+
+std::unique_ptr<air::Accelerator> airBackend([[maybe_unused]] air::Domain& domain) {
+    const auto selected=std::getenv(backendVariable);
+    const std::string_view backend=selected ? selected : autoBackend;
+    if (backend==air::cpuBackend) return {};
+    if (backend!=autoBackend && backend!=air::metalBackend) throw std::invalid_argument(badBackend);
+#ifdef __APPLE__
+    if (auto gpu=air::createMetal(domain)) return gpu;
+#endif
+    if (backend==air::metalBackend) throw std::runtime_error(noGPU);
+    return {};
+}
 
 struct Layers final : JPH::BroadPhaseLayerInterface, JPH::ObjectLayerPairFilter, JPH::ObjectVsBroadPhaseLayerFilter {
     unsigned GetNumBroadPhaseLayers() const override { return layerCount; }
@@ -206,6 +223,7 @@ struct System::World {
     std::vector<std::optional<chamber::Gas>> chambers;
     std::optional<qev::Valve> valve;
     std::optional<air::Domain> domain;
+    std::unique_ptr<air::Accelerator> accelerator;
     std::optional<air::Mask> mask;
     bool supplying=true;
     double peakVentFlow{}, peakExhaustFlow{};
@@ -254,7 +272,7 @@ struct System::World {
         // Multipart seat faces can span many convex pieces. Reuse resting
         // manifolds for the small steps of pilot-operated mechanisms.
         options.mUseBodyPairContactCache=config.quickExhaust.has_value();
-        options.mUseManifoldReduction=false;
+        options.mUseManifoldReduction=config.outlet.has_value();
         options.mAllowSleeping=false;
         physics.SetPhysicsSettings(options);
         physics.SetGravity(lengthUnits(config.gravity));
@@ -294,6 +312,7 @@ struct System::World {
             if (config.outlet) {
                 if (p.a>=initial.size() || !initial[p.a].fixed) throw std::invalid_argument(invalidOutlet);
                 domain.emplace(*config.outlet,v->exhaustBore,*c.chamber);
+                accelerator=airBackend(*domain);
                 mask.emplace(domain->state.grid,scale);
             }
             supplying=true;
@@ -312,7 +331,14 @@ struct System::World {
             settings.mLinearDamping=settings.mAngularDamping=0;
             settings.mMaxLinearVelocity=maxSpeed*scale;
             settings.mMaxAngularVelocity=maxSpin;
+            // The guide leaves only axial travel. Let Jolt merge the many
+            // coplanar patches of a tessellated seat, only for its two bodies.
+            // Other pairs still report contacts separately per CAD child.
             settings.mUseManifoldReduction=false;
+            if (domain) {
+                const auto& pilot=config.joints[config.quickExhaust->pilot];
+                settings.mUseManifoldReduction=i==pilot.a || i==pilot.b;
+            }
             settings.mApplyGyroscopicForce=true;
             if (!p.fixed && solids[i].shape->GetInnerRadius()>0)
                 settings.mMotionQuality=JPH::EMotionQuality::LinearCast;
@@ -326,7 +352,10 @@ struct System::World {
         for (std::size_t i=0;i<wires.size();++i) attachWire(i);
         state.bodies.resize(initial.size());
         state.joints.assign(config.joints.size(),{});
-        if (mask && mask->update(bodies)) domain->geometry(mask->solid,mask->walls);
+        if (mask && mask->update(bodies)) {
+            domain->geometry(mask->solid,mask->walls);
+            if (accelerator) accelerator->upload(*domain);
+        }
         sample();
     }
 
@@ -529,7 +558,10 @@ struct System::World {
     }
 
     void sample() {
-        if (domain) state.air=domain->snapshot();
+        if (domain) {
+            if (accelerator) accelerator->download(*domain);
+            state.air=domain->snapshot();
+        }
         if (valve) state.quickExhaust=ValveState{supplying,valve->inletFlow,valve->ventFlow,
             valve->transferFlow,valve->exhaustFlow,valve->lipGap,valve->pilotMass,valve->cylinderMass,
             peakVentFlow,peakExhaustFlow};
@@ -548,7 +580,11 @@ struct System::World {
     void stepAir(double pilot,double ram,double h) {
         auto& air=*domain;
         const auto& grid=air.state.grid;
-        if (mask->update(bodies)) air.geometry(mask->solid,mask->walls);
+        if (mask->update(bodies)) {
+            if (accelerator) accelerator->download(air);
+            air.geometry(mask->solid,mask->walls);
+            if (accelerator) accelerator->upload(air);
+        }
         for (auto& w:air.walls) {
             if (w.id>=bodies.size() || bodies[w.id]->IsStatic()) continue;
             const auto velocity=bodies[w.id]->GetPointVelocity(lengthUnits(air.center(w.cell)));
@@ -557,28 +593,22 @@ struct System::World {
         air.begin();
         // Integrate valve and grid on the same acoustic substeps. Interpolate
         // the displacement actually resolved by the constraints for P dV work.
-        double elapsed=0,in=0,vent=0,lip=0,out=0;
-        while (elapsed<h) {
-            const double dt=std::min(h-elapsed,air.stableStep());
-            elapsed+=dt;
-            const auto port=air.port();
-            valve->advance(std::lerp(previousPilot,pilot,elapsed/h),std::lerp(previousRam,ram,elapsed/h),
-                           dt,supplying,&port);
+        air::Interval step{previousPilot,pilot,previousRam,ram,h,supplying};
+        if (accelerator) accelerator->advance(air,*valve,step);
+        else while (step.remaining()>0) {
+            const double dt=std::min(step.remaining(),air.stableStep());
+            step.tick(*valve,air.port(),dt);
             air.advance(dt,valve->flux);
-            in+=dt*valve->inletFlow;
-            vent+=dt*valve->ventFlow;
-            lip+=dt*valve->transferFlow;
-            out+=dt*valve->exhaustFlow;
-            peakVentFlow=std::max(peakVentFlow,valve->ventFlow);
-            peakExhaustFlow=std::max(peakExhaustFlow,valve->exhaustFlow);
         }
+        peakVentFlow=std::max(peakVentFlow,step.peakVent);
+        peakExhaustFlow=std::max(peakExhaustFlow,step.peakExhaust);
         previousPilot=pilot;
         previousRam=ram;
         valve->pressureLoad(air.state.outletPressure);
-        valve->inletFlow=in/h;
-        valve->ventFlow=vent/h;
-        valve->transferFlow=lip/h;
-        valve->exhaustFlow=out/h;
+        valve->inletFlow=step.in/h;
+        valve->ventFlow=step.vent/h;
+        valve->transferFlow=step.lip/h;
+        valve->exhaustFlow=step.out/h;
         // The exact opposite of each face's accumulated pressure impulse
         // acts on its owner, at the same line of action (including torque).
         for (const auto& w:air.walls) {
