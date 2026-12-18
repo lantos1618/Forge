@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import createQev, { exhaustTop, mechanism, model, outlet } from "../examples/qev.ts"
-import { AirChannel, airCell, b, createEngine, Mate, u,
+import createQev, { exhaustTop, experiment, mechanism, model, outlet } from "../examples/qev.ts"
+import { AirChannel, airCell, Axis, b, createEngine, Mate, u,
   type AirOutlet, type AirState, type Mechanism } from "../src/index.ts"
 
 const FILL = u.ms(24), SAMPLE = u.ms(1), UNSEAL = u.ms(5)
@@ -12,9 +12,12 @@ const HOLE_RADIUS = 3.5
 const FINE = {...outlet, spacing:2, width:23, depth:28}
 const CENTRE = Math.floor(outlet.width / 2), UNDER = 3, ABOVE = 5, EDGE = 2, BEYOND = 3
 const GATE = "gate", HANDLE_X = -25, GATE_HANDLE_Z = exhaustTop + 0.5, DRAG_X = -16
-const BACKEND = "FORGE_AIR_BACKEND", CPU = "cpu", METAL = "metal", AUTO = "auto", DARWIN = "darwin"
-const BAD_BACKEND = /FORGE_AIR_BACKEND must be auto, cpu or metal/
+const BACKEND = "FORGE_AIR_BACKEND", CPU = "cpu", METAL = "metal", COUPLED = "coupled"
+const AUTO = "auto", DARWIN = "darwin"
+const BAD_BACKEND = /FORGE_AIR_BACKEND must be auto, cpu, metal or coupled/
 const UNAVAILABLE = /Metal air requested but no Metal device is available/
+const UNSUPPORTED = /Coupled Metal requires independent fixed-frame slides/
+const PIVOT_LIMITS = [u.deg(-45),u.deg(45)] as const
 const NO_DEVICE = "Requires a supported Metal device"
 const MAX_BAR = 300, GAMMA = 1.4
 const CRITICAL_RATIO = (2/(GAMMA+1))**(GAMMA/(GAMMA-1))
@@ -31,6 +34,12 @@ function withBackend<T>(backend:string|undefined, fn:()=>T):T {
   }
   set(backend)
   try { return fn() } finally { set(original) }
+}
+
+// These geometry trials check the integrated discharge and closed-boundary
+// mass against the double precision reference at 1e-14 kg.
+function reference(name:string, run:()=>void) {
+  test(name,()=>withBackend(CPU,run))
 }
 
 // No stand, slide, sheet, or object bindings in this scene. Only the CAD
@@ -52,8 +61,8 @@ function fixture(x:number, gap=0, thickness=FILM, grid:AirOutlet=outlet, holeRad
 
 function balance(air:AirState) {
   const residual = air.mass-air.initialMass-air.portMass+air.boundaryMass
-  // Only the Metal field and exterior flux reductions use single precision.
-  // Valve-to-port bookkeeping below stays double precision on both paths.
+  // In the air-only Metal comparison the valve remains on the CPU.
+  // The field and exterior flux reductions use single precision.
   const tolerance = air.backend===METAL
     ? FP32_MASS_REL*Math.max(air.initialMass,Math.abs(air.portMass)) : MASS_TOL
   assert.ok(Math.abs(residual)<tolerance, "Unaccounted gas in kg " + residual)
@@ -72,7 +81,7 @@ function pulse(live:Mechanism) {
   return {start,early,late}
 }
 
-test("blocking the nozzle raises back pressure, changes shuttle motion and retains cylinder gas", () => {
+reference("blocking the nozzle raises back pressure, changes shuttle motion and retains cylinder gas", () => {
   const clear = pulse(fixture(CLEAR)), partial = pulse(fixture(OFFSET)), shut = pulse(fixture(0))
   for (const trial of [partial,shut]) {
     assert.ok(Math.abs(trial.start.joints.cylinder.pressure-clear.start.joints.cylinder.pressure)<PRESSURE_TOL)
@@ -88,7 +97,7 @@ test("blocking the nozzle raises back pressure, changes shuttle motion and retai
   assert.ok(shut.late.quickExhaust!.exhaustFlow<0, "compressed air can flow back through the valve")
 })
 
-test("a cut through a solid leaves a fluid passage through the actual hole", () => {
+reference("a cut through a solid leaves a fluid passage through the actual hole", () => {
   const {late} = pulse(fixture(0,0,THICK,outlet,HOLE_RADIUS))
   const air = late.air!
   const through = airCell(air,CENTRE,CENTRE,UNDER)
@@ -97,7 +106,7 @@ test("a cut through a solid leaves a fluid passage through the actual hole", () 
   assert.ok(wall.solid && wall.density===0)
 })
 
-test("air diverts in ±X and ±Y, then passes both edges of a suspended plate", () => {
+reference("air diverts in ±X and ±Y, then passes both edges of a suspended plate", () => {
   const open = pulse(fixture(CLEAR)).early.air!
   const plate = pulse(fixture(0,GAP)).early.air!
   const velocity = (a:AirState,x:number,y:number,z:number) => airCell(a,CENTRE+x,CENTRE+y,z).velocity
@@ -112,7 +121,7 @@ test("air diverts in ±X and ±Y, then passes both edges of a suspended plate", 
   assert.ok(plate.outletPressure > open.outletPressure)
 })
 
-test("a thin face and a thick solid both seal, including on a finer grid", () => {
+reference("a thin face and a thick solid both seal, including on a finer grid", () => {
   for (const [thickness,grid] of [[THICK,outlet],[FILM,FINE]] as const) {
     const {late} = pulse(fixture(0,0,thickness,grid))
     assert.ok(Math.abs(late.air!.boundaryMass)<MASS_TOL)
@@ -123,7 +132,7 @@ test("a thin face and a thick solid both seal, including on a finer grid", () =>
   assert.ok(open.late.air!.boundaryMass>0)
 })
 
-test("dragging a real slide away from a sealed outlet releases gas and lifts a loose sheet", () => {
+reference("dragging a real slide away from a sealed outlet releases gas and lifts a loose sheet", () => {
   const engine = createQev()
   engine.set({gateX:0})
   const live = engine.mechanism!
@@ -143,6 +152,56 @@ test("dragging a real slide away from a sealed outlet releases gas and lifts a l
   assert.ok(balance(open.air!).boundaryMass>0 && open.air!.outletPressure < late.air!.outletPressure)
   live.reset()
   assert.deepEqual(live.state().air,initial)
+})
+
+test("coupled pressure survives obstruction, dragging and release across solver batches", t => {
+  if (withBackend(AUTO,()=>createQev().mechanism!.state().air!.backend)===CPU) {
+    t.skip(NO_DEVICE)
+    return
+  }
+  const engine = createQev()
+  engine.set({gateX:0})
+  const live = withBackend(COUPLED,()=>engine.mechanism!)
+  live.step(FILL)
+  live.setSupply(false)
+  live.step(SAMPLE)
+  const shut = live.step(SAMPLE)
+  assert.ok(shut.air!.outletPressure>u.bar(2))
+  assert.ok(Math.abs(shut.air!.boundaryMass)<MASS_TOL)
+  assert.ok(shut.quickExhaust!.exhaustFlow<0)
+  live.grab(GATE,[HANDLE_X,0,GATE_HANDLE_Z])
+  live.drag([HANDLE_X+DRAG_X,0,GATE_HANDLE_Z])
+  const dragged = live.step(UNSEAL)
+  live.release()
+  const free = live.step(SAMPLE)
+  assert.ok(dragged.bodies.gate.translation[X]<u.mm(-10))
+  assert.ok(free.bodies.sheet.translation[Z]>SHEET_LIFT)
+  assert.ok(free.air!.outletPressure<shut.air!.outletPressure)
+  assert.ok(free.air!.rigidSteps>dragged.air!.rigidSteps)
+  for (const {air} of [shut, dragged, free]) {
+    const residual=air!.mass-air!.initialMass-air!.portMass+air!.boundaryMass
+    assert.ok(Math.abs(residual)<FP32_MASS_REL*air!.initialMass)
+  }
+})
+
+test("auto keeps hinged mechanisms on the CPU for motion and a forced coupled request fails", () => {
+  const hinged = () => createEngine({
+    controls:b.inputs({}), model:()=>experiment(0),
+    mechanism:parts=>{
+      const spec = mechanism(parts)
+      const gate = b.joint.hinge(parts.housing,parts.gate,{
+        axis:Axis.Y, pivot:[HANDLE_X,0,GATE_HANDLE_Z], limits:PIVOT_LIMITS,
+      })
+      return {...spec,joints:{...spec.joints,gate}}
+    },
+  }).mechanism!
+  assert.throws(()=>withBackend(COUPLED,hinged),UNSUPPORTED)
+  const regular = withBackend(AUTO,()=>createQev().mechanism!.state().air!)
+  const air = withBackend(AUTO,hinged).step(SAMPLE).air!
+  assert.equal(air.backend,regular.backend===CPU ? CPU : METAL)
+  assert.equal(air.chamberSteps,0)
+  assert.equal(air.rigidSteps,0)
+  assert.ok(air.contactSteps>0)
 })
 
 test("invalid grids fail before solving", () => {
@@ -165,12 +224,24 @@ test("air backend selection is explicit, re-evaluated at reset and rejects unsup
   assert.equal(automatic.backend,withBackend(undefined,create).state().air!.backend)
   if (automatic.backend===CPU) {
     assert.throws(()=>withBackend(METAL,create),UNAVAILABLE)
+    assert.throws(()=>withBackend(COUPLED,create),UNAVAILABLE)
   } else {
     assert.equal(process.platform,DARWIN)
-    assert.equal(automatic.backend,METAL)
+    assert.equal(automatic.backend,COUPLED)
     assert.ok(automatic.device.length>0 && automatic.device!==initial.device)
     assert.equal(withBackend(METAL,create).state().air!.device,automatic.device)
   }
+  // Selection must survive a complete solve, including a switch to vent.
+  const charged = live.step(FILL)
+  live.setSupply(false)
+  const vented = live.step(SAMPLE)
+  const air = vented.air!
+  assert.equal(air.backend,automatic.backend)
+  assert.ok(air.transportSteps>0 && air.portMass>0 && air.boundaryMass>0)
+  assert.ok(vented.joints.cylinder.pressure<charged.joints.cylinder.pressure)
+  assert.equal(air.rigidSteps>0,air.backend===COUPLED)
+  assert.equal(air.chamberSteps>0,air.backend===COUPLED)
+  assert.equal(air.submissions>0,air.backend===COUPLED)
   withBackend(CPU,()=>live.reset())
   assert.deepEqual(live.state().air,initial)
 })
@@ -200,18 +271,20 @@ function compareFields(cpu:AirState, metal:AirState) {
   assert.ok(velocityRms<FIELD_REL_RMS,"Relative velocity RMS error " + velocityRms)
 }
 
-test("Metal resolves choked discharge and sheet motion at 300 bar, then reverse flow in a capped outlet", t => {
-  if (process.platform!==DARWIN || withBackend(AUTO,()=>createQev().mechanism!.state().air!.backend)!==METAL) {
+test("air-only Metal resolves choked discharge and sheet motion at 300 bar, then reverse flow in a capped outlet", t => {
+  if (process.platform!==DARWIN || withBackend(AUTO,()=>createQev().mechanism!.state().air!.backend)===CPU) {
     t.skip(NO_DEVICE)
     return
   }
-  function discharge(backend:AirState["backend"]) {
+  function discharge(backend:typeof CPU | typeof METAL) {
     const engine = createQev()
     engine.set({supplyBarAbs:MAX_BAR})
     const live = withBackend(backend,()=>engine.mechanism!)
     const {start,late} = pulse(live)
     const air = late.air!
     assert.equal(air.backend,backend)
+    assert.equal(air.rigidSteps,0)
+    assert.equal(air.chamberSteps,0)
     assert.ok(air.transportSteps>0)
     if (backend===CPU) assert.equal(air.submissions,0)
     else assert.ok(air.submissions>0 && air.submissions<=air.transportSteps)

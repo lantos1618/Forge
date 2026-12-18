@@ -38,7 +38,10 @@ constexpr auto invalidValve="Quick exhaust needs separate pilot and cylinder sli
 constexpr auto noValve="This mechanism has no quick exhaust valve";
 constexpr auto invalidOutlet="A free air domain needs a valve on a fixed housing";
 constexpr auto backendVariable="FORGE_AIR_BACKEND", autoBackend="auto";
-constexpr auto badBackend="FORGE_AIR_BACKEND must be auto, cpu or metal";
+constexpr auto badBackend="FORGE_AIR_BACKEND must be auto, cpu, metal or coupled";
+constexpr auto unsupportedCoupling="Coupled Metal requires independent fixed-frame slides and axial drive coils";
+constexpr double activeContactStep=75.e-6, idleContactStep=250.e-6;
+constexpr double cellFraction=0.25, axisTolerance=1.e-6;
 constexpr auto noGPU="Metal air requested but no Metal device is available";
 constexpr unsigned maxBodies=128, maxPairs=8192, maxContacts=16384, mutexes=1;
 constexpr unsigned velocityIterations=20, positionIterations=6;
@@ -75,15 +78,47 @@ struct Runtime {
     }
 };
 
-std::unique_ptr<air::Accelerator> airBackend([[maybe_unused]] air::Domain& domain) {
+// Only batch independent degrees of freedom. General linked assemblies still
+// require the constraint graph to be resolved between mechanical substeps.
+bool canBatch(const Config& config,const std::vector<resolver::Pose>& poses) {
+    const auto& q=*config.quickExhaust;
+    std::array<bool,maxBodies> guided{},spring{};
+    for (std::size_t i=0;i<config.joints.size();++i) {
+        const auto& j=config.joints[i];
+        if (j.kind!=Kind::Slide || j.a>=poses.size() || j.b>=poses.size() ||
+            !poses[j.a].fixed || poses[j.b].fixed || guided[j.b]) return false;
+        if (i!=q.pilot && i!=q.cylinder && (j.chamber || j.stiffness)) return false;
+        guided[j.b]=true;
+    }
+    for (const auto& s:config.coils) {
+        bool matched=false;
+        for (auto i:{q.pilot,q.cylinder}) {
+            const auto& j=config.joints[i];
+            if (!((s.a==j.a && s.b==j.b) || (s.b==j.a && s.a==j.b))) continue;
+            const auto delta=s.end-s.start;
+            if (spring[j.b] || std::abs(dot(delta,j.axis))<(1-axisTolerance)*norm(delta)*norm(j.axis))
+                return false;
+            spring[j.b]=matched=true;
+        }
+        if (!matched) return false;
+    }
+    return true;
+}
+
+std::unique_ptr<air::Accelerator> airBackend([[maybe_unused]] air::Domain& domain,bool eligible) {
     const auto selected=std::getenv(backendVariable);
     const std::string_view backend=selected ? selected : autoBackend;
     if (backend==air::cpuBackend) return {};
-    if (backend!=autoBackend && backend!=air::metalBackend) throw std::invalid_argument(badBackend);
+    if (backend!=autoBackend && backend!=air::metalBackend && backend!=air::coupledBackend)
+        throw std::invalid_argument(badBackend);
+    if (backend==air::coupledBackend && !eligible) throw std::invalid_argument(unsupportedCoupling);
 #ifdef __APPLE__
-    if (auto gpu=air::createMetal(domain)) return gpu;
+    if (auto gpu=air::createMetal(domain)) {
+        if (eligible && backend!=air::metalBackend) domain.state.backend=air::coupledBackend;
+        return gpu;
+    }
 #endif
-    if (backend==air::metalBackend) throw std::runtime_error(noGPU);
+    if (backend!=autoBackend) throw std::runtime_error(noGPU);
     return {};
 }
 
@@ -224,6 +259,7 @@ struct System::World {
     std::optional<qev::Valve> valve;
     std::optional<air::Domain> domain;
     std::unique_ptr<air::Accelerator> accelerator;
+    std::vector<air::RigidBody> gpuBodies;
     std::optional<air::Mask> mask;
     bool supplying=true;
     double peakVentFlow{}, peakExhaustFlow{};
@@ -312,7 +348,7 @@ struct System::World {
             if (config.outlet) {
                 if (p.a>=initial.size() || !initial[p.a].fixed) throw std::invalid_argument(invalidOutlet);
                 domain.emplace(*config.outlet,v->exhaustBore,*c.chamber);
-                accelerator=airBackend(*domain);
+                accelerator=airBackend(*domain,canBatch(config,initial));
                 mask.emplace(domain->state.grid,scale);
             }
             supplying=true;
@@ -577,7 +613,7 @@ struct System::World {
         for (std::size_t i=0;i<config.joints.size();++i) state.joints[i]=joint(i,false);
         for (std::size_t i=0;i<wires.size();++i) wireForce(i,false);
     }
-    void stepAir(double pilot,double ram,double h) {
+    void prepareAir() {
         auto& air=*domain;
         const auto& grid=air.state.grid;
         if (mask->update(bodies)) {
@@ -591,6 +627,11 @@ struct System::World {
             w.velocity=dot(xyz(velocity),grid.axes[w.axis])/scale;
         }
         air.begin();
+    }
+    void stepAir(double pilot,double ram,double h) {
+        prepareAir();
+        auto& air=*domain;
+        const auto& grid=air.state.grid;
         // Integrate valve and grid on the same acoustic substeps. Interpolate
         // the displacement actually resolved by the constraints for P dV work.
         air::Interval step{previousPilot,pilot,previousRam,ram,h,supplying};
@@ -617,6 +658,156 @@ struct System::World {
         }
     }
     double previousPilot{},previousRam{};
+    double travel(std::size_t index) const {
+        return double(static_cast<JPH::SliderConstraint*>(constraints[index])->GetCurrentPosition())/scale;
+    }
+    air::Slide drive(const Link& j,double position) const {
+        const auto& b=*bodies[j.b];
+        const auto axis=j.axis/norm(j.axis);
+        air::Slide s{};
+        s.position=std::clamp(position,j.lower,j.upper);
+        s.speed=dot(xyz(b.GetLinearVelocity()),axis)/scale;
+        s.inverseMass=b.GetMotionProperties()->GetInverseMass();
+        s.acceleration=dot(config.gravity,axis);
+        s.lower=j.lower;
+        s.upper=j.upper;
+        s.damping=j.damping;
+        s.stiffness=j.stiffness;
+        s.rest=j.rest;
+        for (std::size_t i=0;i<wires.size();++i) {
+            const auto& wire=config.coils[i];
+            if (wire.a!=j.b && wire.b!=j.b) continue;
+            const auto& p=wires[i].properties;
+            s.coilRate=p.rate;
+            s.freeLength=wire.wire.freeLength;
+            s.solidLength=p.solidHeight;
+            s.initialSpan=norm(wire.end-wire.start);
+            s.slope=dot(axis,wire.end-wire.start)*(wire.b==j.b ? 1 : -1)/s.initialSpan;
+            const float bind=(s.solidLength-s.initialSpan)/s.slope;
+            if (s.slope<0) s.upper=std::min(s.upper,bind);
+            else s.lower=std::max(s.lower,bind);
+        }
+        return s;
+    }
+
+    unsigned stepCoupled(float h,unsigned available) {
+        prepareAir();
+        auto& air=*domain;
+        const auto& grid=air.state.grid;
+        const auto& q=*config.quickExhaust;
+        const auto& pilot=config.joints[q.pilot];
+        const auto& ram=config.joints[q.cylinder];
+        const auto project=[&](Vec3 v,float w=0) -> air::Vector {
+            return {float(dot(v,grid.axes[0])),float(dot(v,grid.axes[1])),float(dot(v,grid.axes[2])),w};
+        };
+        const auto world=[&](const air::Vector& v) { return air.world({v[0],v[1],v[2]}); };
+        gpuBodies.assign(bodies.size(),{});
+        double limit=!air.state.active && supplying ? idleContactStep : activeContactStep;
+        for (std::size_t i=0;i<bodies.size();++i) {
+            const auto& b=*bodies[i];
+            if (b.IsStatic()) continue;
+            auto& g=gpuBodies[i];
+            const auto v=xyz(b.GetLinearVelocity())/scale;
+            const auto w=xyz(b.GetAngularVelocity());
+            const double speed=norm(v)+norm(w)*b.GetShape()->GetLocalBounds().GetExtent().Length()/scale;
+            if (speed>0) limit=std::min(limit,cellFraction*grid.spacing/speed);
+            g.centreAndInverseMass=project(xyz(b.GetCenterOfMassPosition())/scale-grid.first,
+                                           b.GetMotionProperties()->GetInverseMass());
+            if (i==pilot.b || i==ram.b) continue;
+            g.velocity=project(v);
+            g.omega=project(w);
+            g.acceleration=project(config.gravity);
+            const auto inertia=b.GetInverseInertia();
+            for (unsigned k=0;k<grid.axes.size();++k)
+                g.inverseInertia[k]=project(xyz(inertia*vec(grid.axes[k]))*squaredScale);
+        }
+        for (const auto& j:config.joints)
+            gpuBodies[j.b].slideAxis=project(j.axis/norm(j.axis),j.damping);
+        air::Batch batch{};
+        batch.bodies=gpuBodies;
+        batch.params=air::valveParams(q,*pilot.chamber,*ram.chamber);
+        batch.valve=air::valveState(*valve);
+        batch.slides[0]=drive(pilot,previousPilot);
+        batch.slides[1]=drive(ram,previousRam);
+        batch.valve.lift=std::max(0.f,-batch.slides[0].position);
+        batch.dt=h;
+        batch.steps=unsigned(std::clamp(std::floor(limit/h),1.,double(available)));
+        batch.supplying=supplying;
+        const unsigned advanced=batch.steps;
+        // With both slides bearing on their upper stops and a closed seat,
+        // forward charging can only increase ram thrust. The one-way lip
+        // cannot equalize past the pilot. Use the minimum possible seat
+        // thrust to check the pilot also stays pinned. The valve still
+        // subcycles on its own swept-volume and acoustic turnover limits.
+        const auto pinned=[](const air::Slide& s,double minGas) {
+            const double span=s.initialSpan+s.slope*s.upper;
+            const double coil=s.slope*s.coilRate*std::max(0.,s.freeLength-span);
+            return s.position>=s.upper-seatTolerance && s.speed==0 &&
+                s.acceleration+s.inverseMass*(minGas+coil+s.stiffness*(s.rest-s.upper))>0;
+        };
+        const auto& p=batch.params;
+        const double minSeat=(valve->cylinder.pressure-p.ambient)*p.seatArea;
+        if (supplying && !air.needsTransport({}) &&
+            previousPilot==0 && valve->pilot.pressure<=q.supply &&
+            valve->pilot.pressure>=valve->cylinder.pressure && valve->cylinder.pressure>=p.ambient &&
+            pinned(batch.slides[0],minSeat) && pinned(batch.slides[1],valve->cylinder.force)) {
+            batch.dt*=advanced;
+            batch.steps=1;
+        }
+        accelerator->integrate(air,batch);
+
+        // Jolt projects the swept motion onto contacts/constraints. Gravity
+        // and the pressure impulses are already in the Metal velocities.
+        const auto duration=double(advanced)*h;
+        for (std::size_t i=0;i<bodies.size();++i) {
+            auto& b=*bodies[i];
+            if (b.IsStatic() || i==pilot.b || i==ram.b) continue;
+            b.SetLinearVelocityClamped(lengthUnits(world(gpuBodies[i].velocity)));
+            b.SetAngularVelocityClamped(vec(world(gpuBodies[i].omega)));
+        }
+        const auto sweep=[&](const Link& j,const air::Slide& s,double previous) {
+            const auto axis=j.axis/norm(j.axis);
+            const auto v=(s.position-previous)/duration+dot(world(gpuBodies[j.b].velocity),axis);
+            bodies[j.b]->SetLinearVelocityClamped(lengthUnits(axis*v));
+        };
+        sweep(pilot,batch.slides[0],previousPilot);
+        sweep(ram,batch.slides[1],previousRam);
+        physics.SetGravity(JPH::Vec3::sZero());
+        const auto result=physics.Update(float(duration),1,&temporary,&jobs);
+        physics.SetGravity(lengthUnits(config.gravity));
+        if (result!=JPH::EPhysicsUpdateError::None) throw std::runtime_error(capacity);
+        ++air.state.contactSteps;
+        previousPilot=travel(q.pilot);
+        previousRam=travel(q.cylinder);
+        const auto finish=[&](const Link& j,const air::Slide& s,double position) {
+            // A contact that truncated the sweep owns the corrected velocity.
+            if (std::abs(position-s.position)>seatTolerance) return;
+            const auto axis=j.axis/norm(j.axis);
+            const auto v=s.speed+dot(world(gpuBodies[j.b].velocity),axis);
+            bodies[j.b]->SetLinearVelocityClamped(lengthUnits(axis*v));
+        };
+        finish(pilot,batch.slides[0],previousPilot);
+        finish(ram,batch.slides[1],previousRam);
+        for (std::size_t k=0;k<wires.size();++k) {
+            const auto& wire=config.coils[k];
+            const auto& s=batch.slides[wire.a==pilot.b || wire.b==pilot.b ? 0 : 1];
+            auto& peak=state.coils[k].peakStress;
+            peak=std::max(peak,s.maxCompression*wires[k].properties.peakStressPerMetre);
+        }
+        const auto& gas=batch.valve;
+        valve->restore(previousPilot,previousRam,
+            {gas.pilotVolume,double(gas.pilotPressure)+gas.pilotPressureTail,
+             double(gas.pilotMass)+gas.pilotMassTail},
+            {gas.ramVolume,double(gas.ramPressure)+gas.ramPressureTail,
+             double(gas.ramMass)+gas.ramMassTail},air.state.outletPressure);
+        valve->inletFlow=batch.inlet/duration;
+        valve->ventFlow=batch.vent/duration;
+        valve->transferFlow=batch.transfer/duration;
+        valve->exhaustFlow=batch.exhaust/duration;
+        peakVentFlow=std::max(peakVentFlow,batch.peakVent);
+        peakExhaustFlow=std::max(peakExhaustFlow,batch.peakExhaust);
+        return advanced;
+    }
     void update(float h) {
         if (held) {
             const auto point=held->GetCenterOfMassPosition()+held->GetRotation()*local;
@@ -629,11 +820,8 @@ struct System::World {
         for (std::size_t i=0;i<wires.size();++i) wireForce(i,true);
         if (physics.Update(h,1,&temporary,&jobs)!=JPH::EPhysicsUpdateError::None)
             throw std::runtime_error(capacity);
+        if (domain) ++domain->state.contactSteps;
         // Work follows the constrained displacement, including contact stops.
-        const auto travel=[&](std::size_t i) {
-            const auto& slider=*static_cast<JPH::SliderConstraint*>(constraints[i]);
-            return double(slider.GetCurrentPosition())/scale;
-        };
         for (std::size_t i=0;i<chambers.size();++i) if (chambers[i])
             chambers[i]->advance(travel(i),h);
         if (valve) {
@@ -700,13 +888,18 @@ const State& System::step(double seconds) {
     // Integrate every substep so an entire vent pulse between two viewer
     // frames remains measurable. Expose means over this call, in kg/s.
     ValveState total{};
-    for (int i=0;i<count;++i) {
-        world_->update(h);
+    for (int i=0;i<count;) {
+        unsigned advanced=1;
+        if (!world_->held && world_->domain && world_->domain->state.backend==air::coupledBackend)
+            advanced=world_->stepCoupled(h,count-i);
+        else world_->update(h);
+        i+=advanced;
+        const double interval=double(h)*advanced;
         if (const auto& v=world_->valve) {
-            total.inletFlow+=v->inletFlow*h;
-            total.ventFlow+=v->ventFlow*h;
-            total.exhaustFlow+=v->exhaustFlow*h;
-            total.transferFlow+=v->transferFlow*h;
+            total.inletFlow+=v->inletFlow*interval;
+            total.ventFlow+=v->ventFlow*interval;
+            total.exhaustFlow+=v->exhaustFlow*interval;
+            total.transferFlow+=v->transferFlow*interval;
         }
     }
     world_->sample();

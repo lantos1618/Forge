@@ -110,7 +110,28 @@ Compare the charged sample at 18 ms with the vented sample at 20 ms. Check `join
 
 Samples include `air.grid` in SI units. Its `first` point is the world centre of cell (0, 0, 0), `axes` are the three unit directions and `spacing` is in metres. The CLI skips transferring the large cell buffers. To inspect specific cells in TypeScript, pass the full air snapshot to [`airCell(air, x, y, z)`](../DSL.md#inspecting-air-cells).
 
-Use `air.backend` and `air.device` to check where the field ran. `air.transportSteps` counts active grid updates. `air.submissions` counts Metal command buffers, and `air.gpuSeconds` reports their cumulative execution time. Set `FORGE_AIR_BACKEND=cpu` or `FORGE_AIR_BACKEND=metal` when starting the agent to require a specific backend. Metal fields use single precision.
+### Choose a solver for the air grid
+
+Set `FORGE_AIR_BACKEND` when starting the agent. Each sample reports the selected solver in `air.backend` and the device name in `air.device`.
+
+| Setting | Work placement |
+| --- | --- |
+| `auto` (default) | Uses `coupled` on a supported GPU for compatible assemblies. Other assemblies use `metal` on the same device. Without a compatible GPU it uses `cpu`. |
+| `cpu` | Runs the air and valve calculations in double precision on the CPU. Use this for reference comparisons. |
+| `metal` | Runs the air grid on the GPU. The CPU advances the valve and bodies. |
+| `coupled` | Runs the air grid, valve chambers and mechanical integration on the GPU. Jolt resolves contacts and constraints on the CPU between batches. |
+
+Both GPU modes require a supported Metal device and use single precision for the air field. Coupled mode supports independent slides attached to fixed frames, with axial coils on the pressure-driven slides. A hinge or a linked chain of joints requires CPU motion. Explicit requests for an unavailable device or an unsupported coupled assembly fail.
+
+For example, launch `FORGE_AIR_BACKEND=coupled node agent.ts --model examples/qev.ts --jobs 1` and send the cycle above. Compare counters between samples to see how much work a time interval required. They accumulate from reset.
+
+| Counter | Measurement |
+| --- | --- |
+| `air.transportSteps` | Active grid updates on the selected backend. A resting field can skip transport while the valve continues to advance. |
+| `air.rigidSteps`, `air.chamberSteps` | Mechanical substeps and valve passes integrated on the GPU. Both stay zero in `cpu` and `metal` modes. While a pointer holds a body, the CPU advances motion and chambers until release. |
+| `air.contactSteps` | CPU updates of the Jolt contact and constraint solver. |
+| `air.submissions` | Metal command buffers submitted. A single submission can advance several substeps. |
+| `air.gpuSeconds` | Total GPU command execution time in seconds, excluding host overhead. Use wall time around the job to measure end-to-end throughput. |
 
 ## Save binary output
 

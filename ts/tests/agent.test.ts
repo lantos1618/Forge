@@ -15,7 +15,8 @@ const BUILDERS = new URL("../src/index.ts", import.meta.url)
 const LEVER = fileURLToPath(new URL("../examples/lever.ts", import.meta.url))
 const QEV = fileURLToPath(new URL("../examples/qev.ts", import.meta.url))
 const FILL_MS = 18, VENT_MS = 2, REFILL_MS = 1
-const MASS_RELATIVE_TOLERANCE = {cpu:1e-10, metal:1e-6} as const
+const CPU = "cpu", COUPLED = "coupled"
+const MASS_RELATIVE_TOLERANCE = {cpu:1e-10, metal:1e-6, coupled:1e-6} as const
 const VALVE_CYCLE = [{ms:FILL_MS}, {supply:false}, {ms:VENT_MS}, {supply:true}, {ms:REFILL_MS}]
 const GRAB = { grab: { body:"lever", point:[0,90,30] } }, DRAG = { drag:[60,70,30] }, RELEASE = { release:true }
 const HOLD_MS = 600, RETURN_MS = 300, SAMPLE_MS = 5, RETURN_TOLERANCE_M = 1e-5
@@ -226,8 +227,12 @@ test("agent captures valve back pressure and free-air mass balance without sendi
   assert.ok(air.portMass>charged.air.portMass && air.mass>0 && air.initialMass>0)
   const massResidual = air.mass-air.initialMass-air.portMass+air.boundaryMass
   const backend: keyof typeof MASS_RELATIVE_TOLERANCE = air.backend
-  assert.ok(air.transportSteps>0 && !!air.device)
-  assert.equal(air.submissions>0,backend==="metal")
+  assert.ok(Object.hasOwn(MASS_RELATIVE_TOLERANCE,backend))
+  assert.ok(air.transportSteps>0 && !!air.device && air.gpuSeconds>=0)
+  assert.equal(air.submissions>0,backend!==CPU)
+  assert.equal(air.rigidSteps>0,backend===COUPLED)
+  assert.equal(air.chamberSteps>0,backend===COUPLED)
+  assert.ok(air.contactSteps>0)
   assert.ok(Math.abs(massResidual)<MASS_RELATIVE_TOLERANCE[backend]*air.initialMass)
   assert.ok(!("field" in air))
   assert.equal(refill.quickExhaust.supplying, true)

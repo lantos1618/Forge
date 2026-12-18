@@ -137,9 +137,18 @@ The desktop and [agent protocol](ts/AGENTS_API.md) use the same native solver. T
 
 ### Inspecting air cells
 
-`air.backend` is `"metal"` or `"cpu"`. `air.device` identifies the compute device. `transportSteps` counts accepted, active grid updates, `submissions` counts Metal command buffers, and `gpuSeconds` sums their GPU execution intervals. These counters start at zero on reset. GPU execution time excludes CPU work and queueing. Measure elapsed wall time around `step()` for end-to-end throughput.
+`air.backend` identifies the selected solver. `air.device` names the device. Set `FORGE_AIR_BACKEND` before creating or resetting a mechanism with a free-air grid.
 
-Set `FORGE_AIR_BACKEND` before creating or resetting a mechanism. The default `auto` chooses Metal on supported Macs and CPU elsewhere. `metal` requires a compatible device. `cpu` selects double-precision transport. Metal uses single-precision fields and fluxes, so allow for rounding when checking mass conservation.
+| Value | Execution |
+| --- | --- |
+| `auto` (default) | Selects `coupled` on a supported Mac with compatible joints, then `metal` for other joints, or `cpu` without Metal. |
+| `coupled` | Metal advances chamber flow, driven slides, wall impulses, body velocity and free air. The slides must be independent, mounted on fixed frames, with axial coils on the driven slides. Jolt updates positions, contacts and constraints between batches. Pointer grabs use CPU motion and chamber steps until release. |
+| `metal` | Metal advances free air. The CPU handles chambers, motion and contact. |
+| `cpu` | CPU reference with double-precision chambers and gas transport. |
+
+Explicit GPU requests fail on unsupported hardware. The Metal solvers use single precision for the field, so allow for rounding when checking conservation. A change in solver does not change the chamber model into a spatial grid.
+
+`transportSteps` counts accepted active grid passes. `chamberSteps` and `rigidSteps` count GPU valve and driven slide updates. `contactSteps` counts CPU contact updates. `submissions` counts Metal command buffers, and `gpuSeconds` sums their GPU execution intervals. All counters start at zero on reset. Measure wall time around `step()` to include CPU work and queueing.
 
 Call `airCell(air, x, y, z)` with zero-based integer indices. The first two coordinates run across the grid and the third follows the exhaust axis. The result includes the cell centre `position` in world metres, `velocity` in world m/s, absolute `pressure` in Pa, `density` in kg/m³ and a `solid` flag. Solid cells store zeros for the gas values.
 

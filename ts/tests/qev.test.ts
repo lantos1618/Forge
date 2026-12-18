@@ -7,6 +7,7 @@ import { Axis, b, createEngine, u, type Mechanism, type QuickExhaustSpec,
   type Seconds, type ValvePassage } from "../src/index.ts"
 
 const ATM = u.bar(1), SUPPLY = u.bar(3), AIR_R = 287.05, INITIAL_K = 293.15, GAMMA = 1.4
+const BACKEND = "FORGE_AIR_BACKEND", CPU = "cpu"
 const ATM_BAR = 1, LOWER_SUPPLY_BAR = 2
 const MAX_BAR = 300, MID_BAR = 60, FRACTIONAL_BAR = 60.25, BAR = "bar"
 const CHARGE = u.ms(24), VENT_INTERVAL = u.ms(2)
@@ -45,6 +46,19 @@ function near(actual: number, target: number, tolerance: number) {
   assert.ok(Math.abs(actual-target)<=tolerance, actual+" differs from "+target)
 }
 
+// Chamber mass, volume and force identities below require double precision.
+// Slider and live pressure controls also run on the default selected backend.
+function reference(name:string, run:()=>void) {
+  test(name,()=>{
+    const original = process.env[BACKEND]
+    process.env[BACKEND] = CPU
+    try { run() } finally {
+      if (original===undefined) delete process.env[BACKEND]
+      else process.env[BACKEND] = original
+    }
+  })
+}
+
 // Per-step mean flow must account for each chamber separately. A positive
 // internal transfer leaves the pilot and enters the cylinder exactly once.
 function advance(live: Mechanism, duration: Seconds) {
@@ -81,7 +95,7 @@ function select(live: Mechanism, supplying: boolean) {
   return q
 }
 
-test("QEV seats, passage volumes, slide bindings and spring agree with the section geometry", () => {
+reference("QEV seats, passage volumes, slide bindings and spring agree with the section geometry", () => {
   const engine = createQev()
   const names = engine.mesh().map(part=>part.path.join("/"))
   for (const path of [FACE,ROD,PAD,LIP,SEAT,GUIDE,PASSAGE,COIL]) assert.ok(names.includes(path),path)
@@ -107,7 +121,7 @@ test("QEV seats, passage volumes, slide bindings and spring agree with the secti
   near(live.state().joints.cylinder.volume,RAM_AREA*u.mm(ramLength)+DEAD_MM3*CUBIC_MM,VOLUME_TOL)
 })
 
-test("pilot pressure opens the lip, venting lifts the shuttle and the coil returns the ram twice", () => {
+reference("pilot pressure opens the lip, venting lifts the shuttle and the coil returns the ram twice", () => {
   const live = createQev().mechanism!
   const initial = live.state()
   assert.equal(initial.quickExhaust!.supplying,true)
@@ -194,7 +208,7 @@ test("changing live supply preserves the mechanism and takes effect on the next 
   near(live.step(CHARGE).joints.pilot.pressure,u.bar(FRACTIONAL_BAR),FILL_TOL)
 })
 
-test("an atmospheric supply leaves the ram at rest and an intermediate pressure gives a partial stroke", () => {
+reference("an atmospheric supply leaves the ram at rest and an intermediate pressure gives a partial stroke", () => {
   const engine = createQev()
   engine.set({supplyBarAbs:ATM_BAR})
   const idle = advance(engine.mechanism!,FILL)

@@ -1,12 +1,13 @@
 #pragma once
 
 #include "cad/air_solver.hpp"
+#include "metal_valve.hpp"
 #include <memory>
+#include <span>
 
 namespace cad::air {
 
-// One rigid-body interval. Both backends evaluate the double precision
-// valve at each acoustic step using the inlet state from the preceding pass.
+// One rigid-body interval for the reference and transport-only paths.
 struct Interval {
     double pilotStart, pilotEnd, ramStart, ramEnd, duration;
     bool supplying;
@@ -27,12 +28,40 @@ struct Interval {
     }
 };
 
+// A pressure-driven slide is one translational degree of freedom. Its
+// compression coil can face either direction along the guide.
+struct Slide {
+    float position{}, speed{}, inverseMass{}, acceleration{};
+    float lower{}, upper{}, damping{}, stiffness{}, rest{};
+    float coilRate{}, freeLength{}, solidLength{}, initialSpan{}, slope{}, maxCompression{};
+    float start{};
+};
+
+// SI components in the outlet frame. Positions are relative to grid.first.
+using Vector=std::array<float,4>;
+struct alignas(16) RigidBody {
+    Vector velocity{}, omega{}, centreAndInverseMass{}, acceleration{};
+    Vector inverseInertia[3]{};
+    Vector slideAxis{}; // zero for a free body, w stores linear damping
+};
+struct Batch {
+    ValveParams params;
+    ValveState valve;
+    Slide slides[2];
+    std::span<RigidBody> bodies;
+    float dt{};
+    unsigned steps{};
+    bool supplying{};
+    double inlet{},vent{},transfer{},exhaust{},peakVent{},peakExhaust{};
+};
+
 class Accelerator {
 public:
     virtual ~Accelerator()=default;
     virtual void upload(const Domain&)=0;
     virtual void download(Domain&) const=0;
     virtual void advance(Domain&,qev::Valve&,Interval&)=0;
+    virtual void integrate(Domain&,Batch&)=0;
 };
 
 #ifdef __APPLE__

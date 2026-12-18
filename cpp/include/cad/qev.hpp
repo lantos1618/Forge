@@ -151,7 +151,7 @@ class Valve {
 
 public:
     // The Gas objects expose the same measurements as a closed slide. Only
-    // Valve::advance updates them. Positive fluxes run supply -> pilot,
+    // advance and restore update them. Positive fluxes run supply -> pilot,
     // pilot -> ambient, pilot -> cylinder, and cylinder -> outlet.
     chamber::Gas pilot, cylinder;
     double inletFlow{}, ventFlow{}, transferFlow{}, exhaustFlow{}; // mean kg/s (instantaneous if dt=0)
@@ -189,6 +189,32 @@ public:
         // The seat disk feels the local nozzle pressure, even when closed.
         pilot.force=(pilot.pressure-p.backPressure)*pilotArea-(cylinder.pressure-p.backPressure)*annulus
             -(nozzlePressure-p.backPressure)*seatArea;
+    }
+
+    struct PredictedGas {
+        double volume, pressure, mass;
+    };
+    // Apply adiabatic work only for displacement corrected by contacts.
+    // Compare volumes in the accelerator's precision on BOTH sides, so
+    // resubmitting an unchanged world cannot pump energy into a chamber.
+    void restore(double pilotTravel,double ramTravel,PredictedGas a,PredictedGas b,double nozzle) {
+        lift=std::max(0.,-pilotTravel);
+        const auto correct=[&](chamber::Gas& gas,const PredictedGas& predicted,double volume) {
+            if (!positive(volume) || !positive(predicted.mass) ||
+                !positive(predicted.pressure) || !positive(predicted.volume))
+                throw std::runtime_error(invalidState);
+            const double ratio=predicted.volume/double(float(volume));
+            gas.volume=volume;
+            gas.pressure=predicted.pressure*(ratio==1 ? 1 : std::pow(ratio,p.gamma));
+            gas.temperature=gas.pressure*volume/(airR*predicted.mass);
+            if (!positive(gas.temperature)) throw std::runtime_error(invalidState);
+        };
+        correct(pilot,a,pilotArea*(p.initialLength-lift));
+        correct(cylinder,b,ramArea*(c.initialLength+ramTravel)+spec.deadVolume+annulus*lift);
+        pilotMass=a.mass;
+        cylinderMass=b.mass;
+        flux={};
+        updateLoads(nozzle);
     }
 
     // Absolute displacements from the seated design pose. The mechanism
@@ -250,17 +276,21 @@ public:
         cylinder.temperature=b.temperature;
         pilotMass=a.mass;
         cylinderMass=b.mass;
-        lipGap=gap(a.pressure-b.pressure);
         const double duration=dt ? dt : 1;
         inletFlow=in/duration;
         ventFlow=vent/duration;
         transferFlow=transfer/duration;
         exhaustFlow=out/duration;
-        pressureLoad(downstream.pressure);
-        cylinder.force=(b.pressure-c.backPressure)*ramArea;
-        pilot.stiffness=p.gamma*(a.pressure*pilotArea*pilotArea/nextPilot+
-                                 b.pressure*annulus*annulus/nextCylinder);
-        cylinder.stiffness=c.gamma*b.pressure*ramArea*ramArea/nextCylinder;
+        updateLoads(downstream.pressure);
+    }
+private:
+    void updateLoads(double nozzle) {
+        lipGap=gap(pilot.pressure-cylinder.pressure);
+        pressureLoad(nozzle);
+        cylinder.force=(cylinder.pressure-c.backPressure)*ramArea;
+        pilot.stiffness=p.gamma*(pilot.pressure*pilotArea*pilotArea/pilot.volume+
+                                 cylinder.pressure*annulus*annulus/cylinder.volume);
+        cylinder.stiffness=c.gamma*cylinder.pressure*ramArea*ramArea/cylinder.volume;
     }
 };
 } // namespace cad::qev

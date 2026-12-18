@@ -93,7 +93,7 @@ Set **Supply Bar Abs** with the slider or type a value from 1 to 300 bar absolut
 
 **Pressure → 3D** shows the pressure field in the air around the outlet. **Slice** shows one movable cross-section. The chamber colours indicate absolute pressure. The external field uses a separate **Air Δp** scale with red above ambient pressure and blue below. Arrows show the velocity projected into the view or slice. Hover over **Outlet** for the grid dimensions, peak speed and mass balance.
 
-**Playback** starts at a 1× target. You can change it while running without resetting the experiment. The viewer adjusts the work per batch from recent timings. **Live** shows simulated seconds completed per wall second. A rate of 0.04× means 40 ms of motion per second of waiting. Hover over **Air · Metal** or **Air · CPU** for the device, step counts, elapsed wall time and last batch cost. The viewer uses Metal for drawing in either case.
+**Playback** starts at a 1× target. You can change it while running without resetting the experiment. The viewer adjusts the work per batch from recent timings. **Live** shows simulated seconds completed per wall second. A rate of 0.04× means 40 ms of motion per second of waiting. Hover over **Metal · QEV**, **Air · Metal** or **Air · CPU** for the device, step counts, elapsed wall time and last batch cost. The viewer uses Metal for drawing in either case.
 
 The [300 bar benchmark](../cpp/BENCHMARKS.md#3d-air-at-300-bar) includes pressure feedback, contact and sheet motion. It measures the fill and vent separately because the external air may remain still throughout the fill.
 
@@ -115,7 +115,25 @@ The [valve solver](../cpp/include/cad/qev.hpp) tracks mass, temperature, pressur
 
 The [3D finite-volume solver](../cpp/include/cad/air_solver.hpp) advances density, momentum and total energy for ideal air with a first-order Rusanov flux and acoustic substeps. Two grid layers extend inside the outlet. A circular wall represents the complete bore there even though the CAD housing is cut away. The valve exchanges gas and energy with the inlet layer in either direction. Its mean pressure affects the shuttle load and the discharge rate. The pilot still vents to a separate atmospheric boundary.
 
-On supported Macs the [Metal kernel](../cpp/src/air_kernels.inc) updates all three axes, moving walls, open boundaries and inlet cells in single precision. The CPU retains the valve, chamber thermodynamics, geometry changes and rigid-body solve. The [coupling code](../cpp/src/air_metal.mm) can submit several air passes together during choked flow. It recomputes the valve exchange against each resulting inlet state and checks the wave-speed limit. If a predicted transfer differs or a step is too long, it discards the affected passes and resumes at the last accepted field. Reverse flow uses the current inlet mass and energy distribution.
+### Where Forge runs the physics
+
+The default mode for the valve on supported Macs is **Metal · QEV**. The old loop waited for the CPU to read outlet pressure and compute the next discharge. In the [coupled solver](../cpp/src/coupled_kernels.inc) the GPU reads its own outlet cells, checks the wave speed, advances the [chambers](../cpp/src/metal_valve.inc) and supplies the next [3D air pass](../cpp/src/air_kernels.inc). The field stays in GPU buffers between passes. Each batch integrates the pressure impulses and moments on the bodies.
+
+| Work | GPU | CPU | Apple Neural Engine (ANE) |
+| --- | --- | --- | --- |
+| Free air | 3D fluxes, moving walls, open boundaries, pressure feedback | Builds and updates the solid mask, remaps gas when occupancy changes, supplies a double-precision reference | Unused |
+| Chambers | Pressure, mass, heat balance from work and gas exchange, lip gap and compressible port flow | Sets the boundary conditions and corrects pressure for contact displacement | Unused |
+| Motion | Driven slide travel, spring and damping forces, gravity, linear and angular velocity from air loads | Jolt detects collisions, projects constraints and advances world poses | Unused |
+| CAD and viewing | Metal rendering, pressure and slice display | TypeScript, geometry, assembly, interaction, file tree and export | Unused |
+| Possible design search | Many independent simulation jobs or model inference | Schedule trials and check candidates against the solver | A trained Core ML model could rank candidates before simulation |
+
+The last row is a possible extension. Current simulation measurements use the CPU and GPU. Apple provides general compute kernels through [Metal](https://developer.apple.com/metal/). Its [Neural Engine example](https://machinelearning.apple.com/research/neural-engine-transformers) uses supported neural network operations for inference. Forge ships no trained model.
+
+The [host](../cpp/src/mechanism.cpp) shortens contact intervals as bodies speed up. The wall mask and boundary velocities stay fixed within each interval. This approximation can change collision times or which cells a moving object covers. A seated valve charging against both stops can use a longer mechanical interval while gas exchange retains its own substeps. The GPU checks acoustic stability before each active field pass. Jolt corrects the swept pose at the end of a batch, and chamber pressure follows the corrected volume at fixed mass.
+
+Pointer grabs use CPU chamber and body steps with GPU air until release. With linked mechanisms or hinges the automatic mode selects **Air · Metal**. Without a compatible GPU it uses **Air · CPU**. Only the valve with an outlet uses the coupled path. Standalone sealed pistons and the general joint solver run on the CPU. See [the solver options](../DSL.md#inspecting-air-cells) to force a backend.
+
+### Grid resolution and limits
 
 The [geometry mask](../cpp/src/air_mask.hpp) marks occupied cell centres and intersections between neighbours as the solids move. Pressure forces act at those walls and can translate or rotate a body. The external boundaries exchange air with an atmospheric reservoir. The [air API](../DSL.md#inspecting-air-cells) exposes the raw cells and a signed mass balance.
 

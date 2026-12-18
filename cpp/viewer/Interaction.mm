@@ -35,7 +35,8 @@ constexpr auto solverQueue="Forge.Air";
 NSString *const airTime=@"%.2f ms   %.3g× live / %g× set";
 NSString *const airIdle=@"%.2f ms   Idle / %g× set";
 NSString *const airTitle=@"Air · %@";
-NSString *const airTiming=@"3D air solver   %@\n%zu transport steps   %zu GPU submissions\n%.3f s wall time during playback   %.3g× average\nLast batch   %.4g ms simulated in %.4g ms of solver work\nLive speed uses completed simulation time divided by elapsed wall time. The selected speed is a target.";
+NSString *const coupledTitle=@"Metal · QEV";
+NSString *const airTiming=@"3D air solver   %@\n%zu transport steps   %zu GPU submissions\n%zu GPU chamber updates   %zu GPU slide steps   %zu CPU contact steps\n%.3f s wall time during playback   %.3g× average\nLast batch   %.4g ms simulated in %.4g ms of solver work\nLive speed uses completed simulation time divided by elapsed wall time. The selected speed is a target.";
 NSString *const airTravel=@"Lift %.2f   Ram %.2f mm";
 constexpr double quietAngularSpeed=0.001, quietSpeed=2e-5, quietDuration=0.06;
 constexpr auto invalid="Missing rigid assembly data";
@@ -238,7 +239,7 @@ cad::Vec3 metres(simd_float3 point) {
         NSString *backend=[NSString stringWithUTF8String:air->backend.c_str()];
         backend=air->backend==cad::air::cpuBackend ? backend.uppercaseString : backend.capitalizedString;
         auto device=[NSString stringWithUTF8String:air->device.c_str()];
-        auto caption=[NSString stringWithFormat:airTitle,backend];
+        auto caption=air->backend==cad::air::coupledBackend ? coupledTitle : [NSString stringWithFormat:airTitle,backend];
         if (![_title.stringValue isEqual:caption]) _title.stringValue=caption;
         auto timing=_playback.running ?
             [NSString stringWithFormat:airTime,_simulated*msPerSecond,_playback.liveRate,_scale] :
@@ -246,6 +247,7 @@ cad::Vec3 metres(simd_float3 point) {
         [summary insertObject:timing atIndex:0];
         const double average=_playback.elapsed>0 ? _simulated/_playback.elapsed : 0;
         auto help=[NSString stringWithFormat:airTiming,device,air->transportSteps,air->submissions,
+            air->chamberSteps,air->rigidSteps,air->contactSteps,
             _playback.elapsed,average,_playback.lastAdvance*msPerSecond,_playback.lastWork*msPerSecond];
         [details insertObject:help atIndex:0];
         _title.toolTip=help;

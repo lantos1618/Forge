@@ -22,6 +22,7 @@ struct Step {
     float ambientEnergy, gamma, ratio, wallFloor;
     float mass, momentum, energy;
     uint count;
+    float wallTime;
 };
 
 // Both members of a face evaluate it in the same orientation. A thread
@@ -33,9 +34,11 @@ kernel void transport(device const Gas *before [[buffer(0)]],
                       device float *wallLoad [[buffer(4)]],
                       device float4 *stats [[buffer(5)]],
                       constant Step &s [[buffer(6)]],
+                      device float *densityTail [[buffer(10)]],
                       uint i [[thread_position_in_grid]],
                       uint lane [[thread_index_in_simdgroup]],
                       uint lanes [[threads_per_simdgroup]]) {
+    if (!s.count) return;
     float maxWave=0, speed2=0, deviation=0, escaped=0;
     if (i<s.count && links[i].fluid) {
         const Gas g=before[i];
@@ -58,7 +61,8 @@ kernel void transport(device const Gas *before [[buffer(0)]],
                     const float load=sign*(p-p0);
                     dq[axis]-=load;
                     de-=sign*p*speed;
-                    wallLoad[wall]=load;
+                    if (s.wallTime>0) wallLoad[wall]+=load*s.wallTime;
+                    else wallLoad[wall]=load;
                     continue;
                 }
                 Gas other=s.ambient;
@@ -89,7 +93,15 @@ kernel void transport(device const Gas *before [[buffer(0)]],
             }
         }
         Gas next;
+        // Keep sub-ULP mass changes during long, low-speed tails of a jet.
+        // A coupled pass owns one cell until the next ordered dispatch.
+        // Speculative air-only passes must never mutate this history.
+        if (s.wallTime>0) dq.w+=densityTail[i];
         next.q=g.q+dq;
+        if (s.wallTime>0) {
+            const float added=next.q.w-g.q.w;
+            densityTail[i]=(g.q.w-(next.q.w-added))+(dq.w-added);
+        }
         next.energy=g.energy+de;
         next.inv=1.f/next.q.w;
         const float3 v=next.q.xyz*next.inv;

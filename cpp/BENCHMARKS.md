@@ -6,33 +6,50 @@ Measured on an Apple M2 Pro running macOS 26.6.2, with Apple Clang 21.0.0 and No
 
 ## 3D air at 300 bar
 
-[Benchmark source](../ts/bench-air.ts) · [3 mm samples](results/air-300bar-3mm.json) · [2 mm samples](results/air-300bar-2mm.json)
+[Benchmark source](../ts/bench-air.ts) · [3 mm results](results/coupled-300bar-3mm.json) · [2 mm results](results/coupled-300bar-2mm.json) · [Processor assignments](../docs/motion.md#where-forge-runs-the-physics)
 
-The [quick exhaust valve](../ts/examples/qev.ts) starts with both chambers at 1 bar absolute, the supply at 300 bar absolute, the gate clear and the sheet free to move. Each trial fills for 24 simulated ms, switches to vent and advances another 8 ms. The first 2 ms of venting are included in that 8 ms. Real time would take 32 ms for the whole cycle.
+The [valve](../ts/examples/qev.ts) starts with both chambers at 1 bar absolute, a 300 bar absolute supply, the gate clear and the sheet free to move. Each trial fills for 24 simulated ms, switches to vent and advances another 8 ms. Real time would take **32 ms**. The fastest median on the M2 Pro took **468 ms** or **0.0684× real time**.
 
-| Grid | Air solver | Fill | Vent | Full cycle | Simulated ms per wall second |
-| --- | --- | ---: | ---: | ---: | ---: |
-| 3 mm · 4,275 cells | CPU | 246 ms | 673 ms | 919 ms | 34.8 |
-| 3 mm · 4,275 cells | Metal | 248 ms | 762 ms | 979 ms | 32.7 |
-| 2 mm · 14,812 cells | CPU | 334 ms | 3,267 ms | 3,601 ms | 8.9 |
-| 2 mm · 14,812 cells | Metal | 330 ms | 815 ms | 1,149 ms | 27.8 |
+| Grid | Solver | Fill | Vent | Full cycle | Simulated ms per wall second | Wall time / simulated time |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 3 mm · 4,275 cells | CPU | 239 ms | 662 ms | 904 ms | 35.4 | 28.2× |
+| 3 mm | Metal air only | 239 ms | 470 ms | 715 ms | 44.7 | 22.4× |
+| 3 mm | Coupled Metal | 68 ms | 399 ms | **468 ms** | 68.4 | 14.6× |
+| 2 mm · 14,812 cells | CPU | 319 ms | 3,128 ms | 3,439 ms | 9.3 | 107.5× |
+| 2 mm | Metal air only | 321 ms | 697 ms | 1,018 ms | 31.4 | 31.8× |
+| 2 mm | Coupled Metal | 68 ms | 724 ms | **791 ms** | 40.4 | 24.7× |
 
-On this M2 Pro the finer grid ran **3.13× faster overall on Metal**, with a 4.01× speedup during venting. The smaller grid took 6.5% longer on Metal. Its five Metal cycles ranged from 918 to 1,079 ms. The median Metal cycle took 30.6 times real time at 3 mm and 35.9 times real time at 2 mm.
+Each column reports its own median. Coupling improved full-cycle throughput by **1.53× at 3 mm** and **1.29× at 2 mm** over Metal air only in the same run. Compared with CPU execution, the gains were 1.93× and 4.35×. The biggest gain came from filling. At 2 mm, venting alone took about 4% longer with the coupled solver. The first 2 ms of venting were also slower on both grids. The raw results include those timings within the 8 ms vent window.
 
-The closed seat kept the external field at rest during filling. Jolt still solved the ram, guide, spring and contacts. Once the valve opened, the 3 mm grid took 7,842 active air steps in 2,375 Metal submissions. The 2 mm grid took 11,724 steps in 2,582 submissions. The CPU needs the resulting pressures and wall loads before it can advance the coupled bodies. GPU command execution alone took a median 267 ms and 221 ms respectively. The full timings also include CPU work, queueing, synchronisation and field snapshots.
+### How much synchronization remains?
 
-At 2 ms after venting, the root mean square pressure difference between Metal and the double-precision CPU across fluid cells was 0.45 Pa at 3 mm and 0.41 Pa at 2 mm. At 8 ms the two solvers agreed on cylinder pressure to within 0.000003 bar on both grids. The absolute Metal mass balance residual was at most 1.0 × 10⁻¹⁰ kg at that point. These comparisons establish agreement between implementations of the same ideal-gas model. They do not establish the physical accuracy of a 300 bar device.
+| Grid | Backend | Active air passes | GPU chamber calls | GPU slide steps | Jolt updates | Metal submissions | Median GPU execution |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 3 mm | Metal air only | 7,842 | 0 | 0 | 10,141 | 2,375 | 59 ms |
+| 3 mm | Coupled Metal | 7,778 | 8,918 | 3,513 | 346 | 348 | 380 ms |
+| 2 mm | Metal air only | 11,724 | 0 | 0 | 10,141 | 2,582 | 142 ms |
+| 2 mm | Coupled Metal | 11,529 | 12,434 | 3,278 | 401 | 428 | 648 ms |
 
-The Node benchmark alternates backend order, warms each backend once and takes five timed samples per grid and backend. Each column reports its own median. The benchmark excludes model creation, shader compilation, reset and rendering. Each timed run includes the selector change and three complete field snapshots. Run from the repository root on a Mac with a Metal device and the TypeScript dependencies installed.
+Counts come from the first timed trial. Chamber calls can internally subdivide a flow interval. The GPU advances the two well-mixed volumes, drives the guided slides and integrates air loads into body velocities. Jolt still resolves collisions, constraints and world poses between batches. A burst can require more than one submission if the solver shortens its step to accommodate a faster wave. The number of submissions fell by 85% at 3 mm and 83% at 2 mm. GPU execution alone now exceeds the 32 ms budget, so removing the remaining host waits would still leave substantial work in the solver.
+
+### Agreement with the CPU reference
+
+Across both grids and all five repeats, the largest differences at the three checkpoints were under 0.046% for cylinder pressure, 0.044% for pilot pressure, 0.023% for net port mass, 0.00002 mm for ram position and 0.025 mm for sheet position. These checks sample the end of fill and 2 ms and 8 ms after the switch. A [separate regression](../ts/tests/coupled.test.ts) samples travel at 1 ms while the ram is moving and checks pressure at the stop. The CPU and GPU share an ideal-gas chamber model. Implementation agreement gives no experimental validation at 300 bar.
+
+At 2 ms into venting the first trial's root mean square pressure difference across matching air cells was 6.58 Pa at 3 mm and 9.19 Pa at 2 mm. At 8 ms it was 2.95 Pa and 2.36 Pa. The absolute external mass balance residual at the final checkpoint stayed below 2 × 10⁻¹⁰ kg on both grids in that trial.
+
+### Reproduce the comparison
+
+The Node benchmark rotates backend order, warms each backend once and takes five timed samples per grid and backend. Timings exclude model creation, shader compilation, reset and rendering. They include the selector change and three complete field snapshots. Run from the repository root on a Mac with a Metal device and the TypeScript dependencies installed.
 
 ```sh
 make -C cpp -j4 addon
 cd ts
-npm run bench:air -- --backend both --spacing 3 --repeats 5
-npm run bench:air -- --backend both --spacing 2 --repeats 5
+npm run bench:air -- --backend all --spacing 3 --repeats 5
+npm run bench:air -- --backend all --spacing 2 --repeats 5
 ```
 
-Use `--backend cpu` or `--backend metal` for individual runs. The default `auto` selects the same backend as the viewer. Explicit Metal requests fail if no compatible device is available.
+Choose `cpu`, `metal` or `coupled` for an individual run. `both` compares CPU and coupled Metal. The default `auto` uses the viewer's selection. Explicit Metal requests fail without a supported GPU. The [previous 3 mm](results/air-300bar-3mm.json) and [previous 2 mm](results/air-300bar-2mm.json) reports predate coupled mode. The table above uses fresh baselines measured alongside the new implementation.
 
 ## C++20 · native functions
 

@@ -34,7 +34,9 @@ The test command builds the native addon and checks the TypeScript API. The exam
 
 Run `npm run view` with a Metal-capable Mac and the Xcode command line tools. This builds and opens **Forge.app** in the repository root. Keep it beside `ts/` and `cpp/`.
 
-Forge opens the [lever](ts/examples/lever.ts). Press **2** for the top view and drag the orange grip to the right. Forge detects contact between the pin under the blue arm and the teal carriage as you move. The carriage compresses the spring. Release the mouse or press **Esc** to let the spring push back. Press **R** to reset.
+Use **File → Open Project…** (⇧⌘O) to browse a folder. Double-click a TypeScript model in **Project** to run it. **Assembly** shows the parts of the running model. See [working with projects](docs/projects.md) for editing helpers, navigating nested files and launching a project from Terminal.
+
+By default Forge opens the [lever](ts/examples/lever.ts). Press **2** for the top view and drag the orange grip to the right. Forge detects contact between the pin under the blue arm and the teal carriage as you move. The carriage compresses the spring. Release the mouse or press **Esc** to let the spring push back. Press **R** to reset.
 
 Try setting `leverLift` to **6 mm** and dragging again. The pin passes over the carriage. Press **1** to inspect it in 3D. You can also grab the carriage directly or orbit to drag in another plane. See [how contact works](docs/motion.md).
 
@@ -50,7 +52,7 @@ Try setting `leverLift` to **6 mm** and dragging again. The pin passes over the 
 
 The [motion guide](docs/motion.md) explains the assumptions. The coil model estimates elastic stresses. The valve couples uniform chambers to a local 3D air grid. Solid geometry redirects the flow, and pressure at the nozzle changes how quickly the cylinder empties. The other piston models use sealed chambers. The dimensionless wave study runs independently of the CAD assembly.
 
-On supported Macs, **Air · Metal** identifies GPU transport in the outlet grid. Hover over it to check the device, solver work and measured playback rate. See the [300 bar comparison](cpp/BENCHMARKS.md#3d-air-at-300-bar) for CPU and GPU timings on the same cycle.
+On supported Macs, **Metal · QEV** means the GPU advances the chambers, slides and free-air grid together. Jolt resolves contact on the CPU between batches. Hover over the badge for step counts and live speed. See [which processor runs each calculation](docs/motion.md#where-forge-runs-the-physics) and the [300 bar benchmark](cpp/BENCHMARKS.md#3d-air-at-300-bar).
 
 Choose **Code** (⌘E) to edit the open model. **Save As…** (⇧⌘S) creates a new `.ts` file in the same folder so relative imports work. **Save & Reload** (⌘S) writes your changes and runs the model. If you prefer an external editor, save there and press ⌘R in Forge. Open only trusted files with ⌘O. Models run with Node permissions.
 

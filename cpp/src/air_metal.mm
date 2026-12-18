@@ -8,18 +8,22 @@ namespace cad::air {
 namespace {
 constexpr auto kernelSource=
 #include "air_kernels.inc"
+#include "metal_valve.inc"
+#include "coupled_kernels.inc"
 ;
 constexpr auto shaderFailure="Metal air kernel failed";
 constexpr auto allocationFailure="Could not allocate Metal air buffers";
 constexpr auto submitFailure="Metal air command failed";
-constexpr auto kernelName="transport";
+constexpr auto kernelName="transport", controllerName="couple", bodyName="integrateBodies";
+constexpr auto invalidBatch="Coupled Metal step left the positive gas domain";
+constexpr unsigned commandLimit=128;
 constexpr int exterior=-1,firstWall=-2;
 constexpr unsigned maxBatch=6,groupSize=128;
 constexpr double predictionSafety=0.98;
-enum Buffer : unsigned { Before, After, Neighbors, Velocities, Loads, Statistics, Parameters };
+enum Buffer : unsigned { Before, After, Neighbors, Velocities, Loads, Statistics, Parameters,
+                         PortCells, BatchSettings, Finish, DensityTail };
 
-// Mirrors the shader layout. Only the field and the face data live in
-// single precision. The valve, rigid bodies and integral ledgers use doubles.
+// Mirrors the shader layout. The reference Valve remains in double precision.
 struct Gas {
     simd_float4 q;
     float energy, p, sound, inv;
@@ -33,12 +37,33 @@ struct Step {
     float ambientEnergy, gamma, ratio, wallFloor;
     float mass, momentum, energy;
     unsigned count;
+    float wallTime;
 };
-static_assert(sizeof(Gas)==32 && sizeof(Links)==32 && sizeof(Step)==64);
+struct Run {
+    Step step;
+    ValveState valve;
+    Slide slides[2];
+    float remaining, peakVent, peakExhaust, outlet, peakOutlet, speed, wave;
+    float inlet, vent, transfer, exhaust, escaped;
+    unsigned rigid, chambers, passes, active, pending, failed;
+};
+struct Coupling {
+    ValveParams valve;
+    float pitch, area, volume, wallSpeed, dt, cfl, minStep;
+    float pressureTolerance, velocityTolerance, ambientSound, fraction, gasConstant;
+    unsigned particles, ports, partials, walls, steps, supplying, bodies;
+};
+struct WallFace {
+    simd_float4 centre;
+    unsigned body,axis,pad0,pad1;
+};
+static_assert(sizeof(Gas)==32 && sizeof(Links)==32 && sizeof(Step)==80);
+static_assert(sizeof(RigidBody)==128 && sizeof(Slide)==64 && sizeof(WallFace)==32);
+static_assert(sizeof(Run)==368 && sizeof(Coupling)==160);
 
 struct Pipeline {
     id<MTLDevice> device=MTLCreateSystemDefaultDevice();
-    id<MTLComputePipelineState> kernel=nil;
+    id<MTLComputePipelineState> kernel=nil, controller=nil, body=nil;
 
     Pipeline() {
         if (!device) return;
@@ -54,11 +79,15 @@ struct Pipeline {
 #endif
         NSError *error=nil;
         auto library=[device newLibraryWithSource:@(kernelSource) options:options error:&error];
-        if (library) {
-            auto function=[library newFunctionWithName:@(kernelName)];
-            if (function) kernel=[device newComputePipelineStateWithFunction:function error:&error];
-        }
-        if (!kernel) throw std::runtime_error(error ? error.localizedDescription.UTF8String : shaderFailure);
+        const auto compile=[&](const char *name) {
+            auto function=[library newFunctionWithName:@(name)];
+            auto state=function ? [device newComputePipelineStateWithFunction:function error:&error] : nil;
+            if (!state) throw std::runtime_error(error ? error.localizedDescription.UTF8String : shaderFailure);
+            return state;
+        };
+        kernel=compile(kernelName);
+        controller=compile(controllerName);
+        body=compile(bodyName);
         if (groupSize>kernel.maxTotalThreadsPerThreadgroup || groupSize%kernel.threadExecutionWidth) kernel=nil;
     }
 };
@@ -90,7 +119,12 @@ class Metal final : public Accelerator {
     const Pipeline& pipeline;
     id<MTLCommandQueue> queue;
     Storage<Links> links;
-    Storage<float> velocities;
+    Storage<float> velocities,densityTail;
+    Storage<Run> run;
+    Storage<Coupling> settings;
+    Storage<WallFace> faces;
+    Storage<unsigned> ports;
+    Storage<RigidBody> bodies;
     // Keep the entire candidate prefix so a changed port or a steeper
     // wave never forces us to accept a stale source or an unstable step.
     struct Frame {
@@ -123,6 +157,7 @@ public:
         params.wallFloor=Domain::minWallRatio;
         params.count=d.count;
         links.reserve(p.device,d.count);
+        densityTail.reserve(p.device,d.count);
         for (auto& f:frames) {
             f.gas.reserve(p.device,d.count);
             f.stats.reserve(p.device,partials);
@@ -133,12 +168,16 @@ public:
 
     void upload(const Domain& d) override {
         velocities.reserve(pipeline.device,d.walls.size());
+        faces.reserve(pipeline.device,d.walls.size());
+        ports.reserve(pipeline.device,d.ports.size());
+        std::copy(d.ports.begin(),d.ports.end(),ports.ptr);
         for (auto& f:frames) f.loads.reserve(pipeline.device,d.walls.size());
         auto grid=links.ptr;
         std::fill_n(grid,d.count,Links{});
         for (auto i:d.cells) {
             grid[i].fluid=1;
             frames.front().gas.ptr[i]=pack(d,d.gas[i],d.primitive[i]);
+            densityTail.ptr[i]=float(d.gas[i].density-frames.front().gas.ptr[i].q.w);
         }
         for (auto i:d.ports) grid[i].inlet=1;
         for (unsigned a=0;a<Domain::dimensions;++a) {
@@ -152,12 +191,19 @@ public:
         for (unsigned j=0;j<d.walls.size();++j) {
             const auto& w=d.walls[j];
             grid[w.cell].neighbor[2*w.axis+(w.sign>0)]=firstWall-int(j);
+            const float pitch=d.grid.spacing;
+            const auto i=w.cell;
+            faces.ptr[j]={{pitch*(i%d.grid.width),pitch*((i%d.plane)/d.grid.width),pitch*(i/d.plane),0},
+                          unsigned(w.id),w.axis,0,0};
         }
     }
 
     void download(Domain& d) const override {
         if (!d.state.transportSteps) return;
-        for (auto i:d.cells) readCell(d,i,frames.front().gas.ptr[i]);
+        for (auto i:d.cells) {
+            readCell(d,i,frames.front().gas.ptr[i]);
+            if (d.state.backend==coupledBackend) d.gas[i].density+=densityTail.ptr[i];
+        }
     }
 
 private:
@@ -190,6 +236,7 @@ private:
             auto encoder=[command computeCommandEncoder];
             if (!encoder) throw std::runtime_error(submitFailure);
             [encoder setComputePipelineState:pipeline.kernel];
+            [encoder setBuffer:densityTail.buffer offset:0 atIndex:DensityTail];
             [encoder setBuffer:links.buffer offset:0 atIndex:Neighbors];
             [encoder setBuffer:velocities.buffer offset:0 atIndex:Velocities];
             for (unsigned k=0;k<count;++k) {
@@ -203,14 +250,18 @@ private:
                 [encoder dispatchThreadgroups:MTLSizeMake(groups,1,1)
                         threadsPerThreadgroup:MTLSizeMake(groupSize,1,1)];
             }
-            [encoder endEncoding];
-            [command commit];
-            [command waitUntilCompleted];
-            if (command.status!=MTLCommandBufferStatusCompleted)
-                throw std::runtime_error(command.error ? command.error.localizedDescription.UTF8String : submitFailure);
-            d.state.gpuSeconds+=command.GPUEndTime-command.GPUStartTime;
-            ++d.state.submissions;
+            complete(d,encoder,command);
         }
+    }
+
+    static void complete(Domain& d,id<MTLComputeCommandEncoder> encoder,id<MTLCommandBuffer> command) {
+        [encoder endEncoding];
+        [command commit];
+        [command waitUntilCompleted];
+        if (command.status!=MTLCommandBufferStatusCompleted)
+            throw std::runtime_error(command.error ? command.error.localizedDescription.UTF8String : submitFailure);
+        d.state.gpuSeconds+=command.GPUEndTime-command.GPUStartTime;
+        ++d.state.submissions;
     }
 
     bool accept(Domain& d,const Frame& frame,const Pass& pass) const {
@@ -237,7 +288,111 @@ private:
         return true;
     }
 
+    // Each dispatch pair consumes the previous port state and writes one
+    // conservative acoustic step. Only the last pass of a contact interval
+    // needs to send body velocities back to Jolt.
+    void submitBatch(Domain& d,unsigned slots) {
+        @autoreleasepool {
+            auto command=[queue commandBuffer];
+            auto encoder=[command computeCommandEncoder];
+            if (!encoder) throw std::runtime_error(submitFailure);
+            const auto lanes=pipeline.controller.threadExecutionWidth;
+            auto& stats=frames[0].stats;
+            auto& loads=frames[0].loads;
+            // Keep the controller and transport bindings identical. Only the
+            // ping-pong buffers change between successive acoustic passes.
+            [encoder setBuffer:links.buffer offset:0 atIndex:Neighbors];
+            [encoder setBuffer:velocities.buffer offset:0 atIndex:Velocities];
+            [encoder setBuffer:loads.buffer offset:0 atIndex:Loads];
+            [encoder setBuffer:stats.buffer offset:0 atIndex:Statistics];
+            [encoder setBuffer:run.buffer offset:0 atIndex:Parameters];
+            [encoder setBuffer:ports.buffer offset:0 atIndex:PortCells];
+            [encoder setBuffer:settings.buffer offset:0 atIndex:BatchSettings];
+            [encoder setBuffer:densityTail.buffer offset:0 atIndex:DensityTail];
+            for (unsigned k=0;k<=slots;++k) {
+                const unsigned last=k==slots;
+                [encoder setComputePipelineState:pipeline.controller];
+                [encoder setBuffer:frames[k%2].gas.buffer offset:0 atIndex:Before];
+                if (!k || last) [encoder setBytes:&last length:sizeof(last) atIndex:Finish];
+                [encoder dispatchThreadgroups:MTLSizeMake(1,1,1) threadsPerThreadgroup:MTLSizeMake(lanes,1,1)];
+                if (last) break;
+                [encoder setComputePipelineState:pipeline.kernel];
+                [encoder setBuffer:frames[1-k%2].gas.buffer offset:0 atIndex:After];
+                [encoder dispatchThreadgroups:MTLSizeMake(groups,1,1) threadsPerThreadgroup:MTLSizeMake(groupSize,1,1)];
+            }
+            [encoder setComputePipelineState:pipeline.body];
+            [encoder setBuffer:bodies.buffer offset:0 atIndex:0];
+            [encoder setBuffer:faces.buffer offset:0 atIndex:1];
+            [encoder setBuffer:loads.buffer offset:0 atIndex:2];
+            [encoder setBuffer:settings.buffer offset:0 atIndex:3];
+            [encoder setBuffer:run.buffer offset:0 atIndex:4];
+            [encoder dispatchThreadgroups:MTLSizeMake(1,1,1)
+                    threadsPerThreadgroup:MTLSizeMake(settings.ptr->bodies,1,1)];
+            complete(d,encoder,command);
+        }
+    }
+
 public:
+    void integrate(Domain& d,Batch& batch) override {
+        run.reserve(pipeline.device,1);
+        settings.reserve(pipeline.device,1);
+        bodies.reserve(pipeline.device,batch.bodies.size());
+        std::copy(batch.bodies.begin(),batch.bodies.end(),bodies.ptr);
+        for (unsigned i=0;i<d.walls.size();++i) velocities.ptr[i]=d.walls[i].velocity;
+        std::fill_n(frames[0].loads.ptr,d.walls.size(),0.f);
+        *settings.ptr={batch.params,float(d.grid.spacing),float(d.area),float(d.volume),
+            float(d.wallSpeed),batch.dt,float(Domain::cfl/Domain::dimensions),float(Domain::minStep),
+            float(Domain::pressureTolerance),float(Domain::velocityTolerance),params.ambient.sound,
+            float(d.port().fraction),float(Domain::airR),d.count,unsigned(d.ports.size()),partials,
+            unsigned(d.walls.size()),batch.steps,unsigned(batch.supplying),unsigned(batch.bodies.size())};
+        auto& r=*run.ptr;
+        r={};
+        r.step=params;
+        r.valve=batch.valve;
+        std::copy_n(batch.slides,2,r.slides);
+        r.outlet=d.state.outletPressure;
+        r.peakOutlet=d.state.peakPressure;
+        r.speed=d.state.peakSpeed;
+        r.wave=d.speedBound;
+        r.active=d.state.active;
+        // This estimate only sizes the command buffer. The GPU checks the
+        // instantaneous wave speed every pass and requests more work if needed.
+        do {
+            const unsigned previous=r.passes;
+            const double cflStep=settings.ptr->cfl*d.grid.spacing/(r.wave+d.wallSpeed);
+            const auto stepsLeft=batch.steps-r.rigid;
+            const double predicted=stepsLeft*std::ceil(batch.dt/cflStep)+std::ceil(r.remaining/cflStep);
+            const bool quiet=!r.active && d.wallSpeed<Domain::velocityTolerance && batch.supplying && !r.passes;
+            const auto slots=quiet ? 1u : unsigned(std::clamp(predicted,1.,double(commandLimit)));
+            submitBatch(d,slots);
+            if (r.failed || (r.passes==previous && (r.rigid!=batch.steps || r.remaining>0)))
+                throw std::runtime_error(invalidBatch);
+            if ((r.passes-previous)%2) std::swap(frames.front().gas,frames[1].gas);
+        } while (r.rigid<batch.steps || r.remaining>0);
+
+        auto& state=d.state;
+        d.speedBound=r.wave;
+        state.active=r.active;
+        state.peakSpeed=r.speed;
+        if (r.passes) for (auto i:d.ports) readCell(d,i,frames.front().gas.ptr[i]);
+        state.outletPressure=d.port().pressure;
+        state.peakPressure=std::max(state.peakPressure,double(r.peakOutlet));
+        state.portMass+=r.exhaust;
+        state.boundaryMass+=r.escaped;
+        state.transportSteps+=r.passes;
+        state.chamberSteps+=r.chambers;
+        state.rigidSteps+=r.rigid;
+        std::copy_n(bodies.ptr,batch.bodies.size(),batch.bodies.begin());
+        std::copy_n(r.slides,2,batch.slides);
+        batch.valve=r.valve;
+        batch.inlet=r.inlet;
+        batch.vent=r.vent;
+        batch.transfer=r.transfer;
+        batch.exhaust=r.exhaust;
+        batch.peakExhaust=r.peakExhaust;
+        batch.peakVent=r.peakVent;
+    }
+
     void advance(Domain& d,qev::Valve& valve,Interval& step) override {
         for (unsigned j=0;j<d.walls.size();++j) velocities.ptr[j]=d.walls[j].velocity;
         bool batch=true;
