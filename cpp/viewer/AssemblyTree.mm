@@ -225,6 +225,19 @@ NSImage *symbol(NSString *name, CGFloat size) {
     [path stroke];
 }
 
+- (NSDictionary<NSArray *,NSNumber *> *)expansion {
+    auto state=[NSMutableDictionary dictionary];
+    for (AssemblyRow *row in _rows) if (row.children.count) state[row.path]=@(row.expanded);
+    return state;
+}
+- (void)setExpansion:(NSDictionary<NSArray *,NSNumber *> *)state {
+    if (!state) return;
+    for (AssemblyRow *row in _rows) if (row.children.count && state[row.path]) {
+        row.expanded=[state[row.path] boolValue];
+        [row updateSelection:_selection hidden:_hidden];
+    }
+    [self reflow];
+}
 - (void)activateRow:(NSButton *)sender {
     AssemblyRow *row=_rows[sender.tag];
     if (row.children.count) {

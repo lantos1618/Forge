@@ -3,6 +3,7 @@
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import "ModelSession.h"
 #import "AssemblyTree.h"
+#import "ProjectTree.h"
 #import "MotionBar.h"
 #import "Schema.h"
 #import "Viewport.h"
@@ -18,6 +19,7 @@ namespace ui {
 constexpr CGFloat width=1280, height=814, minWidth=920, minHeight=590;
 constexpr CGFloat sidebar=276, pad=18, header=68, footer=36, panel=40, inset=16;
 constexpr CGFloat parameterRow=54, titleRow=39, toolbarWidth=604, poseWidth=188, liveWidth=558;
+constexpr CGFloat welcomeWidth=367, welcomeHeight=82, welcomeTop=44, welcomeBottom=17;
 constexpr CGFloat fieldWidth=76, spacing=8, actionSize=28, radius=9;
 constexpr CGFloat stressLabelWidth=320, stressButtonWidth=94, legendWidth=75;
 constexpr unsigned stressBlue=0x205be8, stressCyan=0x00c9d8, stressYellow=0xffdc40, stressRed=0xef3835;
@@ -27,6 +29,11 @@ constexpr auto sideColor=0x1d222b, background=0x151921, widget=0x252b35;
 constexpr auto stroke=0x363d49, active=0x304865, accent=0x82c5ff;
 constexpr auto text=0xf0f3f7, muted=0xa5b2c4, resolved=0x64d8c2, error=0xffaa8f;
 NSString *const name=@"Forge", *const title=@"Forge   /   %@", *const demo=@"ts/examples/lever.ts";
+NSString *const projectTitle=@"Forge   /   %@   /   %@", *const openProject=@"Open Project…";
+NSString *const trustProject=@"Choose a project folder. Forge uses Node.js to run the TypeScript models you open.";
+NSString *const noModel=@"Choose a design", *const chooseFile=@"Double-click a .ts model in Project or press Return.";
+NSString *const badModel=@"Choose an existing .ts model inside the project.";
+constexpr NSUInteger argumentProject=1, argumentModel=2;
 NSString *const enclosure=@"ts/examples/enclosure.ts", *const leverTitle=@"Lever", *const enclosureTitle=@"Enclosure";
 NSString *const flexure=@"ts/examples/flexure.ts", *const flexureTitle=@"Flexure", *const bending=@"Bend stress";
 NSString *const pneumatic=@"ts/examples/pneumatic.ts", *const pneumaticTitle=@"Air piston";
@@ -136,7 +143,7 @@ NSString *readable(NSString *key) {
 - (BOOL)isFlipped { return YES; }
 @end
 
-@interface Workspace : NSObject<NSApplicationDelegate>
+@interface Workspace : NSObject<NSApplicationDelegate,NSMenuItemValidation>
 @end
 @implementation Workspace {
     NSWindow *_window;
@@ -147,8 +154,13 @@ NSString *readable(NSString *key) {
     BOOL _first, _solved;
     NSTextField *_fileName, *_status, *_summary, *_gpu;
     NSScrollView *_scroll;
+    ProjectTree *_project;
+    NSView *_welcome;
+    NSButton *_editorButton;
     Sidebar *_tree;
     AssemblyTree *_assembly;
+    NSString *_assemblyPath;
+    NSMutableDictionary<NSString *,NSDictionary *> *_expansion;
     Sidebar *_parameters;
     NSMutableArray<NSButton *> *_cameras, *_poses;
     NSButton *_tools;
@@ -176,6 +188,9 @@ NSString *readable(NSString *key) {
     };
     [add(name) addItemWithTitle:stop action:@selector(terminate:) keyEquivalent:quitKey];
     auto document=add(file);
+    auto folder=[document addItemWithTitle:openProject action:@selector(openProject:) keyEquivalent:openKey];
+    folder.keyEquivalentModifierMask=NSEventModifierFlagCommand|NSEventModifierFlagShift;
+    folder.target=self;
     [document addItemWithTitle:opening action:@selector(openModel:) keyEquivalent:openKey].target=self;
     [document addItemWithTitle:code action:@selector(editSource:) keyEquivalent:edgeKey].target=self;
     [document addItemWithTitle:refresh action:@selector(reload:) keyEquivalent:reloadKey].target=self;
@@ -205,6 +220,7 @@ NSString *readable(NSString *key) {
     using namespace ui;
     [self installMenu];
     _editors=[NSMutableSet set];
+    _expansion=[NSMutableDictionary dictionary];
     auto mask=NSWindowStyleMaskTitled|NSWindowStyleMaskResizable|NSWindowStyleMaskMiniaturizable|NSWindowStyleMaskClosable;
     auto available=NSScreen.mainScreen.visibleFrame.size;
     auto frame=NSMakeRect(0,0,std::min(width,available.width*0.94),std::min(height,available.height*0.89));
@@ -232,6 +248,15 @@ NSString *readable(NSString *key) {
     _scroll.hasVerticalScroller=YES;
     _scroll.scrollerStyle=NSScrollerStyleOverlay;
     [side addSubview:_scroll];
+    __weak Workspace *owner=self;
+    _project=[[ProjectTree alloc] initWithWidth:sidebar];
+    [_project setFrameOrigin:NSMakePoint(0,header)];
+    _project.chooseProject=^{ [owner openProject:nil]; };
+    _project.openModel=^(NSString *relative){ [owner loadRelative:relative]; };
+    _project.editSource=^(NSString *relative){ [owner editRelative:relative]; };
+    _project.reportError=^(NSString *message){ [owner displayError:message]; };
+    _project.heightChanged=^(CGFloat h){ [owner resizeProject:h]; };
+    [side addSubview:_project];
     _summary=label(side,emptyString,NSMakeRect(pad,frame.size.height-footer+9,sidebar-2*pad,20),12,muted,NSFontWeightMedium);
     _summary.autoresizingMask=NSViewMinYMargin;
     CGFloat area=frame.size.width-sidebar;
@@ -247,7 +272,14 @@ NSString *readable(NSString *key) {
         return;
     }
     [canvas addSubview:_view];
-    __weak Workspace *owner=self;
+    _welcome=[[NSView alloc] initWithFrame:NSMakeRect((area-welcomeWidth)/2,(canvas.bounds.size.height-welcomeHeight)/2,
+                                                      welcomeWidth,welcomeHeight)];
+    _welcome.autoresizingMask=NSViewMinXMargin|NSViewMaxXMargin|NSViewMinYMargin|NSViewMaxYMargin;
+    fill(_welcome,widget,radius);
+    label(_welcome,noModel,NSMakeRect(0,welcomeTop,welcomeWidth,22),16,text,NSFontWeightSemibold).alignment=NSTextAlignmentCenter;
+    label(_welcome,chooseFile,NSMakeRect(0,welcomeBottom,welcomeWidth,20),13,muted).alignment=NSTextAlignmentCenter;
+    _welcome.hidden=YES;
+    [canvas addSubview:_welcome];
     _view.picked=^(NSInteger) { [owner refreshSelection]; };
     _view.orbited=^ { [owner markCamera:NSNotFound]; };
     [self addToolbar:canvas];
@@ -264,11 +296,15 @@ NSString *readable(NSString *key) {
         return [owner handleKey:e]?nil:e;
     }];
     NSArray<NSString *> *args=NSProcessInfo.processInfo.arguments;
-    if (args.count>1 && ![args[1] hasPrefix:slash])
-        _modelPath=[NSURL fileURLWithPath:args[1]].absoluteURL.standardizedURL.path;
-    else
-        _modelPath=[NSBundle.mainBundle.bundleURL.URLByDeletingLastPathComponent URLByAppendingPathComponent:demo].path;
-    [self reload:nil];
+    NSString *path=args.count>argumentProject && ![args[argumentProject] hasPrefix:slash]
+        ? [NSURL fileURLWithPath:args[argumentProject]].absoluteURL.standardizedURL.path
+        : [NSBundle.mainBundle.bundleURL.URLByDeletingLastPathComponent URLByAppendingPathComponent:demo].path;
+    BOOL directory=NO;
+    [NSFileManager.defaultManager fileExistsAtPath:path isDirectory:&directory];
+    if (directory) {
+        [self showProject:path];
+        if (args.count>argumentModel && ![args[argumentModel] hasPrefix:slash]) [self loadRelative:args[argumentModel]];
+    } else [self loadPath:path];
 }
 
 - (void)addToolbar:(NSView *)canvas {
@@ -291,9 +327,9 @@ NSString *readable(NSString *key) {
     _tools.imagePosition=NSImageRight;
     _tools.enabled=NO;
     highlight(_tools,YES);
-    auto editor=button(bar,nil,code,NSMakeRect(532,5,66,30),self,@selector(editSource:));
-    editor.toolTip=editSource;
-    highlight(editor,NO);
+    _editorButton=button(bar,nil,code,NSMakeRect(532,5,66,30),self,@selector(editSource:));
+    _editorButton.toolTip=editSource;
+    highlight(_editorButton,NO);
     highlight(_edgeButton,YES); highlight(_gridButton,YES);
     _poseControls=palette(canvas,poseWidth,NO);
     _poses=[NSMutableArray array];
@@ -359,7 +395,7 @@ NSString *readable(NSString *key) {
 
 - (BOOL)handleKey:(NSEvent *)e {
     using namespace ui;
-    if (!_window.keyWindow || [_window.firstResponder isKindOfClass:NSTextView.class] ||
+    if (!_window.keyWindow || [_project ownsFocus:_window.firstResponder] || [_window.firstResponder isKindOfClass:NSTextView.class] ||
         e.modifierFlags & (NSEventModifierFlagCommand|NSEventModifierFlagControl|NSEventModifierFlagOption)) return NO;
     if ([_timeline handleKey:e]) return YES;
     auto k=e.charactersIgnoringModifiers.lowercaseString;
@@ -397,8 +433,8 @@ NSString *readable(NSString *key) {
     [_wave showWindow:sender];
 }
 - (void)example:(NSMenuItem *)item {
-    _modelPath=[NSBundle.mainBundle.bundleURL.URLByDeletingLastPathComponent URLByAppendingPathComponent:item.representedObject].path;
-    [self reload:nil];
+    auto example=[NSBundle.mainBundle.bundleURL.URLByDeletingLastPathComponent URLByAppendingPathComponent:item.representedObject];
+    if ([_project openFolder:example.URLByDeletingLastPathComponent.path]) [self loadRelative:example.lastPathComponent];
 }
 - (SourceEditor *)currentEditor {
     for (SourceEditor *editor in _editors) if ([editor.path isEqual:_modelPath]) return editor;
@@ -409,45 +445,122 @@ NSString *readable(NSString *key) {
     for (SourceEditor *editor in _editors.allObjects)
         if (editor.window==note.object) [_editors removeObject:editor];
 }
-- (void)editSource:(id)sender {
-    auto editor=[self currentEditor];
-    if (!editor) {
-        __weak Workspace *owner=self;
-        editor=[[SourceEditor alloc] initWithPath:_modelPath saved:^(NSString *path) {
-            Workspace *workspace=owner;
-            if (!workspace) return;
-            workspace->_modelPath=path;
-            [workspace reload:nil];
-        }];
-        [_editors addObject:editor];
-        [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(editorClosed:)
-                                                  name:NSWindowWillCloseNotification object:editor.window];
+- (void)resizeProject:(CGFloat)height {
+    auto frame=_scroll.frame;
+    const auto bottom=NSMaxY(frame);
+    frame.origin.y=ui::header+height;
+    frame.size.height=bottom-frame.origin.y;
+    _scroll.frame=frame;
+}
+- (void)openProject:(id)sender {
+    auto picker=[NSOpenPanel openPanel];
+    picker.canChooseDirectories=YES;
+    picker.canChooseFiles=NO;
+    picker.message=ui::trustProject;
+    if (_project.root) picker.directoryURL=[NSURL fileURLWithPath:_project.root isDirectory:YES];
+    [picker beginSheetModalForWindow:_window completionHandler:^(NSModalResponse response) {
+        if (response==NSModalResponseOK) [self showProject:picker.URL.path];
+    }];
+}
+- (void)showProject:(NSString *)folder {
+    if (![_project openFolder:folder]) return;
+    // A folder is only a browsing context. Never evaluate its first file.
+    NSString *relative=[_project relativeFile:_modelPath];
+    if (relative) [self indicateModel:relative];
+    else {
+        _modelPath=nil;
+        [self reload:nil];
     }
+}
+- (void)loadPath:(NSString *)file {
+    NSString *path=file.stringByStandardizingPath.stringByResolvingSymlinksInPath;
+    if ([_project relativeFile:path]) [_project refresh:nil];
+    else if (![_project openFolder:path.stringByDeletingLastPathComponent]) return;
+    [self loadRelative:[_project relativeFile:path]];
+}
+- (void)loadRelative:(NSString *)relative {
+    NSString *path=[_project resolveModel:relative];
+    if (!path) {
+        if (![_project relativeFile:_modelPath]) {
+            _modelPath=nil;
+            [self reload:nil];
+        }
+        [self displayError:ui::badModel];
+        return;
+    }
+    _modelPath=path;
+    [_window makeFirstResponder:_view];
+    [self reload:nil];
+}
+- (void)indicateModel:(NSString *)relative {
+    [_project showModel:relative];
+    _fileName.stringValue=_modelPath.lastPathComponent ?: _project.root.lastPathComponent ?: ui::emptyString;
+    _fileName.toolTip=_modelPath ?: _project.root;
+    _window.representedURL=_fileName.toolTip ? [NSURL fileURLWithPath:_fileName.toolTip] : nil;
+    _window.title=relative ? [NSString stringWithFormat:ui::projectTitle,_project.root.lastPathComponent,relative]
+                           : [NSString stringWithFormat:ui::title,_project.root.lastPathComponent];
+    _welcome.hidden=relative!=nil;
+    _editorButton.enabled=relative!=nil;
+}
+- (BOOL)validateMenuItem:(NSMenuItem *)item {
+    if (item.action==@selector(editSource:)) return _modelPath!=nil;
+    return YES;
+}
+- (void)editSource:(id)sender { if (_modelPath) [self editRelative:_project.activeFile]; }
+- (void)editRelative:(NSString *)relative {
+    NSString *file=[_project resolveModel:relative];
+    if (!file) { [self displayError:ui::badModel]; return; }
+    for (SourceEditor *editor in _editors)
+        if ([editor.path isEqual:file]) { [editor showWindow:nil]; return; }
+    __weak Workspace *owner=self;
+    NSString *root=_project.root;
+    const BOOL entry=[_modelPath isEqual:file];
+    auto editor=[[SourceEditor alloc] initWithPath:file saved:^(NSString *path) {
+        Workspace *workspace=owner;
+        if (!workspace) return;
+        auto project=workspace->_project;
+        if (entry || [workspace->_modelPath isEqual:file]) {
+            if ([project openFolder:root]) [workspace loadRelative:[project relativeFile:path]];
+        } else if ([project.root isEqual:root]) {
+            // A helper opened for editing is never run as an entry point.
+            [project refresh:nil];
+            if (workspace->_modelPath) [workspace reload:nil];
+        }
+    }];
+    [_editors addObject:editor];
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(editorClosed:)
+                                              name:NSWindowWillCloseNotification object:editor.window];
     [editor showWindow:nil];
 }
 - (void)openModel:(id)sender {
     auto picker=[NSOpenPanel openPanel];
     picker.allowedContentTypes=@[[UTType typeWithFilenameExtension:ui::ts]];
     picker.message=ui::trust;
+    if (_project.root) picker.directoryURL=[NSURL fileURLWithPath:_project.root isDirectory:YES];
     [picker beginSheetModalForWindow:_window completionHandler:^(NSModalResponse response) {
-        if (response==NSModalResponseOK) {
-            self->_modelPath=picker.URL.path;
-            [self reload:nil];
-        }
+        if (response==NSModalResponseOK) [self loadPath:picker.URL.path];
     }];
 }
 - (void)reload:(id)sender {
     if (!_window.isVisible) [_window orderFront:nil];
+    NSString *relative=[_project relativeFile:_modelPath];
+    if (_modelPath && ![[_project resolveModel:relative] isEqual:_modelPath]) {
+        [self displayError:ui::badModel];
+        return;
+    }
     [_interaction load:nil];
     _wirePanel.hidden=YES;
     [_session stop];
+    _session=nil;
     [_timeline load:nil];
     _tools.enabled=NO;
     _poseControls.hidden=YES;
     _scene=nil;
     _scroll.documentView=nil;
     _tree=nil;
+    if (_assembly) _expansion[_assemblyPath]=_assembly.expansion;
     _assembly=nil;
+    _assemblyPath=nil;
     _parameters=nil;
     _fields=nil;
     _sliders=nil;
@@ -456,9 +569,13 @@ NSString *readable(NSString *key) {
     _status.textColor=ui::color(ui::muted);
     _first=YES;
     _solved=NO;
-    _fileName.stringValue=_modelPath.lastPathComponent;
-    _fileName.toolTip=_modelPath;
-    _window.title=[NSString stringWithFormat:ui::title,_fileName.stringValue];
+    if (sender) [_project refresh:nil];
+    [self indicateModel:relative];
+    if (!_modelPath) {
+        _status.stringValue=ui::chooseFile;
+        _status.toolTip=_project.root;
+        return;
+    }
     _status.stringValue=ui::load;
     __weak Workspace *owner=self;
     _session=[[ModelSession alloc] initWithModel:_modelPath receive:^(NSDictionary *scene) {
@@ -514,7 +631,10 @@ NSString *readable(NSString *key) {
     _sliders=[NSMutableArray array]; _fields=[NSMutableArray array];
     _choices=[NSMutableDictionary dictionary];
     NSArray *solids=_scene[field::parts], *controls=_scene[field::controls];
+    if (_assembly) _expansion[_assemblyPath]=_assembly.expansion;
+    _assemblyPath=_modelPath;
     _assembly=[[AssemblyTree alloc] initWithWidth:sidebar parts:solids];
+    _assembly.expansion=_expansion[_assemblyPath];
     _tree=[[Sidebar alloc] initWithFrame:NSMakeRect(0,0,sidebar,0)];
     _parameters=[[Sidebar alloc] initWithFrame:NSMakeRect(0,0,sidebar,
         titleRow+std::max<NSUInteger>(1,controls.count)*parameterRow+pad)];
@@ -709,7 +829,10 @@ NSString *readable(NSString *key) {
             NSError *error=nil;
             if (![bytes writeToURL:panel.URL options:NSDataWritingAtomic error:&error])
                 [self displayError:error.localizedDescription];
-            else self->_status.stringValue=[NSString stringWithFormat:ui::saveComplete,panel.URL.lastPathComponent];
+            else {
+                self->_status.stringValue=[NSString stringWithFormat:ui::saveComplete,panel.URL.lastPathComponent];
+                if ([self->_project relativeFile:panel.URL.path]) [self->_project refresh:nil];
+            }
         }];
     }];
 }
