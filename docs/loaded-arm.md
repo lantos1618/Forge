@@ -1,9 +1,11 @@
 # Loaded arm
 
-Choose **File → Loaded arm** in Forge. The left end of the arm is clamped. The load acts downward across the entire right end. Switch between **Live** and **Baked** on the bottom bar or under **Parameters → Run mode**.
+Choose **File → Loaded arm** in Forge. The left end of the arm is clamped. The load acts downward across the entire right end. Switch between **Live** and **Baked** at the top of the viewport.
 
-- **Live** opens by default. Drag **Load** on the bottom bar or change **Load N** in Parameters to solve the current force directly. Changing dimensions or resolution rebuilds the finite-element mesh. The stress and displacement fields show the resulting equilibrium. There is no clock or play button for this static calculation.
-- **Baked** prepares eleven load levels from zero to **Load N**. Drag the load slider or use **←** and **→** to compare them. The chart button jumps to the first sample with peak stress. Switching back to Live solves the force selected in **Load N**.
+- **Live** opens by default. Drag the ruler or change **Load N** to solve at a specific force. The arrow keys change the load by 1 N. **Space** plays or pauses a sweep. At 1× a complete sweep targets four seconds of viewing time. The axis is force in newtons. Each result is a static equilibrium. Changing dimensions or resolution rebuilds the finite-element mesh.
+- **Baked** prepares eleven load levels from zero to **Load N**. Drag the ruler or use **←** and **→** to compare them. The chart button jumps to the first sample with peak stress. Switching back to Live solves the force selected in **Load N**.
+
+The floating readout reports the actual volume mesh. At resolution 48 it uses **48 × 8 × 6 cells**, **13,824 four-node tetrahedra** and **3,087 nodes**. Render FPS counts presented frames. Simulation FPS counts new results in the last second and drops to zero between edits. The last solve time stays visible. Baked playback uses one linear solution scaled to eleven forces.
 
 ## Controls
 

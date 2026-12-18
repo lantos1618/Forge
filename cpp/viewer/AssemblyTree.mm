@@ -75,6 +75,7 @@ NSImage *symbol(NSString *name, CGFloat size) {
     _label.lineBreakMode=NSLineBreakByTruncatingTail;
     const CGFloat left=_anchor+labelOffset;
     _label.frame=NSMakeRect(left,(rowHeight-iconBox)/2,std::max(0.,right-left),iconBox);
+    _label.autoresizingMask=NSViewWidthSizable;
     [self addSubview:_label];
     if (group) {
         _disclosure=icon(_anchor);
@@ -82,6 +83,7 @@ NSImage *symbol(NSString *name, CGFloat size) {
         _count.font=[NSFont monospacedDigitSystemFontOfSize:countSize weight:NSFontWeightRegular];
         _count.alignment=NSTextAlignmentRight;
         _count.frame=NSMakeRect(right,(rowHeight-iconBox)/2,countWidth,iconBox);
+        _count.autoresizingMask=NSViewMinXMargin;
         [self addSubview:_count];
     }
     auto action=[&](NSRect frame,SEL handler, NSString *tip) {
@@ -97,9 +99,11 @@ NSImage *symbol(NSString *name, CGFloat size) {
     };
     _body=action(NSMakeRect(inset,0,eyeX-inset,rowHeight),@selector(activateRow:),fullName);
     _body.transparent=YES;
+    _body.autoresizingMask=NSViewWidthSizable;
     _eye=action(NSMakeRect(eyeX,(rowHeight-eyeSize)/2,eyeSize,eyeSize),@selector(toggleRow:),
                 [NSString stringWithFormat:visibility,fullName]);
     _eye.imagePosition=NSImageOnly;
+    _eye.autoresizingMask=NSViewMinXMargin;
     [self addTrackingArea:[[NSTrackingArea alloc] initWithRect:NSZeroRect
         options:NSTrackingActiveInKeyWindow|NSTrackingInVisibleRect|NSTrackingMouseEnteredAndExited
         owner:self userInfo:nil]];
@@ -164,6 +168,7 @@ NSImage *symbol(NSString *name, CGFloat size) {
                 AssemblyRow *row=paths[key];
                 if (!row) {
                     row=[[AssemblyRow alloc] initWithFrame:NSMakeRect(0,0,width,rowHeight)];
+                    row.autoresizingMask=NSViewWidthSizable;
                     row.path=key;
                     paths[key]=row;
                     [siblings addObject:row];

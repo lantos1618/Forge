@@ -1,88 +1,144 @@
 # Four-stroke engine
 
-Choose **File → Four-stroke engine**. On the bottom bar or under **Parameters → Run mode**, choose **Live** or **Baked**. Both use the same one-degree integration, starting from the selected crank angle. Changing model inputs or mode starts a new run. You can rotate the view and toggle overlays without resetting the calculation.
+Open **File → Four-stroke engine** and select **Live** at the top. Press **Space** to start. Try moving **Throttle** from 100% to 50% and back. Watch the RPM in the footer and the spacing of the pulses in **Spectrogram**. To see the cam lobes turn, select **0.05×** on the bottom bar.
 
-- **Live** opens paused. Press **Space** to run or pause. **→** solves the next degree. The worker carries the kinetic energy, gas state and elapsed time forward until you pause, change inputs or the crank stalls. The speed menu sets the requested rate. The live readout measures the rate actually achieved. Forge only computes the initial state up through the chosen crank angle when opening the study.
-- **Baked** computes **Cycles** (1–32, default 8) up front, or as many as possible before a stall. Drag the timeline or step with **←** and **→**. The bolt seeks the next spark and wraps around. The chart icon finds the highest recorded pressure. **Tools** exports the current pose.
-- **Design** opens the static CAD model. **Motion** returns to the selected run mode.
+## Change the speed
 
-## Read the cylinder
+At the latest live frame, these **Inputs** change the running engine while preserving the crank, clock, gas state and sound history.
 
-The gauge toggles a translucent cylinder between the crown and the head. Its colour represents one absolute pressure throughout the gas. The status shows pressure, temperature, crank angle, rpm, torque and piston motion. The arrow button toggles **solid velocities** at the piston, wrist pin, crank pin, connecting rod and valve caps. Arrow length and colour use a logarithmic speed scale. A dot indicates motion towards you and a cross indicates motion away. Gas velocity inside the cylinder is unresolved.
+| Control | What changes |
+| --- | --- |
+| **Bore** | Change the diameter from 28 to 32 mm. The mesh, swept volume, pressure, gas work and moving mass update. The edit holds the instantaneous crank angle, RPM and trapped mass constant. An adiabatic resize and a change of inertia impose work tracked in `resizeGasJ` and `resizeKineticJ`. |
+| **Throttle (%)** | A butterfly restricts the intake. Closing it reduces the incoming air and available heat. There is no idle bypass or governor. A closed throttle can stall the engine. |
+| **Load (mN·m)** | A brake takes energy from the shaft. Increase it to slow the engine under load or decrease it to let the engine accelerate. The setting gives the opposing torque at 3,200 rpm. Torque varies with the square of speed. |
+| **Spark**, **Advance (°)** and **Heat J** | Set ignition, timing and available heat for the next trapped charge. The solver reads all three when the intake closes. An active burn finishes under the previous settings. |
 
-## Listen
+RPM follows the work done by the gas and the brake. It fluctuates even within one revolution. At the same crank angle after eight cycles, the default 3D study finishes near 3,230 rpm at full throttle and 2,669 rpm at half throttle with the default load of 800 mN·m.
 
-In **Live**, click **Sound** beside the pressure gauge on the bottom bar. Press **Space** if paused. The speaker turns teal when enabled. Live starts at **1×** with sound off. **Spectrogram** can request the same signal while the speaker stays muted. The worker uses every crank step between screen updates to generate 48 kHz mono audio. The output buffers about 50 ms to absorb timing jitter. Slower speeds spread the pulses farther apart while preserving the short response of each pulse. Pausing or stepping stops audio. Click **Sound** again to mute.
+**Cam Lift** (0.75–3.5 mm) and **Cam Duration** (180–240 crank degrees) change the lobe profiles and valve openings. The intake opens at 0° and closes at the selected duration. The exhaust opens that many degrees before 720° and closes at 720°. Both cams turn once for every two crank revolutions. The same lift law drives the roller followers, poppets and valve curtain areas. The drive ratio is prescribed. The model omits cam contact forces, valve springs and valve float.
 
-In **Baked**, the speaker plays the full exhaust signal once at physical speed, independently of the visual playback rate. Visual playback defaults to **0.05×**.
+Changing the cams, stroke, clearance, exhaust model, initial RPM or starting angle requires a fresh solve from the initial state. Dragging a setup slider keeps the existing study running until you release it. Forge starts the new study automatically if the previous one was playing. A paused study stays paused. In the [code pane](projects.md), compatible changes preview as you type. **⌘S** saves the source. **⌘R** rebuilds it from disk.
 
-Both modes use [the signed exhaust mass transfer](../ts/src/ExhaustSound.ts) at each crank step. A filtered time derivative of mass flow estimates the pressure pulses from a compact source. **Jet noise → Estimated** adds repeatable, band-limited noise whose amplitude follows the square root of the estimated jet power. Switch it **Off** to isolate the pulse signal. It has no effect on valve flow or shaft torque.
+## Turn the crank
 
-Live uses fixed gain with a peak limit. Baked normalises once across the whole run. The model omits exhaust pipe resonances, reflections, microphone placement and the sound of moving hardware. The broadband component and listening gain are illustrative. No recording is mixed into the output.
+Choose **Front** or **Iso** in **Live**. Drag the blue flywheel or crank around the shaft. A spring and damper apply up to 10 N·m of torque. Holding the pointer brakes the shaft. Pull forward to turn it again and release to coast. A drag starts a paused simulation. Edge-on views orbit instead. Backward motion applies a brake because the integrator advances only in the forward direction.
 
-## See the sound
+The model API accepts an unwrapped crank target in degrees through `study.grabCrank(targetDeg)`. Call `study.grabCrank(null)` to release. Port flow and the simulation clock continue while held at rest. `gripWorkJ` and `detentLossJ` report hand work and energy lost in stopping at a discrete crank position.
 
-Click **Spectrogram** beside **Sound** in Live, or the waveform icon beside the speaker in Baked. Drag the heading to move the panel. Click and drag in the colour plot to read frequency, level and time.
+## Run and inspect
 
-- **Live** shows the last 4.8 seconds of generated audio. Press **Space** to start or pause. Time runs left to right with the latest analysed window at zero. Enabling the graph starts a fresh history. Changing playback speed clears it. Use **1×** when comparing against a recording.
-- **Baked** shows the whole audio clip at physical speed, including its short filter tail. The white cursor follows the motion slider. Playing the audio preview uses its own clock.
-- **20 kHz** shows the full band on a logarithmic frequency axis. **600 Hz** spreads the low harmonics across a linear axis. Brighter colours mean higher signal levels. The scale is fixed from −90 to −15 dBFS, referenced to a full-scale digital sine. These levels cannot predict acoustic loudness in a room.
-- **Spectrum** shows the latest second of audio, or the available samples for a shorter run. It reports the strongest peak from 15 Hz to 20 kHz. **Mower reference** adds the fixed orange recording trace. Both curves use their own integrated power over that band. Changing the model speed moves only the Forge trace.
-- **Compare runs…** opens the saved three-way comparison below. It stays fixed as the live engine runs.
+- **Live** starts paused. **Space** toggles playback and **→** solves one degree. Drag the ruler to inspect recent poses. The end button returns to the latest solved time. The worker integrates up to the starting crank angle, then advances on demand until paused or stalled. To recover from a stall, reopen the throttle and click restart.
+- **Try a different load.** Scrub back, change **Load** and press **Space**. The edit restores the selected crank position, shaft energy, cylinder charge, ignition state, work totals and any active 3D exhaust field. The next step uses the new brake torque. The restored engine starts with the hand grip released. **Run here** starts solving directly from the selected frame. Either action replaces the later history once accepted. **Play** alone reviews the recorded poses and sound. [Checkpoint details](runtime.md#branch-from-a-live-checkpoint)
+- **Baked** opens **Bake settings**. Set **Cycles** (1–108) and press **Bake** to calculate the recording. Press **Space** to play motion and sound together. Drag the timeline or step between saved poses with **←** and **→**. The bolt seeks the next spark and wraps around. The chart icon finds peak cylinder pressure. **Tools** exports the current pose.
+- Edit settings while replaying a recording. **Showing previous bake** means the new values are staged. **Bake again** replaces the recording after the solve succeeds. Edits during that solve are kept for the following bake. Returning to **Live** uses the edited settings and starts a fresh study.
+- Click the **speed multiplier** for presets or drag it horizontally to adjust the time scale. The actual live multiplier shows the rate achieved on this machine. At 1×, one simulated second takes one wall-clock second when the worker keeps up. The elapsed time is simulation time.
 
-The [spectrogram](../cpp/viewer/Spectrogram.hpp) uses centred Hann windows of 4,096 samples through 600 Hz and 1,024 samples above it. Both transforms use twofold zero padding. Live emits a column every 10 ms with about 43 ms of lookahead. Baked distributes 480 columns over the clip. The [line spectrum](../cpp/viewer/Spectrum.hpp) uses a Hann window and a 65,536-point FFT, with the mean removed. The viewer analyses PCM before device buffering and system volume.
+The pressure gauge colours the cylindrical charge between the piston and head by its uniform absolute pressure. The footer shows temperature, crank angle, RPM, instantaneous gas torque and piston motion. The arrows show **solid velocities** at the piston, wrist pin, crank pin, rod and valve caps. Length and colour use a logarithmic speed scale. A dot indicates motion towards you and a cross indicates motion away. The cylinder overlay does not display the exhaust grid.
 
-## Compare with a recorded engine
+## Define a bake in code
 
-![Time and frequency of the recorded mower, original engine model and revised engine model](media/engine-spectrogram.png)
+Choose **File → Code** (⌘E) and edit `bakePlan` at the top of [engine.ts](../ts/examples/engine.ts). The default 27 cycles last about a second at the default operating point. RPM changes the duration, and a stall ends the recording early. The sidebar overrides the starting settings for the current session. Saving the file changes the defaults for future runs.
 
-The source is [WWS Lawnmower.ogg](https://commons.wikimedia.org/wiki/File:WWS_Lawnmower.ogg), recorded by Leena Ahonen for Work With Sounds / Werstas on 14 June 2015, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). It captures a complete Klippo mower with a Briggs & Stratton Diamond I/C 45. The 48–51 s excerpt was mixed to mono and resampled to 48 kHz. Peaks spaced about 24 Hz apart suggest roughly 2,880 rpm if one firing occurs every two revolutions. There is no tachometer trace.
+To run a one-off experiment from TypeScript, pass overrides to `recording()`. This example closes the throttle partway at 250 ms and reopens it under greater load at 650 ms.
 
-The comparison uses three seconds of 1× Live output after one second of warm-up. To reproduce the revised operating point, set **Initial rpm** to **2,880**, **Load milli Nm** to **1,169**, **Jet noise** to **Estimated**, and keep the other defaults. The original model needed 1,232 mN·m for a similar speed. The saved spectrogram uses 4 ms hops and each clip’s total band power as its reference. That allows comparisons of spectral shape across different gains. Its dB/Hz scale differs from the live dBFS display.
+```ts
+import createEngineStudy from "./examples/engine.ts"
+
+const engine = createEngineStudy()
+const take = engine.recording({
+  cycles: 27,
+  initialRpm: 3200,
+  playbackScale: 1,
+  keyframes: [
+    { atMs: 250, throttlePct: 45 },
+    { atMs: 650, throttlePct: 100, loadMilliNm: 1000 },
+  ],
+})
+console.log(take.samples.at(-1)?.ms, take.stalled)
+```
+
+Keyframe times use simulated milliseconds from the start of the recording. Each change applies at the first crank step at or after that time and holds until another change. The API returns every crank sample and the complete base64 WAV in `take.audioWav`. The viewer uses `displayStride` to space saved poses, increasing it for long recordings to target 7,200 frames. It also keeps both endpoints, every spark and the first pressure maximum. This leaves audio and integration resolution unchanged.
+
+## Listen to the outlet
+
+The speaker starts on. **Live** and **Baked** share the mute setting. Listen at 1× for the original pitch. The worker generates 48 kHz mono audio from the intervening crank steps. The live queue buffers about 50 ms. Pausing or stepping stops sound. Seeking and resuming uses the corresponding point in the waveform. If the bar shows **Crank stopped**, press **R** in Live to restart with the current settings.
+
+Choose **Exhaust** under Inputs to compare the three paths.
+
+| Mode | Gas exchange | Audio |
+| --- | --- | --- |
+| **3D air** (default) | Bidirectional exchange with the local gas grid. Solved port pressure feeds back into the cylinder. | Pressure relative to ambient at an off-axis grid cell. |
+| **Estimated** | Orifice against a fixed 1 bar reservoir. | Filtered derivative of mass flow plus repeatable broadband noise scaled by jet power. |
+| **Pulse** | Same fixed reservoir. | Filtered derivative of mass flow alone. |
+
+The [3D exhaust](../cpp/include/cad/exhaust.hpp) uses the [finite-volume compressible Euler solver](../cpp/include/cad/air_solver.hpp) on the CPU. The 9 × 9 × 8 grid uses 2.5 mm cells, a centred port and stem, a 5 mm head and open exterior boundaries. Symmetry reduces duplicate cell updates for this fixed geometry. The full grid remains available for numerical checks. The valve opening controls mass, enthalpy and momentum transfer. Acoustic substeps obey the grid stability limit even when the display advances multiple crank degrees.
+
+The probe is 5 mm off axis and 6.25 mm beyond the head. Forge samples it at least 96,000 times per simulated second while the field is active. The [audio converter](../ts/src/ExhaustSound.ts) integrates the pressure over each output sample, removes slow drift with a 12 Hz high-pass filter and applies fixed listening gain and a peak limit. Live and Baked share this conversion. Muting keeps the gas solver running. No recording or generated noise is mixed into the 3D signal.
+
+This is a **near-field pressure trace**. It includes local flow pressure. The coarse symmetric grid cannot resolve turbulent mixing noise, arbitrary obstructions, a muffler or propagation to a distant listener. Digital levels have no calibrated relationship to acoustic loudness.
+
+## Choose a listener
+
+Use the microphone beside the speaker in the engine or burst-disk study. **Camera** mixes the exterior source with [housing vibration](motion.md#how-housing-sound-is-calculated) and adjusts the level with viewing distance. **Original monitor** isolates the original source. **Chamber mic** follows the centre of the gas volume and uses changes in its uniform simulated pressure. Switch listeners during a live run, while reviewing history or in Baked. The spectrum uses the selected signal before camera attenuation. The camera uses a distance estimate for the existing exterior signal, with no additional propagation solve.
+
+## Navigate the graphs
+
+Click the waveform icon to inspect the signal even while muted. Open **ⓘ** independently to compare the graph with **Inputs** or **State**. Choose the thermometer for the chamber gas temperature in kelvin. Drag the heading to move the panel. Hover inside the graph for values.
+
+| Gesture | Effect |
+| --- | --- |
+| Scroll or pinch in either graph | Zoom frequency around the pointer |
+| Option-scroll over the spectrogram or scroll on its time labels | Zoom the time axis |
+| Drag in a plot | Pan the zoomed axes |
+| Click the spectrogram in Baked or paused/replaying Live history | Seek motion and sound to that time while keeping the current play or pause state |
+| Double-click the plot or choose **Reset view** | Restore the whole range |
+
+While solving, **Live** displays the latest 4.8 seconds of audio. Zero marks the latest analysed window. Pausing or scrubbing back shows the retained audio against simulated time. The cursor follows playback. Forge keeps generating audio when muted, so you can rewind, unmute and listen. Replay at the original speed to hear the recorded pitch. **Baked** analyses the original 48 kHz waveform even in slow motion. **Spectrum** uses up to 4,096 samples (85.3 ms) around the playhead in recordings and the latest second during live solving. It reports the strongest peak over 15 Hz–20 kHz. **Mower reference** adds the fixed recording trace. **Compare runs…** opens the saved comparison below.
+
+The [spectrogram](../cpp/viewer/Spectrogram.hpp) uses centred Hann windows of 4,096 samples for lower frequencies and 1,024 for higher frequencies with twofold zero padding. Live emits a column every 10 ms with about 43 ms lookahead. Baked distributes 480 columns over the clip. Colour spans −90 to −15 dBFS with a full-scale sine as reference. The [spectrum](../cpp/viewer/Spectrum.hpp) removes the mean and uses a Hann window and a 65,536-point FFT. The viewer analyses PCM before device buffering and system volume.
+
+## Compare with a recording
+
+![Three seconds of the mower, estimated exhaust and 3D probe on identical frequency and time axes](media/engine-spectrogram.png)
+
+The source is [WWS Lawnmower.ogg](https://commons.wikimedia.org/wiki/File:WWS_Lawnmower.ogg), recorded by Leena Ahonen for Work With Sounds / Werstas on 14 June 2015, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). It captures a complete Klippo mower with a Briggs & Stratton Diamond I/C 45. The 48–51 s excerpt was mixed to mono and resampled to 48 kHz. A 24 Hz spacing suggests about 2,880 rpm assuming one firing every two revolutions. There is no tachometer trace.
+
+For both Forge clips, start at 2,880 rpm with the default cam, spark and full throttle. Run Live at 1×, discard the first second and retain the next three seconds. We adjusted the brake to compare at the same average speed because solving the port changes pumping work.
+
+| Signal | Load at 3,200 rpm | Mean rpm | Strongest peak | Median power frequency | Power below 250 Hz |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Whole mower | Unknown | ~2,880 | 120 Hz | 192 Hz | 62.7% |
+| Estimated | 1,169 mN·m | 2,878 | 192 Hz | 193 Hz | 66.7% |
+| 3D air | 1,017 mN·m | 2,878 | 24 Hz | 48 Hz | 97.2% |
 
 ![Average power spectra and median frequencies](media/engine-spectrum.png)
 
-| Signal | Strongest peak | Median power frequency | Power below 250 Hz |
-| --- | ---: | ---: | ---: |
-| Whole mower | 120 Hz | 192 Hz | 62.7% |
-| Original exhaust | 360 Hz | 504 Hz | 13.8% |
-| Revised exhaust | 192 Hz | 193 Hz | 66.7% |
+The 3D signal emphasises the firing frequency and lacks much of the mower’s higher-frequency energy. The estimated signal is closer on these aggregate measures. The mower recording includes the blade, housing and surroundings. It cannot validate the individual outlet pressure or the cylinder model.
 
-The table uses Welch averages over one-second Hann windows with 75% overlap and 1 Hz bins, normalised over 15 Hz–20 kHz. Median power frequency divides that band’s energy in half. The revised exhaust has much more low-frequency energy. Its strongest peak still differs, and its high frequencies die away between pulses while the mower has sustained noise. The recording includes the blade, housing and surroundings. It cannot validate the calculated cylinder pressure or establish a correct exhaust timbre. The [reference script](../reference/mower_spectrum.py) regenerates the in-app overlay using the viewer’s FFT size.
-
-## Try a change
-
-- **Crank angle deg** sets the starting angle. The default 405° shows the crank during expansion. The angle continues increasing through successive revolutions.
-- **Spark** gates the prescribed heat input. **Advance deg** sets ignition before compression top dead centre. **Heat J** controls energy per firing. Even with zero shaft load, motoring the valves costs pumping work.
-- **Load milli Nm** sets an opposing shaft load in mN·m at 3,200 rpm. It varies with the square of angular speed. The default 800 mN·m absorbs energy from the shaft. Zero removes this load and lets the speed keep rising under power. A stalled live run stops at the last resolvable crank degree. The model cannot reverse or restart itself.
-- **Initial rpm** sets speed at intake top dead centre. **Bore**, **stroke** and **clearance** set cylinder diameter, travel and nominal top gap in millimetres.
-
-The default eight-cycle recording runs for about 281 ms of simulated time and finishes near 3,455 rpm. The first full cycle takes about 37.03 ms. To open the engine directly on macOS, run `open -n Forge.app --args "$PWD/ts/examples" engine.ts` from the repository root.
+The saved spectrogram uses an 8,192-sample Hann window, 16,384-point FFT and 4 ms hop. It averages power density over 480 logarithmic display bands. The table uses Welch averages over one-second Hann windows with 75% overlap and 1 Hz bins. Each clip uses its own integrated power from 15 Hz to 20 kHz as reference. The saved dB/Hz scale therefore differs from the live dBFS display. The [reference script](../reference/mower_spectrum.py) regenerates the viewer overlay.
 
 ## What drives the motion
 
-[Engine geometry](../ts/examples/engine.ts) supplies the piston, wrist pin and rod masses, flywheel dimensions and rotating mounts. [EngineCycle](../ts/src/EngineCycle.ts) solves an idealised single-cylinder air cycle at one-degree intervals. Exact slider-crank geometry determines chamber volume, piston travel and rod angle. Piston velocity is positive downwards. The status bar shows instantaneous gas torque, computed as the pressure difference across the piston times the volume derivative with respect to crank angle in radians.
+[EngineCycle](../ts/src/EngineCycle.ts) integrates uniform ideal gas and the slider crank in one-degree steps. The [geometry](../ts/examples/engine.ts) supplies the piston, wrist pin and rod masses, flywheel dimensions and rotating mounts. Exact linkage kinematics set piston descent, volume and the rod angle. Positive piston velocity points downwards. Net gas work against atmospheric back pressure and the shaft load changes kinetic energy. The rod is a uniform slender rod. Bearings, small journals and crank web inertia are omitted.
 
-The intake and exhaust connect to 1 bar absolute reservoirs. Incoming air is at 298.15 K. The gas uses a constant heat-capacity ratio of 1.4. Each step splits the volume change into two adiabatic intervals. Between them, the solver applies either prescribed heat release over 46° or valve mass and enthalpy exchange.
+Each step splits volume change into two adiabatic intervals with heat release or gas exchange at the midpoint. The intake reservoir is at 1 bar absolute and 298.15 K. The gas has a fixed heat-capacity ratio of 1.4. The smaller of the valve curtain area and free port area around the stem limits flow, with an assumed discharge coefficient of 0.7. The intake also sees the projected butterfly opening. Flow follows the pressure gradient and [chokes at the sonic condition](https://www1.grc.nasa.gov/beginners-guide-to-aeronautics/mass-flow-rate-equations/). Residual gas carries into the next stroke.
 
-The displayed valve lift drives the flow area. The smaller of the curtain opening and the port area around the stem limits flow. The assumed discharge coefficient is 0.7. The flow direction follows the pressure difference, with [compressible mass flow](https://www1.grc.nasa.gov/beginners-guide-to-aeronautics/mass-flow-rate-equations/) limited by the sonic condition. The exhaust remains seated at 540° and opens progressively. Residual gas carries into the next intake. This removes the abrupt pressure reset that produced the original click.
-
-Net gas work after atmospheric back pressure and shaft load changes the kinetic energy of the flywheel, piston and rod. Rod inertia assumes a uniform slender rod. The model omits bearing friction, the small rotating journals and crank web inertia. Poppet lift follows a prescribed timing curve. The nominal clearance volume ignores small intrusions and recesses. The CAD section is open for inspection while the cycle uses a complete cylinder. The calculation has no combustion chemistry, spatial flow, contact solve or stress analysis.
+**Spark** enables a prescribed 46° heat release starting at **Advance** degrees before compression top dead centre. **Heat J** sets the maximum energy per firing. The illustrative fuel schedule also caps heat at 1.2 J per mg of fresh air retained at intake closing. The model has no combustion chemistry or stress prediction. The CAD cutaway is for inspection and the cycle uses a complete cylinder.
 
 ## Inspect the data
 
-From `ts/`, after building the native addon, use Node.js to inspect the cycle and run the checks.
+From `ts/`, after building the native addon, use Node.js to inspect one complete cycle.
 
 ```sh
 node --input-type=module - <<'JS'
-import createEngineStudy from "./examples/engine.ts"
-const engine = createEngineStudy()
-engine.set({ crankAngleDeg: 0, heatJ: 24 })
+import create from "./examples/engine.ts"
+const engine = create()
+engine.set({ crankAngleDeg: 0, throttlePct: 70, camDurationDeg: 200 })
 const cycle = engine.cycle()
 console.table(cycle.filter(s => s.angleDeg % 90 === 0),
-  ["angleDeg", "ms", "pressureBar", "temperatureK", "rpm", "torqueNm", "shaftWorkJ"])
+  ["angleDeg", "ms", "pressureBar", "outletPa", "rpm", "torqueNm", "shaftWorkJ"])
 JS
-node --test tests/engine_cycle.test.ts
+node --test tests/engine_cycle.test.ts tests/exhaust.test.ts
 ```
 
-`cycle()` requests one complete cycle and throws if it stalls. `live()` supplies a stateful iterator in Live mode. `recording()` returns the selected cycle count of time-stamped rigid transforms relative to the initial design. The tests check pin closure, adiabatic compression, gas and shaft energy, mesh agreement at independently rebuilt angles, and the geometry passed to export plugins.
+`cycle()` throws if the engine stalls. `live()` supplies a stateful iterator in Live mode. `recording()` returns samples with rigid transforms relative to the starting design. In 3D air, `outletPa` is absolute port pressure. Each active `probePa` array spans the previous `intervalMs` with evenly spaced gauge pressures, including both endpoints. Only audio conversion consumes the raw arrays in the viewer.

@@ -56,19 +56,17 @@ function evaluate<C extends Controls, M extends Model, S extends Studies<M, C>>(
 
   function run() {
     if (!config.physics) throw new Error(MISSING_PHYSICS)
-    return motion ??= simulate(scene, model, ir.jointIds, config.physics)
+    return motion ??= simulate(scene, model, ir.jointIds, config.physics, undefined, () => settings)
   }
-  function frames() {
+  function frames(readSettings: () => Infer<C>) {
     if (!config.physics) throw new Error(MISSING_PHYSICS)
     // Each stream owns its native state so traces, dependent stress queries
     // and other iterators cannot advance or rewind it.
-    const live = new native.Scene(ir.bytes)
-    live.resolve()
-    return motionFrames(live, model, ir.jointIds, config.physics)
+    return motionFrames(() => new native.Scene(ir.bytes), model, ir.jointIds, config.physics, readSettings)
   }
   function trace(maxSamples?: number) {
     if (!config.physics) throw new Error(MISSING_PHYSICS)
-    const result = sampleMotion(scene, model, ir.jointIds, config.physics, maxSamples)
+    const result = sampleMotion(scene, model, ir.jointIds, config.physics, maxSamples, () => settings)
     // Keep the small summary for downstream studies. The caller owns samples.
     if (!motion) {
       const { samples, ...summary } = result
@@ -202,7 +200,7 @@ export function createEngine<C extends Controls, M extends Model, S extends Stud
     mesh: () => active().mesh(),
     physics: {
       run: async () => active().run(),
-      frames: () => active().frames(),
+      frames: () => active().frames(() => current),
       trace: async (maxSamples?: number) => active().trace(maxSamples),
     },
     stress: solvers,

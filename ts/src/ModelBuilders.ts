@@ -1,9 +1,11 @@
 import { Axis, u, type Damping, type Density, type Length, type Millimeters, type Scalar,
   type Pascals, type Radians, type RotaryDamping, type Seconds, type Stiffness, type Vec3 } from "./Units.ts"
 import { physics, stress, optimize } from "./Studies.ts"
+import { housing, validatedHousing, type Housing } from "./Housing.ts"
 
 export * from "./Units.ts"
 export * from "./Studies.ts"
+export type { Housing } from "./Housing.ts"
 
 const FNV_OFFSET = 14695981039346656037n
 const FNV_PRIME = 1099511628211n
@@ -260,6 +262,8 @@ export const Mate = Object.freeze({
 
 export interface Spring { readonly rate: Stiffness; readonly freeLength: Length }
 export interface Chamber {
+  /** Optional wall and end plate for the pressure-driven exterior audio. */
+  readonly housing?: Housing
   /** Centre of the end cap on the gas side at zero travel, in design world mm. */
   readonly base?: XYZ
   /** Direction of the cutaway in design world coordinates, perpendicular to the slide. */
@@ -292,6 +296,7 @@ function chamber(c: Chamber) {
       temperature<=0 || heatJ<0 || heatDuration<0 || (heatJ>0 && !heatDuration))
     throw new RangeError(INVALID_GAS)
   return Object.freeze({...c, base:Object.freeze([...base] as const),
+    ...(c.housing!==undefined && {housing:validatedHousing(c.housing)}),
     ...(sliceNormal !== undefined && {sliceNormal:unitDirection(sliceNormal, INVALID_NORMAL)})})
 }
 function placeChamber(c: Chamber, axis: Vec3) {
@@ -500,7 +505,7 @@ export class Assembly<P extends Parts, J extends JointMap = {}> {
 
 export const b = Object.freeze({
   inputs: <C extends Controls>(schema: C): Readonly<C> => Object.freeze({ ...schema }),
-  mm, bar, count, choice, material, coil, flexure, chamber, joint, physics, stress, optimize,
+  mm, bar, count, choice, material, coil, flexure, chamber, housing, joint, physics, stress, optimize,
   rect(width: Millimeters, height: Millimeters) {
     positive(width, height)
     return new Shape2D(RECT, [width, height])

@@ -4,7 +4,7 @@
 
 Forge runs the same TypeScript models and C++20 solvers in the Metal viewer and the headless API. Change a dimension and the next study recalculates geometry, mass, guided motion and linear static stress. The same part names and coordinates carry through to manufacturing exports.
 
-[Launch](#run-the-example) · [Agent API](ts/AGENTS_API.md) · [TypeScript](ts/README.md) · [Builder reference](DSL.md) · [C++](cpp/README.md) · [Benchmarks](cpp/BENCHMARKS.md)
+[Launch](#run-the-example) · [Agent API](ts/AGENTS_API.md) · [TypeScript](ts/README.md) · [Builder reference](DSL.md) · [Runtime and state](docs/runtime.md) · [C++](cpp/README.md) · [Benchmarks](cpp/BENCHMARKS.md)
 
 ![An 80 by 50 mm aluminium frame with four mounting holes, alongside the stop specimen's mass before and after optimization](docs/media/enclosure.svg)
 
@@ -42,25 +42,32 @@ Try setting `leverLift` to **6 mm** and dragging again. The pin passes over the 
 
 **Wire stress** toggles the estimated von Mises stress colours. **Spring Model** switches between a 3D beam calculation and a close-coiled formula. At 10 mm of compression the default beam model predicts 2.29 N and about 353 MPa. Change the wire diameter and repeat at the same travel to see what changed.
 
-Studies open in **Live**. Press **Space** to run or pause motion. Choose **Baked** to calculate a timeline you can scrub. For interactive mechanisms, choose **Capture**, move the parts, then **Finish** to [replay your own inputs](docs/motion.md#run-live-or-replay-a-capture).
+Press **⌘K** to [search commands and files](docs/projects.md#command-palette). Use **⌘E** to edit the current model in code.
+
+For a working starting point, open **File → Playback template**. The [spring cart](ts/templates/playback.ts) shows how to provide a live solver, a finite bake, restorable state and labelled readings. [Forge supplies the player](docs/runtime.md#who-owns-playback).
+
+Studies open in **Live**. Press **Space** to run or pause. Open **ⓘ** to see how changes in **Inputs** line up with the solved **State** over time.
+
+To [try another input from the same starting state](docs/runtime.md#branch-from-a-live-checkpoint), scrub back in the engine, burst disk or sliding cover. Change a live input while paused, then press **Space**. **Run here** starts solving immediately from that frame with its original inputs. Both actions replace the later frames. **Play** alone reviews them.
+
+Choose **Baked** to scrub a recording. In the engine, choose the cycle count and click **Bake**. For interactive mechanisms, choose **Capture**, move the parts, then **Finish** to [replay your own inputs](docs/motion.md#run-live-or-replay-a-capture).
 
 | File menu | What to try |
 | --- | --- |
 | [Flexure](ts/examples/flexure.ts) | Press **2** and pull the orange tip. Turn on **Bend stress** to find the most loaded section. |
-| [Air piston](ts/examples/pneumatic.ts) | Choose **3D** or **Slice** under **Pressure** and press **R** to watch a sealed charge expand against a steel coil. Compare 1 and 2.5 bar absolute. |
+| [Air piston](ts/examples/pneumatic.ts) | Choose **3D** or **Slice** under **Pressure** and press **R** to watch a sealed charge expand against a steel coil. Compare 1 and 2.5 bar absolute. At 1 bar, try a 4 J heat pulse over 20 ms. |
 | [Quick exhaust valve](ts/examples/qev.ts) | **S** feeds the pilot. **V** vents it. [Slide the orange plate](docs/motion.md#vent-the-valve) across the outlet to trap air. Pull it clear to lift the loose sheet, or [fit an open or closed chamber](docs/exhaust.md) to compare back pressure. |
-| [Four-stroke engine](docs/engine.md) | Click **Spectrogram** and press **Space** to see the exhaust pulses. Turn on **Sound** to listen, or open **Compare runs…** to see [three spectrograms](docs/media/engine-spectrogram.png) at similar speeds. Choose **Baked** to scrub through a cycle. |
+| [Four-stroke engine](docs/engine.md) | Drag the flywheel or adjust **Bore**, **Throttle** or **Load** while running. [Script a bake](docs/engine.md#define-a-bake-in-code), press **Space** to hear it and click the spectrogram to seek. Use **Compare runs…** to [compare with a recording](docs/media/engine-spectrogram.png). |
 | [Loaded arm](docs/loaded-arm.md) | Drag **Load** in **Live** to solve the aluminium arm at that force. Inspect a stress section or compare eleven load levels in **Baked**. |
 | [Burst disk](docs/burst-disk.md) | Watch the 0.5 mm aluminium cover deform, split and release from its rim. Run past 1.6 ms in **Live** or scrub the first 1.6 ms in **Baked**. |
 | [Enclosure](docs/motion.md#guided-slide) | Step the sliding cover forward in **Live**. Choose **Baked** and use the chart button to find the peak stop reaction. |
-| [Power stroke (heat input)](ts/examples/power-stroke.ts) | Keep the initial pressure at ambient. Compare zero heat with the 4 J pulse. The chamber uses prescribed heat release. |
 | [Reactive wave benchmark](docs/motion.md#reactive-wave-benchmark) | Press **→** to solve one pressure and reaction profile in **Live**. Choose **Baked** to compare profiles across the run. |
 
 The [motion guide](docs/motion.md) explains the assumptions. The coil model estimates elastic stresses. The valve couples uniform chambers to a local 3D air grid. Solid geometry redirects the flow, and pressure at the nozzle changes how quickly the cylinder empties. The four-stroke and burst disk studies use prescribed heat. Sheet failure is an uncalibrated approximation. The dimensionless wave study runs independently of the CAD assembly.
 
 On supported Macs, **Metal · QEV** means the GPU advances the chambers, slides and free-air grid together. Jolt resolves contact on the CPU between batches. Hover over the badge for step counts and live speed. See [which processor runs each calculation](docs/motion.md#where-forge-runs-the-physics) and the [300 bar benchmark](cpp/BENCHMARKS.md#3d-air-at-300-bar).
 
-Choose **Code** (⌘E) to edit the open model. **Save As…** (⇧⌘S) creates a new `.ts` file in the same folder so relative imports work. **Save & Reload** (⌘S) writes your changes and runs the model. If you prefer an external editor, save there and press ⌘R in Forge. Open only trusted files with ⌘O. Models run with Node permissions.
+**⌘E** opens a resizable code pane beside the model. [Compatible edits preview in memory](docs/projects.md) while the simulation continues. **⌘S** saves the file. Use **⌘R** to rebuild from disk when changing the solver or the structure of a running mechanism. Models execute with Node permissions, so open only trusted projects.
 
 - Drag the background to orbit, Shift-drag to pan and scroll to zoom. Use **F** to frame a selection, **⌘0** to fit visible parts and **1–4** for preset views.
 - Choose **File → Enclosure** for the sliding cover study. Expand **cover** in the tree to inspect the plate and handle. Change a dimension with its slider or enter a value in mm.

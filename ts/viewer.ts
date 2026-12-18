@@ -1,19 +1,29 @@
 // Persistent model worker for the native viewport. One request per line,
 // so dimensions can change without reloading the module or starting Node again.
 import { createInterface } from "node:readline"
-import { pathToFileURL } from "node:url"
+import { fileURLToPath, pathToFileURL } from "node:url"
+import { isDeepStrictEqual as equal } from "node:util"
+import { importPreview } from "./src/SourcePreview.ts"
+import { LiveHistory } from "./src/LiveHistory.ts"
+import { validatedHousing } from "./src/Housing.ts"
+import type { MotionFrames } from "./src/Simulation.ts"
 import { coilMesh, direction } from "./src/CoilMesh.ts"
 import { registry, type Plugin } from "./src/Plugins.ts"
 import { builtins } from "./plugins/index.ts"
 import type { Body, Controls, JointMap, Mechanism, RigidPose, MeshPart, MotionSample, Node3D, Parts, SampledTrace, Trace } from "./src/index.ts"
 
-import { maximumSpeed, runMode, runModes, type FieldMesh, type Study, type StudySample, type LiveStudy } from "./src/Recording.ts"
-export type { Study } from "./src/Recording.ts"
+import { StudyKind, maximumSpeed, runMode, runModes, type FieldMesh, type Study, type StudySample,
+  type StudyReadout, type LiveStudy } from "./src/StudyPlayback.ts"
+export type { Study } from "./src/StudyPlayback.ts"
 const BAD_FIELD="Stress values must match the mesh vertices"
 const BAD_LIVE="Advance an active live study by a finite, nonnegative duration"
+const BAD_CRANK="Drag a live crank with a finite target angle"
+const BAD_RESUME="Choose a live checkpoint and change only inputs supported during the run."
+const REBUILD="Incompatible with the current run. Save and press ⌘R to rebuild."
 const BAD_MODE="Select Live or Baked for the slide"
 const RUN_MODE="runMode"
 const MAX_DISPLAY_MS=1000/30
+const MAX_DISPLAY_FRAMES=7200
 const MISSING_MODEL = "Export a default function returning createEngine(...)"
 const MISSING_SLIDE = "Cannot locate the slide in the resolved assembly"
 const BAD_PARAMETERS = "Expected an object of dimensions in millimetres"
@@ -30,12 +40,22 @@ const NEWLINE = "\n"
 const TO_MM = 1_000
 const TO_G = 1_000
 const TO_MS = 1_000
+const GAS_COMPONENTS=4
 const MODEL_ARGUMENT = 2
 const XYZ = 3
 const DEFAULT_MODEL = new URL("./examples/enclosure.ts", import.meta.url)
 
 type Dimensions = Readonly<Record<string, number>>
 interface ModelEngine {
+  readonly studyKind?:StudyKind
+  readonly readouts?:readonly StudyReadout[]
+  readonly liveControls?:readonly string[]
+  readonly liveGeometryControls?:readonly string[]
+  readonly crankHandle?:{readonly bodies:readonly string[], readonly axis:readonly number[], readonly center:readonly number[]}
+  grabCrank?(targetDeg:number|null):void
+  specification?():unknown
+  readonly bakeControls?:readonly string[]
+  readonly pinnedControls?:readonly string[]
   readonly materialLabel?:string
   live?(): LiveStudy | undefined | Promise<LiveStudy | undefined>
   recording?(): Study | Promise<Study>
@@ -44,12 +64,14 @@ interface ModelEngine {
   readonly joints: JointMap
   readonly hasPhysics: boolean
   readonly mechanism?: Mechanism
-  readonly physics: { run(): Promise<Trace>; trace(): Promise<SampledTrace>; frames(): Iterable<MotionSample> }
+  readonly physics: { run(): Promise<Trace>; trace(): Promise<SampledTrace>; frames(): Iterable<MotionSample> & Partial<Pick<MotionFrames,"checkpoint">> }
   resolve(): { parts: Parts; bodies: Readonly<Record<string, Body>>; mass: number }
   set(values: Dimensions): void
   mesh(): MeshPart[]
 }
 type Request = {
+  resumeFrom?:number
+  crankDeg?:number|null
   advanceMs?:number; audioRate?:number; autoStudy?: boolean; values?: Dimensions; solved?: boolean; reset?: boolean; timeline?: boolean
   tool?: string; part?: number; sample?: number
   pose?: readonly RigidPose[]
@@ -91,6 +113,15 @@ function packed(array: Float32Array) {
   return Buffer.from(array.buffer, array.byteOffset, array.byteLength).toString(ENCODING)
 }
 
+// Keep solver times and absolute pressures together. This trace precedes
+// display decimation and lets the viewer switch mics without another solve.
+function pressurePoint({ms,gas}:StudySample) {
+  if (gas?.length!==GAS_COMPONENTS) return []
+  const pa=gas[GAS_COMPONENTS-1]
+  if (!Number.isFinite(pa) || pa<0) throw new Error(BAD_RECORDING)
+  return [ms,pa]
+}
+
 function packPart({ path, color, mass, triangles, edges, stressRatios }: FieldMesh, geometry: boolean) {
   if (stressRatios && (stressRatios.length*XYZ!==triangles.length || !stressRatios.every(Number.isFinite)))
     throw new RangeError(BAD_FIELD)
@@ -105,24 +136,59 @@ function replacementIndex(parts: MeshPart[], replacement: MeshPart) {
   return index
 }
 
-function packStudy(study: Study, parts: MeshPart[], geometry: boolean) {
+// Keep the same array for playback and pose export. Only studies opting into
+// display sampling are reduced. The waveform and dense recording API stay intact.
+function displayStudy(study: Study): Study {
+  const {samples,displayStride}=study
+  if (displayStride===undefined) return study
+  if (!Number.isSafeInteger(displayStride) || displayStride<1) throw new Error(BAD_RECORDING)
+  const stride=Math.max(displayStride, Math.ceil(samples.length/MAX_DISPLAY_FRAMES))
+  if (stride===1 || !samples.length) return study
+  const peak=samples.reduce((best,sample)=>
+    (sample.pressureBar ?? 0)>(best.pressureBar ?? 0) ? sample : best)
+  return {...study, samples:samples.filter((s,i)=>
+    i%stride===0 || i===samples.length-1 || s.spark || s===peak ||
+    (s.inputs && !equal(s.inputs,samples[i-1]?.inputs)))}
+}
+
+function packStudy(study: Study, parts: MeshPart[], geometry: boolean, model:ModelEngine) {
+  const {studyKind:kind=StudyKind.Dynamic,readouts}=model
   const { bodies, playbackScale = 1 } = study
   if (!study.samples.length || !Number.isFinite(playbackScale) || playbackScale<=0) throw new Error(BAD_RECORDING)
   if (bodies && (new Set(bodies).size!==bodies.length ||
       parts.some(part => !bodies.includes(part.path[0])))) throw new Error(BAD_POSE)
   const samples = study.samples.map((frame,i) => {
     if (i===0 ? frame.ms!==0 : frame.ms<=study.samples[i-1].ms) throw new Error(BAD_RECORDING)
-    return packFrame(frame,bodies,parts,geometry)
+    return packFrame(frame,bodies,parts,geometry,readouts)
   })
-  const {live,stalled,pressureScale,speedScale,audioWav,audioHz}=study
-  return {samples,bodies,playbackScale,live,stalled,pressureScale,speedScale,names:study.slide?.names ?? [],
+  const {live,stalled,pressureScale,speedScale,audioWav,audioHz,audioScale,audioLabel}=study
+  if (audioScale!==undefined && !(Number.isFinite(audioScale) && audioScale>0)) throw new Error(BAD_RECORDING)
+  return {kind,samples,bodies,playbackScale,live:!!live,stalled,pressureScale,speedScale,names:study.slide?.names ?? [],
+    ...(readouts?.length && {readouts}),
+    ...(study.housing!==undefined && {housing:validatedHousing(study.housing)}),
     ...(study.slide && {axis:study.slide.axis}),
     ...(live && audioHz && {audioHz}),
-    ...(geometry && audioWav && {audioWav})}
+    ...(audioLabel && {audioLabel}),
+    ...(geometry && audioWav && {audioWav,audioScale})}
 }
 
-function packFrame({replacement,physical,...sample}:StudySample,bodies:Study["bodies"],parts:MeshPart[],geometry:boolean) {
-  if (!Number.isFinite(sample.ms) || !Number.isFinite(sample.loadN ?? sample.pressureBar ?? sample.peakN)) throw new Error(BAD_RECORDING)
+function validateMetrics(sample:StudySample,readouts:readonly StudyReadout[]=[]) {
+  const primary=sample.loadN ?? sample.pressureBar ?? sample.peakN
+  let measured=primary!==undefined
+  if (sample.phaseLabel!==undefined && typeof sample.phaseLabel!=="string") throw new Error(BAD_RECORDING)
+  if (!Number.isFinite(sample.ms) || (measured && !Number.isFinite(primary))) throw new Error(BAD_RECORDING)
+  for (const {field,scale=1} of readouts) {
+    const value=sample[field]
+    if (value===undefined) continue
+    if (!Number.isFinite(value) || !Number.isFinite(value*scale)) throw new Error(BAD_RECORDING)
+    measured=true
+  }
+  if (!measured) throw new Error(BAD_RECORDING)
+}
+
+function packFrame({probePa,replacement,physical,...sample}:StudySample,bodies:Study["bodies"],parts:MeshPart[],
+                   geometry:boolean,readouts?:readonly StudyReadout[]) {
+  validateMetrics(sample,readouts)
   if (bodies || sample.poses) validatePose(bodies ?? [],sample.poses ?? [])
   if (replacement) replacementIndex(parts,replacement)
   return {...sample, mm:sample.mm ?? (sample.maxZ ?? sample.centerZ ?? 0)*TO_MM,
@@ -130,37 +196,56 @@ function packFrame({replacement,physical,...sample}:StudySample,bodies:Study["bo
     ...(replacement && {replacement:packPart(replacement,geometry)})}
 }
 
-function beginLive({frames,audio,maxAdvanceMs=MAX_DISPLAY_MS,...options}:LiveStudy,parts:MeshPart[]) {
+function beginLive(live:LiveStudy,parts:MeshPart[],initialMs=0,initialTarget=initialMs) {
+  const {frames,audio,checkpoint,maxAdvanceMs=MAX_DISPLAY_MS,...options}=live
   if (!(maxAdvanceMs>0 && Number.isFinite(maxAdvanceMs))) throw new RangeError(BAD_LIVE)
   const first=frames.next()
-  if (first.done || first.value.ms!==0) throw new Error(BAD_RECORDING)
+  if (first.done || first.value.ms!==initialMs) throw new Error(BAD_RECORDING)
   const samples=[first.value]
   const study={...options,samples,live:true,audioHz:audio?.hz}
-  let targetMs=0,done=false
-  function advance(ms:number,audioRate=0) {
+  let targetMs=initialTarget,done=false
+  function advance(ms:number,audioRate=0,readouts?:readonly StudyReadout[]) {
     if (!(ms>=0 && Number.isFinite(ms) && audioRate>=0 && Number.isFinite(audioRate))) throw new RangeError(BAD_LIVE)
     // Bound work for costly deformable solves. Retain fractional steps,
     // never skip physics or invent time when the worker falls behind.
     const duration=Math.min(ms,maxAdvanceMs)
-    const block=ms && audioRate && !done ? audio?.begin(targetMs,duration,audioRate) : undefined
+    // A capped solve still occupies the entire wall-clock request. Spread
+    // the solved interval over that time so the device receives a full block.
+    const rate=ms>duration ? audioRate*(duration/ms) : audioRate
+    const block=ms && audioRate && !done ? audio?.begin(targetMs,duration,rate) : undefined
+    const chamberTrace=block && samples[0].gas ? pressurePoint(samples[0]) : undefined
     if (!block) audio?.reset()
     // The last solver step can lie just beyond the previous time target.
     // At slow speeds it can span several display frames. Emit it only once.
     const start=targetMs
     targetMs+=duration
     if (block && samples[0].ms>start && samples[0].ms<=targetMs) block.push(samples[0])
+    const started=performance.now()
+    let steps=0
     while (!done && (!ms || samples[0].ms<targetMs)) {
       const next=frames.next()
       if (next.done) {done=true; break}
       if (!(Number.isFinite(next.value.ms) && next.value.ms>samples[0].ms)) throw new RangeError(BAD_RECORDING)
       samples[0]=next.value
+      chamberTrace?.push(...pressurePoint(next.value))
+      ++steps
       if (block && samples[0].ms<=targetMs) block.push(samples[0])
       if (!ms) {targetMs=samples[0].ms; break}
     }
-    const sample=packFrame(samples[0],study.bodies,parts,true)
-    return {sample:{...sample,...(block && {audioPCM:packed(block.finish())})},done}
+    const solveMs=performance.now()-started
+    // Pressure traces span a crank interval, including the fraction that
+    // belongs to this block when the next crank point lies past its end.
+    if (samples[0].ms>targetMs) block?.cover?.(samples[0])
+    const sample=packFrame(samples[0],study.bodies,parts,true,readouts)
+    // PCM covers the requested interval even when several audio blocks share
+    // one solver pose. Store the actual bounded interval for timed replay.
+    const sound=block && {audioPCM:packed(block.finish()),audioStartMs:start,audioEndMs:targetMs,chamberTrace}
+    return {sample:{...sample,...sound},done,steps,solveMs}
   }
-  return {study,advance}
+  // A display request may end between solver steps. Save both clocks so
+  // repeating the same input intervals produces the same subsequent samples.
+  const save=checkpoint && (()=>({state:checkpoint.call(live),ms:samples[0].ms,targetMs}))
+  return {study,advance,save}
 }
 
 function slideGuide(engine: ModelEngine) {
@@ -190,10 +275,18 @@ function slideSample(s: MotionSample) {
 }
 
 function liveSlide(engine: ModelEngine): LiveStudy {
-  function* samples() {
-    for (const state of engine.physics.frames()) yield slideSample(state)
+  const slide=slideGuide(engine)
+  function adapt(source:ReturnType<ModelEngine["physics"]["frames"]>):LiveStudy {
+    function* samples() {
+      for (const state of source) yield slideSample(state)
+    }
+    const checkpoint=source.checkpoint && (()=>{
+      const saved=source.checkpoint!()
+      return {bytes:saved.bytes,restore:()=>adapt(saved.restore())}
+    })
+    return {slide,frames:samples(),checkpoint}
   }
-  return { slide: slideGuide(engine), frames: samples() }
+  return adapt(engine.physics.frames())
 }
 
 async function solution(engine: ModelEngine, timeline = false) {
@@ -203,24 +296,163 @@ async function solution(engine: ModelEngine, timeline = false) {
   const mm = state.position * TO_MM
   const offset = axis.map(v => v * mm)
   const samples = recording?.samples.map(slideSample)
-  return { names, axis, offset, mm, ms: state.duration * TO_MS, peakN: state.peakReactionForce, samples }
+  return { kind:StudyKind.Dynamic,names, axis, offset, mm, ms: state.duration * TO_MS, peakN: state.peakReactionForce, samples }
 }
 
 export function session(engine: ModelEngine, plugins: readonly Plugin[] = []) {
-  const defaults = engine.settings
+  let defaults = engine.settings
   // A custom slide can omit the playback control. Keep its mode local to
   // this viewport so the model never receives an unknown dimension.
   const implicitMode = engine.hasPhysics && !engine.live && !engine.recording && !Object.hasOwn(engine.controls, RUN_MODE)
-  const inputs: Controls = implicitMode ? {runMode, ...engine.controls} : engine.controls
+  let inputs: Controls = implicitMode ? {runMode, ...engine.controls} : engine.controls
+  const liveKeys=new Set(engine.liveControls ?? [])
+  const bakeKeys=new Set(engine.bakeControls ?? [])
+  const pinnedKeys=new Set(engine.pinnedControls ?? [])
+  function controlsFor(settings: Dimensions) {
+    return Object.entries(inputs).map(([key, {min,max,unit,options}]) =>
+      ({key,min,max,unit,options,value:settings[key],...(liveKeys.has(key) && {live:true}),
+        ...(bakeKeys.size && {defaultValue:defaults[key]}),...(bakeKeys.has(key) && {bake:true}),
+        ...(pinnedKeys.has(key) && {pinned:true})}))
+  }
   let slideMode = runMode.value
-  const tools = registry([...builtins, ...plugins])
+  let tools = registry([...builtins, ...plugins])
   let pose: Awaited<ReturnType<typeof solution>> | undefined
   let study: Study | undefined
   let stream:ReturnType<typeof beginLive> | undefined
-  return async ({ advanceMs, audioRate, values = {}, reset, solved, tool, part, timeline, sample, autoStudy, pose: live }: Request, includeGeometry = true) => {
+  const history=new LiveHistory()
+  // The iterator owns the integrator, gas field and audio history. Its input
+  // object stays alive when the editor replaces the CAD factory.
+  let owner=engine
+  function geometry(model:ModelEngine, includeGeometry:boolean) {
+    return {parts:model.mesh().map(part=>packPart(part,includeGeometry)), grams:model.resolve().mass*TO_G}
+  }
+  function livePatch(settings:Dimensions) {
+    return Object.fromEntries([...liveKeys].map(key=>[key,settings[key]]))
+  }
+  function saveFrame(active:typeof stream) {
+    if (!active?.save) return
+    return history.save({...active.save(),inputs:livePatch(owner.settings)})
+  }
+
+  // Reconstruct into a separate iterator before discarding any future.
+  // Restoring the old inputs first matters when the next edit resizes a bore
+  // or changes the force applied by an ongoing drive.
+  function restore(id:number,next:Dimensions,parts:MeshPart[]) {
+    const saved=history.get(id), previous=owner.settings
+    try {
+      owner.set(saved.inputs)
+      const restored=beginLive(saved.state.restore(),parts,saved.ms,saved.targetMs)
+      if (!restored.save) throw new Error(BAD_RESUME)
+      owner.set(livePatch(next))
+      owner.grabCrank?.(null)
+      history.truncate(id)
+      study=restored.study
+      stream=restored
+    } catch (error) {
+      owner.set(previous)
+      throw error
+    }
+  }
+
+  function branch(id:number,values:Dimensions,includeGeometry:boolean) {
+    if (!stream?.save || !values || Array.isArray(values) || typeof values!=="object" ||
+        Object.keys(values).some(key=>!liveKeys.has(key))) throw new RangeError(BAD_RESUME)
+    const saved=history.get(id),previous=engine.settings
+    try {
+      engine.set({...saved.inputs,...values})
+      const next=engine.settings
+      const reshape=engine.liveGeometryControls?.some(key=>previous[key]!==next[key])
+      const mesh=reshape ? geometry(engine,includeGeometry) : undefined
+      const controls=controlsFor(implicitMode ? {...next,runMode:slideMode} : next)
+      restore(id,next,engine.mesh())
+      return {liveEdit:true,restored:id,controls,...(mesh && {geometry:mesh})}
+    } catch (error) {
+      engine.set(previous)
+      throw error
+    }
+  }
+
+  async function preview(candidate:ModelEngine, extensions:readonly Plugin[] = [], resumeFrom?:number) {
+    const prior=engine.settings, nextDefaults=candidate.settings
+    if (candidate===engine || candidate===owner) throw new Error(REBUILD)
+    const nextTools=registry([...builtins,...extensions])
+    // Typing a comment or reformatting source must not discard a trajectory.
+    const restored=resumeFrom!==undefined && [...liveKeys].some(key=>defaults[key]!==nextDefaults[key])
+      ? resumeFrom : undefined
+    const base=restored===undefined ? prior : {...prior,...history.get(restored).inputs}
+    // Retain slider overrides unless the corresponding source default changed.
+    const retained=Object.fromEntries(Object.keys(nextDefaults).filter(key=>
+      Object.hasOwn(base,key) && defaults[key]===nextDefaults[key]).map(key=>[key,base[key]]))
+    candidate.set(retained)
+    const next=candidate.settings
+    const changed=Object.keys(next).filter(key=>next[key]!==prior[key])
+    // Static equilibrium has no trajectory to migrate. Re-solve the draft
+    // before swapping it in, even when its mesh connectivity has changed.
+    if (engine.studyKind!==candidate.studyKind) throw new Error(REBUILD)
+    const equilibrium=stream && engine.studyKind===StudyKind.Equilibrium && next.runMode===runModes.live
+    const active=!equilibrium && !!(study || pose || engine.mechanism)
+    if (active) {
+      if (candidate.hasPhysics!==engine.hasPhysics || !!candidate.recording!==!!engine.recording ||
+          !!candidate.live!==!!engine.live || !equal(Object.keys(engine.controls),Object.keys(candidate.controls)) ||
+          !equal(engine.liveControls,candidate.liveControls) ||
+          !equal(engine.liveGeometryControls,candidate.liveGeometryControls) ||
+          !equal(engine.bakeControls,candidate.bakeControls) ||
+          !equal(engine.crankHandle,candidate.crankHandle) ||
+          !equal(engine.mechanism?.description,candidate.mechanism?.description) ||
+          changed.some(key=>!(stream && liveKeys.has(key)) && !bakeKeys.has(key))) throw new Error(REBUILD)
+      // Compare the physical specification at identical controls. A changed
+      // bore can be remapped, a new crank linkage cannot inherit old poses.
+      candidate.set(prior)
+      if (!equal(owner.specification?.(),candidate.specification?.())) throw new Error(REBUILD)
+      const old=engine.mesh(), proposed=candidate.mesh()
+      if (old.length!==proposed.length || old.some((part,i)=>{
+        const other=proposed[i]
+        if (!equal(part.path,other.path)) return true
+        return !owner.specification && (part.mass!==other.mass || !equal(part.triangles,other.triangles))
+      })) throw new Error(REBUILD)
+      candidate.set(next)
+    } else if (candidate.hasPhysics!==engine.hasPhysics || !!candidate.recording!==!!engine.recording ||
+               !!candidate.mechanism!==!!engine.mechanism) throw new Error(REBUILD)
+    // Validate all potentially throwing CAD/plugin work before touching the
+    // current solver. Failed drafts never replace the working factory.
+    const parts=candidate.mesh()
+    const mesh={parts:parts.map(part=>packPart(part,true)),grams:candidate.resolve().mass*TO_G}
+    const nextInputs=implicitMode ? {runMode,...candidate.controls} : candidate.controls
+    const settings=implicitMode ? {...next,runMode:slideMode} : next
+    const materialLabel=candidate.materialLabel
+    const newStudy=equilibrium ? await candidate.live?.() : undefined
+    if (equilibrium && !newStudy) throw new Error(REBUILD)
+    const replacement=newStudy && beginLive(newStudy,parts)
+    const motion=replacement && packStudy(replacement.study,parts,true,candidate)
+    // A footer edit must not replace an active iterator or its timeline.
+    const readouts=!motion && !equal(candidate.readouts,engine.readouts) ? candidate.readouts ?? [] : undefined
+    if (readouts && study) for (const sample of study.samples) validateMetrics(sample,readouts)
+    if (restored!==undefined) restore(restored,next,parts)
+    else if (stream && liveKeys.size) owner.set(livePatch(next))
+    engine=candidate
+    if (replacement) {
+      stream=replacement
+      study=replacement.study
+      owner=candidate
+    }
+    defaults=nextDefaults
+    inputs=nextInputs
+    tools=nextTools
+    return {liveEdit:true,restored, geometry:mesh, controls:controlsFor(settings), tools:tools.describe, materialLabel,motion,readouts}
+  }
+  const update=async ({ resumeFrom, advanceMs, audioRate, crankDeg, values = {}, reset, solved, tool, part, timeline, sample, autoStudy, pose: live }: Request, includeGeometry = true) => {
+    if (resumeFrom!==undefined) {
+      if (reset || advanceMs!==undefined || tool!==undefined) throw new RangeError(BAD_RESUME)
+      return branch(resumeFrom,values,includeGeometry)
+    }
     if (advanceMs!==undefined) {
-      if (!stream) throw new RangeError(BAD_LIVE)
-      return stream.advance(advanceMs,audioRate)
+      if (!stream || engine.studyKind===StudyKind.Equilibrium) throw new RangeError(BAD_LIVE)
+      if (crankDeg!==undefined) {
+        if (crankDeg!==null && (!owner.grabCrank || !Number.isFinite(crankDeg))) throw new RangeError(BAD_CRANK)
+        owner.grabCrank?.(crankDeg)
+      }
+      const result=stream.advance(advanceMs,audioRate,engine.readouts)
+      return {...result,checkpoint:result.steps && !result.done ? saveFrame(stream) : undefined}
     }
     if (tool !== undefined) {
       // Mesh snapshots are caller-owned. Apply the same world displacement as
@@ -240,7 +472,7 @@ export function session(engine: ModelEngine, plugins: readonly Plugin[] = []) {
         offset = motion.axis.map(v => v * frame.mm)
       }
       if (selected) {
-        const index = sample ?? (selected.samples[0].loadN === undefined ? 0 : selected.samples.length-1)
+        const index = sample ?? (engine.studyKind===StudyKind.Equilibrium ? selected.samples.length-1 : 0)
         const frame = selected.samples[index]
         if (!Number.isSafeInteger(index) || !frame) throw new RangeError(BAD_SAMPLE)
         const distance = frame.mm
@@ -268,6 +500,17 @@ export function session(engine: ModelEngine, plugins: readonly Plugin[] = []) {
     const previous = engine.settings
     if (!values || typeof values !== "object" || Array.isArray(values)) throw new Error(BAD_PARAMETERS)
     try {
+      // A running study may opt into edits it reads on its next integration
+      // step. Preserve the iterator, timeline and audio history for those edits.
+      const keys=Object.keys(values)
+      if (stream && timeline && solved && !reset && keys.length &&
+          keys.every(key=>liveKeys.has(key) || (Object.hasOwn(previous,key) && previous[key]===values[key]))) {
+        engine.set(values)
+        const reshape=engine.liveGeometryControls?.some(key=>previous[key]!==engine.settings[key])
+        const mesh=reshape ? geometry(engine,includeGeometry) : undefined
+        if (owner!==engine) owner.set(livePatch(engine.settings))
+        return {liveEdit:true,controls:controlsFor(engine.settings),...(mesh && {geometry:mesh})}
+      }
       let mode = reset ? runMode.value : slideMode
       if (implicitMode && Object.hasOwn(values, RUN_MODE)) {
         const {runMode: selected, ...dimensions} = values
@@ -282,28 +525,40 @@ export function session(engine: ModelEngine, plugins: readonly Plugin[] = []) {
       const mesh = engine.mesh()
       // An explicit headless solve still returns the final slide pose. Only
       // the interactive timeline follows the selected run mode.
-      const slideTimeline=engine.hasPhysics && (autoStudy || (solved && timeline))
+      const automatic=autoStudy && !(bakeKeys.size && settings.runMode===runModes.baked)
+      const requestStudy=solved || automatic
+      const slideTimeline=engine.hasPhysics && (automatic || (solved && timeline))
       const liveStudy=slideTimeline && settings.runMode===runModes.live
         ? liveSlide(engine)
-        : (solved || autoStudy) ? await engine.live?.() : undefined
+        : requestStudy ? await engine.live?.() : undefined
       const active=liveStudy && beginLive(liveStudy,mesh)
-      const recording = active?.study ?? (engine.recording && (solved || autoStudy) ? await engine.recording() : undefined)
-      const slide = !recording && engine.hasPhysics && (solved || autoStudy) ? await solution(engine, slideTimeline) : undefined
-      const controls = Object.entries(inputs).map(([key, { min, max, unit, options }]) =>
-        ({ key, min, max, unit, options, value: settings[key] }))
-      const motion = recording ? packStudy(recording,mesh,includeGeometry) : slide
+      const bake = !active && engine.recording && requestStudy ? await engine.recording() : undefined
+      const recording = active?.study ?? (bake && displayStudy(bake))
+      const slide = !recording && engine.hasPhysics && requestStudy ? await solution(engine, slideTimeline) : undefined
+      const controls = controlsFor(settings)
+      const motion = recording ? {
+        ...packStudy(recording,mesh,includeGeometry,engine),
+        ...(includeGeometry && bake?.audioWav && bake.samples[0].gas && {
+          chamberTrace:bake.samples.flatMap(pressurePoint),
+        }),
+      } : slide
       const parts = mesh.map(part=>packPart(part,includeGeometry))
+      history.clear()
       stream = active
+      owner = engine
       slideMode = mode
       pose = slide
       study = recording
+      const checkpoint=saveFrame(active)
       return { controls, parts, materialLabel:engine.materialLabel, grams: mass * TO_G, hasPhysics: engine.hasPhysics || (includeGeometry && !!engine.recording), motion,
-        mechanism: engine.mechanism?.description, tools: tools.describe }
+        checkpoint,
+        crankHandle:active && engine.crankHandle, mechanism: engine.mechanism?.description, tools: tools.describe }
     } catch (error) {
       engine.set(previous)
       throw error
     }
   }
+  return Object.assign(update,{preview})
 }
 
 function send(result: unknown) {
@@ -315,16 +570,28 @@ function failure(error: unknown) {
 if (import.meta.main) {
   // Reserve stdout for the viewport even when a design logs progress.
   console.log = console.info = console.debug = console.error
-  try {
-    const file = process.argv[MODEL_ARGUMENT]
-    const module = await import((file ? pathToFileURL(file) : DEFAULT_MODEL).href)
-    if (typeof module.default !== "function") throw new Error(MISSING_MODEL)
-    const update = session(await module.default(), module.plugins)
-    for await (const line of createInterface({ input: process.stdin })) {
-      try { send(await update(JSON.parse(line))) } catch (error) { failure(error) }
-    }
-  } catch (error) {
-    failure(error)
-    process.exitCode = 1
+  const url=process.argv[MODEL_ARGUMENT] ? pathToFileURL(process.argv[MODEL_ARGUMENT]) : DEFAULT_MODEL
+  let update:ReturnType<typeof session>|undefined
+  // Keep reading even if the model on disk is broken. The first successful
+  // editor draft can start the session without a process or window reload.
+  for await (const line of createInterface({ input: process.stdin })) {
+    try {
+      const request=JSON.parse(line)
+      if (update && request.source===undefined) {
+        send(await update(request))
+        continue
+      }
+      const module=request.source===undefined ? await import(url.href)
+        : await importPreview(fileURLToPath(url),request.sourcePath,request.source)
+      if (typeof module.default!=="function") throw new Error(MISSING_MODEL)
+      const candidate=await module.default()
+      if (update) send(await update.preview(candidate,module.plugins,request.resumeFrom))
+      else {
+        const initial=session(candidate,module.plugins)
+        const scene=await initial(request.source===undefined ? request : {autoStudy:true})
+        send(scene)
+        update=initial
+      }
+    } catch (error) { failure(error) }
   }
 }

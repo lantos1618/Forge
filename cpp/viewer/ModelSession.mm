@@ -1,4 +1,5 @@
 #import "ModelSession.h"
+#import "Schema.h"
 
 #include <array>
 #include <cerrno>
@@ -16,6 +17,7 @@ NSString *const valuesKey = @"values", *const resetKey = @"reset", *const solved
 NSString *const errorKey = @"error";
 NSString *const toolKey = @"tool", *const partKey = @"part";
 NSString *const autoStudyKey = @"autoStudy";
+NSString *const sourceKey = @"source", *const sourcePathKey = @"sourcePath", *const crankKey = @"crankDeg";
 NSString *const advanceKey = @"advanceMs", *const audioRateKey = @"audioRate";
 NSString *const timelineKey = @"timeline", *const sampleKey = @"sample", *const poseKey = @"pose";
 NSString *const waitForModel = @"Model is updating. Run the tool again once the update finishes.";
@@ -34,6 +36,9 @@ NSDictionary *failure(NSString *message) {
     NSString *_model;
     void (^_receive)(NSDictionary *);
     NSMutableDictionary *_pending;
+    NSDictionary *_preview, *_restore;
+    id _crankTarget;
+    NSSet<NSString *> *_liveKeys;
     BOOL _reset, _solved, _busy, _hasRequestedScene;
 
     dispatch_queue_t _worker;
@@ -132,6 +137,18 @@ NSDictionary *failure(NSString *message) {
 }
 
 - (void)sendPending {
+    if (_restore) {
+        NSDictionary *request=_restore;
+        _restore=nil;
+        [self send:request completion:nil];
+        return;
+    }
+    if (!_pending) {
+        NSDictionary *request=_preview;
+        _preview=nil;
+        [self send:request completion:nil];
+        return;
+    }
     NSDictionary *request = @{valuesKey: _pending, resetKey: @(_reset), solvedKey: @(_solved),
                               timelineKey: @(_solved), autoStudyKey: @(!_hasRequestedScene)};
     _hasRequestedScene=YES;
@@ -140,11 +157,32 @@ NSDictionary *failure(NSString *message) {
     [self send:request completion:nil];
 }
 
+- (void)previewSource:(NSString *)source path:(NSString *)path {
+    [self previewSource:source path:path resumeFrom:nil];
+}
+- (void)previewSource:(NSString *)source path:(NSString *)path resumeFrom:(NSNumber *)checkpoint {
+    if (!_receive) return;
+    if (checkpoint) _restore=@{sourceKey:[source copy],sourcePathKey:path,field::resumeFrom:checkpoint};
+    else _preview=@{sourceKey:[source copy],sourcePathKey:path};
+    if (!_busy) [self sendPending];
+}
+- (void)restore:(NSNumber *)checkpoint values:(NSDictionary *)patch {
+    if (!_receive || !checkpoint) return;
+    _crankTarget=nil;
+    _restore=@{field::resumeFrom:checkpoint,valuesKey:patch};
+    if (!_busy) [self sendPending];
+}
+- (void)setCrankTarget:(NSNumber *)degrees {
+    _crankTarget=degrees ?: NSNull.null;
+}
 - (BOOL)advanceMilliseconds:(double)milliseconds audioRate:(double)rate {
-    if (_busy || !_receive || _pending) return NO;
-    // As for scene updates, an edit queued during the solve supersedes this
-    // response. No obsolete mesh can reach the viewport after a mode change.
-    [self send:@{advanceKey:@(milliseconds),audioRateKey:@(rate)} completion:nil];
+    if (_busy || !_receive || _pending || _preview || _restore) return NO;
+    NSMutableDictionary *tick=[@{advanceKey:@(milliseconds),audioRateKey:@(rate)} mutableCopy];
+    if (_crankTarget) {
+        tick[crankKey]=_crankTarget;
+        _crankTarget=nil;
+    }
+    [self send:tick completion:nil];
     return YES;
 }
 
@@ -159,6 +197,15 @@ NSDictionary *failure(NSString *message) {
     [self send:request completion:completion];
 }
 
+// A live edit acknowledges only control values. It won't replace a mesh or
+// repeat the audio that was already produced by an in-flight solver step.
+- (BOOL)pendingPreservesScene:(NSDictionary *)result {
+    if (!_solved || _reset || !_pending.count) return NO;
+    if (!result[field::sample] && ![result[field::motion][field::live] boolValue]) return NO;
+    for (NSString *key in _pending) if (![_liveKeys containsObject:key]) return NO;
+    return YES;
+}
+
 - (void)send:(NSDictionary *)request completion:(void (^)(NSDictionary *))completion {
     _busy = YES;
     dispatch_async(_worker, ^{
@@ -169,9 +216,33 @@ NSDictionary *failure(NSString *message) {
                 // The callback can replace the model and stop its own session.
                 auto receive = self->_receive;
                 if (!receive) return;
+                if (result[field::controls]) {
+                    NSMutableSet *keys=[NSMutableSet set];
+                    for (NSDictionary *control in result[field::controls])
+                        if ([control[field::live] boolValue]) [keys addObject:control[field::key]];
+                    self->_liveKeys=keys;
+                }
+                const BOOL preview=request[sourceKey]!=nil;
+                const BOOL restoring=request[field::resumeFrom]!=nil;
+                if (preview || restoring) {
+                    NSMutableDictionary *reply=[result mutableCopy];
+                    if (preview) reply[field::preview]=request[sourcePathKey];
+                    if (restoring) {
+                        reply[field::resumeFrom]=request[field::resumeFrom];
+                        // Never apply queued slider values to the old live edge
+                        // after a rejected branch.
+                        if (result[field::error]) self->_pending=nil;
+                    }
+                    receive(reply);
+                }
                 if (completion) completion(result);
-                if (self->_pending) [self sendPending];
-                else if (!completion) receive(result);
+                if (!self->_receive || self->_busy) return;
+                if (self->_pending || self->_preview || self->_restore) {
+                    const BOOL preserve=!self->_pending || [result[field::liveEdit] boolValue] || [self pendingPreservesScene:result];
+                    [self sendPending];
+                    if (!preserve) return;
+                }
+                if (!completion && !preview && !restoring) receive(result);
             });
         }
     });
@@ -180,6 +251,8 @@ NSDictionary *failure(NSString *message) {
 - (void)stop {
     _receive = nil;
     _pending = nil;
+    _preview = nil;
+    _restore = nil;
     NSTask *task;
     @synchronized (self) {
         _stopped = YES;

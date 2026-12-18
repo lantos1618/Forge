@@ -26,7 +26,7 @@ struct Step {
     float ambientEnergy, gamma, ratio, wallFloor;
     float mass, momentum, energy;
     uint count;
-    float wallTime;
+    float wallTime, lowMachSpeed, velocityCorrection;
 };
 
 // Both members of a face evaluate it in the same orientation. A thread
@@ -39,7 +39,7 @@ inline void updateGas(device const Gas *before,
                       device float *wallLoad,
                       device Reduction *stats,
                       constant Step &s,
-                      device float *densityTail,
+                      device const float *densityTail, device float *nextTail,
                       device const uint2 *leaves, uint3 grid, uint index,
                       uint lane,
                       uint lanes) {
@@ -89,8 +89,16 @@ inline void updateGas(device const Gas *before,
                     const float wave=max(abs(u)+l.sound,abs(v)+r.sound);
                     float4 f=l.q*u+r.q*v+wave*(l.q-r.q);
                     f[axis]+=(l.p-p0)+(r.p-p0);
-                    const float e=(l.energy+s.ambientEnergy+l.p)*u
-                                 +(r.energy+s.ambientEnergy+r.p)*v+wave*(l.energy-r.energy);
+                    float e=(l.energy+s.ambientEnergy+l.p)*u
+                           +(r.energy+s.ambientEnergy+r.p)*v+wave*(l.energy-r.energy);
+                    if (s.velocityCorrection>0) {
+                        // Like Domain::flux, reduce only acoustic diffusion of
+                        // velocity jumps. Keep mass and wall pressure intact.
+                        const float3 a=l.q.xyz*l.inv, b=r.q.xyz*r.inv;
+                        const float3 dm=(a-b)*(0.5f*(l.q.w+r.q.w)*wave*s.velocityCorrection);
+                        f.xyz-=dm;
+                        e-=0.5f*dot(a+b,dm);
+                    }
                     dq-=weight*f;
                     de-=weight*e;
                     if (j==exterior) escaped+=weight*f.w;
@@ -112,15 +120,12 @@ inline void updateGas(device const Gas *before,
             }
         }
         Gas next;
-        // Keep sub-ULP mass changes during long, low-speed tails of a jet.
-        // A coupled pass owns one cell until the next ordered dispatch.
-        // Speculative air-only passes must never mutate this history.
-        if (s.wallTime>0) dq.w+=densityTail[i];
+        // Keep sub-ULP density changes with each candidate field. A rejected
+        // speculative pass must not mutate the accepted field's remainder.
+        dq.w+=densityTail[i];
         next.q=g.q+dq;
-        if (s.wallTime>0) {
-            const float added=next.q.w-g.q.w;
-            densityTail[i]=(g.q.w-(next.q.w-added))+(dq.w-added);
-        }
+        const float added=next.q.w-g.q.w;
+        nextTail[i]=(g.q.w-(next.q.w-added))+(dq.w-added);
         next.energy=g.energy+de;
         next.inv=1.f/next.q.w;
         const float3 v=next.q.xyz*next.inv;
@@ -131,7 +136,7 @@ inline void updateGas(device const Gas *before,
             for (uint c=1;c<8;++c) {
                 const uint child=i+(c&1)+((c>>1)&1)*grid.y+(c>>2)*grid.z;
                 after[child]=next;
-                densityTail[child]=densityTail[i];
+                nextTail[child]=nextTail[i];
             }
         }
         speed2=dot(v,v);
@@ -154,11 +159,12 @@ kernel void transport(device const Gas *before [[buffer(0)]],
                       device float *wallLoad [[buffer(4)]],
                       device Reduction *stats [[buffer(5)]],
                       constant Step &s [[buffer(6)]],
-                      device float *densityTail [[buffer(10)]],
+                      device const float *densityTail [[buffer(10)]],
+                      device float *nextTail [[buffer(13)]],
                       uint i [[thread_position_in_grid]],
                       uint lane [[thread_index_in_simdgroup]],
                       uint lanes [[threads_per_simdgroup]]) {
-    updateGas<false>(before,after,links,wallSpeed,wallLoad,stats,s,densityTail,
+    updateGas<false>(before,after,links,wallSpeed,wallLoad,stats,s,densityTail,nextTail,
                      nullptr,uint3(0),i,lane,lanes);
 }
 
@@ -169,13 +175,14 @@ kernel void adaptiveTransport(device const Gas *before [[buffer(0)]],
                       device float *wallLoad [[buffer(4)]],
                       device Reduction *stats [[buffer(5)]],
                       constant Step &s [[buffer(6)]],
-                      device float *densityTail [[buffer(10)]],
+                      device const float *densityTail [[buffer(10)]],
+                      device float *nextTail [[buffer(13)]],
                       device const uint2 *leaves [[buffer(11)]],
                       constant uint3 &grid [[buffer(12)]],
                       uint i [[thread_position_in_grid]],
                       uint lane [[thread_index_in_simdgroup]],
                       uint lanes [[threads_per_simdgroup]]) {
-    updateGas<true>(before,after,links,wallSpeed,wallLoad,stats,s,densityTail,
+    updateGas<true>(before,after,links,wallSpeed,wallLoad,stats,s,densityTail,nextTail,
                     leaves,grid,i,lane,lanes);
 }
 )MSL"

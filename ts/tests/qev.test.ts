@@ -108,6 +108,12 @@ reference("QEV seats, passage volumes, slide bindings and spring agree with the 
   assert.ok(q)
   assert.equal(joints[q.pilot].name,"pilot")
   assert.equal(joints[q.cylinder].name,"cylinder")
+  const pilotShell=joints[q.pilot].chamber!.housing!, ramShell=joints[q.cylinder].chamber!.housing!
+  assert.equal(pilotShell.radiusMM,pilotBore/2)
+  assert.equal(pilotShell.lengthMM,cavityTop)
+  assert.equal(ramShell.radiusMM,ramBore/2)
+  assert.equal(ramShell.lengthMM,housing.parts.actuator.parts.guide.bottom-ramBase[2])
+  assert.equal(ramShell.capMM,housing.parts.foot.depth)
   assert.equal(q.supply,SUPPLY)
   assert.equal(q.exhaustBore,exhaustDiameter)
   assert.equal(q.inletBore,pilotDiameter)

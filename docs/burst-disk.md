@@ -1,22 +1,32 @@
 # Burst disk
 
-Choose **File → Burst disk**. Switch modes on the bottom bar or under **Parameters → Run mode**. Changing inputs starts a new run.
+Choose **File → Burst disk**. Choose **Live** or **Baked** at the top of the viewport.
 
-- **Live** starts paused. Press **Space** to run or pause, or **→** to calculate one more interval. Live can continue past 1.6 ms.
-- **Baked** calculates the first 1.6 ms. Drag the slider or step with **←** and **→** to inspect the separated mesh. The chart jumps to the first sample at peak stress.
+- **Live** starts paused. Press **Space** to run or pause, or **→** to calculate one more interval. Live can continue past 1.6 ms. Drag the time ruler to review recent frames. The end button returns to the latest solution.
+- **Baked** calculates the first 1.6 ms. Drag the time ruler or step with **←** and **→** to inspect the separated mesh. The chart jumps to the first sample at peak stress.
 
 The fixed chamber overlay shows one absolute pressure. Hide the liner in the assembly tree to look inside. The arrow button shows the cover's velocity vectors, with a logarithmic scale for speed. The mesh colours show the current area-weighted nodal membrane stress relative to the illustrative yield stress. Red indicates yield or higher. The status reports the maximum element stress reached so far. Use **Fit All** to restore automatic framing after a manual camera move.
 
+## Inspect the release
+
+Open **ⓘ → State** and the waveform panel together. The thermometer shows the uniform chamber gas temperature in kelvin through the housing. The cover colours still represent stress. This study does not calculate the temperature of the aluminium.
+
+The speaker starts on. Use **Camera** at the default **0.001×** and press **Space**. If you missed the event, press **R** in Live to restart or rewind and play the saved interval. With the default setup the main release occurs around **0.24–0.52 ms**. At 0.0001× that begins about 2.4 seconds into playback if the solver keeps up. Pause to inspect the whole retained spectrogram, then click near the release to replay it.
+
+**Camera** combines [housing vibration](motion.md#how-housing-sound-is-calculated) with the release. Select **Original monitor** to isolate **Disk · flow estimate**. The signal follows the change in simulated mass flow with a repeatable broadband noise estimate driven by the kinetic energy of the escaping gas. It omits metal tearing, impact sounds and external sound propagation. Frequencies and levels describe the generated waveform. The bake renders 1.6 ms of simulated time into 1.6 seconds of audio at the default 0.001×.
+
 ## Try a change
 
-The [example controls](../ts/examples/burst-disk.ts) set the inputs for each run.
+In **Live**, run past the first tear, then scrub back to **0.10 ms** and turn **Spark** off. Press **Space** to see how far the existing pressure and sheet motion carry the deformation. The edit [restores a checkpoint](runtime.md#branch-from-a-live-checkpoint) with the gas mass and energy, pulse phase, vertex velocities, plastic strain and cracks at that time. Once accepted it replaces later frames. To review the original motion, press **Play** without editing.
+
+**Spark**, **Heat** and **Stress** are live inputs. Mesh, duration and thickness define the setup and require a fresh run. See [the model controls](../ts/examples/burst-disk.ts).
 
 | Control | Default | What it changes |
 | --- | ---: | --- |
 | Mesh | 384 | Choose 216, 384 or 864 triangles. A finer mesh costs more per step. |
 | Stress | On | Toggle the stress colour field. |
-| Spark (`spark`) | On | Off sets the heat input to zero. The chamber and sheet stay at rest. |
-| Heat (`heatJ`) | 350 J | Total energy added to the gas. Try 100 J to see permanent deformation with the cover still sealed. |
+| Spark (`spark`) | On | Off stops further heating. Energy already deposited remains in the system. |
+| Heat (`heatJ`) | 350 J | Energy for a full pulse. A live edit scales only the remaining fraction. After the pulse ends, select an earlier frame to change the heat delivered. |
 | Duration (`durationUs`) | 350 µs | Time over which the same energy enters the gas. Change it to compare loading rates. |
 | Thickness (`thickness`) | 0.5 mm | Changes sheet mass, stretching and bending stiffness, and the cross-section resisting shear at the clamp. |
 

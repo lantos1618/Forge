@@ -1,6 +1,7 @@
 #include "cad/ffi.h"
 #include "cad/fea.hpp"
 #include "scene_ir.hpp"
+#include "slide_checkpoint.hpp"
 
 #include <cmath>
 #include <cstdio>
@@ -118,6 +119,19 @@ CadSlide snapshot(const cad::physics::Slide& slide) {
     const auto& state = slide.state();
     return {state.position.si, state.velocity.si, state.springForce.si,
             state.stopForce.si, state.peakReactionForce.si};
+}
+}
+
+namespace cad::physics {
+SlideCheckpoint saveSlide(EngineHandle& engine) {
+    return {engine.active(), engine.axial, engine.gravity};
+}
+
+CadSlide restoreSlide(EngineHandle& engine, const SlideCheckpoint& saved) {
+    engine.slide = saved.slide;
+    engine.axial = saved.axial;
+    engine.gravity = saved.gravity;
+    return snapshot(saved.slide);
 }
 }
 

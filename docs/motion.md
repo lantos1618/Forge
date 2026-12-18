@@ -2,14 +2,32 @@
 
 ## Run live or replay a capture
 
-The lever, flexure, air piston, power stroke and quick exhaust valve open in **Live**. The bottom bar shows elapsed simulation time. **Space** pauses or resumes. At rest the solver can sleep until a new interaction. Capture is off by default.
+The lever, flexure, air piston and quick exhaust valve open in **Live**. Switch between **Live** and **Baked** at the top of the viewport. The bottom bar shows elapsed simulation time. **Space** pauses or resumes. At rest the solver can sleep until a new interaction. Drag the ruler to review recent results, use **←** and **→** to step or play to catch up and resume the solver. The rolling history retains up to 600 frames within a target of 48 MiB, keeping at least the last two when available. For a longer recording, start an explicit capture.
 
 1. Choose **Capture** to start from the current pose. To include the entire stroke of a moving piston, press **R** while capturing. This restarts the solver and the capture at time zero.
 2. Drag a body or operate the valve in **Live**. Choose **Finish** to pause the solver and open the first captured frame in **Baked**.
-3. Drag the slider, step with **←** and **→**, or use **Space** to play or pause. For models with a **Playback** setting, that speed also applies to replay. Export uses the displayed pose.
+3. Drag the time ruler, step with **←** and **→**, or use **Space** to play or pause. For models with a **Playback** setting, that speed also applies to replay. Export uses the displayed pose.
 4. Choose **Live** to return to the latest solved state. Scrubbing leaves the live state intact. The air solver can complete one pending batch when paused.
 
 **Baked** becomes available after capture starts. It replays completed solver states, including the bodies, contact and stress readouts, and any chamber pressures or free-air grid. The capture stays in memory until you begin another capture or rebuild the model. Forge keeps the first and latest frames and thins intermediate frames when the history reaches 4,096 frames or about 96 MiB. Stepping through a long capture can therefore skip short events.
+
+## Listen to the gas
+
+Compare the [sealed air piston at 1×](media/ram-camera.wav) with the [burst disk at 0.001×](media/burst-camera.wav). Both previews use the camera gain for a 200 mm listening distance. The piston uses extra amplification to make the housing audible, so the clips do not compare physical loudness.
+
+Open **File → Air piston**. **Camera** is the default listener. The cutaway is for viewing only. A sealed ram radiates through its vibrating wall and end cap. Press **R** to repeat the stroke. Switch to **Chamber mic** to hear changes in the gas directly. The marker follows the middle of the moving gas volume.
+
+**Listen at 1×** plays the recent camera or chamber signal at their original speed, even if the speaker was muted during the stroke. At 0.02× a short pressure pulse can become too low to hear. The preview keeps up to four simulated seconds or 131,072 chamber observations across all joints. It leaves the simulation clock alone. The waveform button shows the spectrogram and spectrum. In **Baked**, switch listeners to analyse the same captured motion.
+
+**Point mic (mm)** fixes a probe at world X, Y and Z. Enter **0, 0, 10** for a point inside the default piston. Inside a bore the probe reads its uniform chamber pressure. In the [quick exhaust](exhaust.md) grid it reads the containing fluid cell. Solid cells and positions outside these regions show **No gas**. The probe has no mass or volume and cannot obstruct a flow.
+
+The viewer removes constant pressure and compresses large changes for listening. The bar readout is absolute pressure. The audio scale is uncalibrated. The orthographic camera uses a virtual ear one viewport height in front of the view target, with distance attenuation. The sealed camera signal is amplified to make small vibrations easier to hear.
+
+### How housing sound is calculated
+
+[HousingRadiation](../cpp/viewer/HousingRadiation.hpp) drives two damped elastic modes with the chamber pressure history. One expands the cylinder radially and one bends the fixed end plate. Geometry, density, Young’s modulus and Poisson ratio determine the modal mass and stiffness. The cap uses a clamped circular plate shape. [MIT plate and shell notes](https://ocw.mit.edu/courses/2-081j-plates-and-shells-spring-2007/1bd32d641a2b41ca518591d981405393_lecturenote.pdf#page=52)
+
+The change in swept volume flow gives an estimate of radiated free-field pressure at the listener using a compact monopole approximation. [Gough, Musical Acoustics](https://www.math.ucdavis.edu/~saito/data/auditory/gough_musical-acoustics.pdf#page=7) Constant precharge is silent. The supplied models assume a damping ratio of 0.02. This one-way approximation omits joint and mounting vibration, feedback on the chamber, propagation delay, reflections and the exterior 3D wave field. Camera audio cannot predict calibrated sound levels.
 
 ## Grab the lever
 
@@ -21,7 +39,7 @@ On macOS, [launch Forge](../README.md#inspect-the-model-on-macos) and choose **F
 2. **Move the carriage away.** With the other dimensions at their defaults, set **Clearance** to **36 mm** and drag again. The 52 mm pin reach and 42° clockwise limit give the pin about 34.8 mm of horizontal travel. The carriage stays still. Restore **Clearance** to **3 mm**.
 3. **Stiffen the spring.** Select **Wire stress**. Drag the grip and watch the wire colour and peak stress change. Increase **Wire Diameter** from **0.7 mm** to **0.8 mm**. Compare the force at the same carriage travel. Try changing **Mean Diameter** or **Turns** separately.
 
-To change material properties, open **Code** (⌘E) and use **Save As…** (⇧⌘S) to make a copy of [lever.ts](../ts/examples/lever.ts) in its folder. Find `springSteel` (⌘F), edit the properties and press **⌘S** to save and reload. If another editor changes the file, use **Revert…** to load its version or **Save As…** to keep your edits separately. Only run trusted TypeScript models.
+To change material properties, open **File → Code** (⌘E) and use **Save As…** (⇧⌘S) to make a copy of [lever.ts](../ts/examples/lever.ts) in its folder. Find `springSteel` (⌘F), edit the properties and press **⌘S** to save. Use **⌘R** to rebuild if the change affects the active physics configuration. If another editor changes the file, use **Revert…** to load its version or **Save As…** to keep your edits separately. Only run trusted TypeScript models.
 
 ### What the solver does
 
@@ -35,7 +53,7 @@ Jolt tests convex pieces made from the extrusions, including the material around
 
 **File → Enclosure** opens the sliding cover at its starting pose. In **Live**, press **→** to solve the next interval or **Space** to run and pause. The drive releases when the cover reaches 18 mm of travel or registers a stop reaction. With the defaults this takes 4 ms. Try **0.01×** to watch the cover hit the stop. Live can keep advancing beyond the 1.5 s study window.
 
-Choose **Baked** on the bottom bar to calculate the 1.5 s run from the initial pose. Drag the slider or use **←** and **→** to inspect individual samples. The chart button jumps to the first sample reporting the peak stop reaction. Changing modes starts a new calculation.
+Choose **Baked** at the top of the viewport to calculate the 1.5 s run from the initial pose. Drag the slider or use **←** and **→** to inspect individual samples. The chart button jumps to the first sample reporting the peak stop reaction. Changing modes starts a new calculation.
 
 The [TypeScript model](../ts/examples/enclosure.ts) defines the guide, drive and release condition once. `engine.physics.frames()` advances on demand. `engine.physics.trace()` returns a finite run, and `engine.physics.run()` returns its summary. The separate static stress study uses the peak reaction from a finite run.
 
@@ -88,7 +106,7 @@ The [cutaway cylinder](../ts/examples/pneumatic.ts) has a 24 mm bore, 28 mm init
 
 The moving face increases volume by bore area times travel. During an adiabatic stroke the solver conserves `P V^γ`. It applies the net gas force to the two bodies, steps the slide, coil and contacts together, then updates the gas from the resulting travel. The piston can overshoot its equilibrium before damping brings it to rest. Wire stress can therefore peak before the final reading.
 
-**File → Power stroke (heat input)** starts with equal pressures. Compare **0 J** with **4 J** over **20 ms**. [The model](../ts/examples/power-stroke.ts) supplies heat according to a smooth cumulative curve and accounts for work as the piston moves. Neither example has valves, leakage, fuel chemistry or spatially resolved flow. The energy pulse is prescribed, so this study cannot predict ignition or combustion rate.
+For a heated power stroke in the same **Air piston** model, set **Charge bar abs** to **1** and compare **Heat** at **0 J** and **4 J** with **Pulse** at **20 ms**. The [model](../ts/examples/pneumatic.ts) adds heat along a smooth cumulative curve and accounts for work as the piston moves. It omits valves, leakage, chemical reactions and spatial flow. The prescribed heat input cannot predict ignition or combustion rate.
 
 ## Vent the valve
 

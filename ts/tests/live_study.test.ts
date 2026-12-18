@@ -11,7 +11,12 @@ const TWO_CYCLES=2, ONE_STEP=0, DELTA_MS=10
 const FRAME_LIMIT=200, GEOMETRY_ERROR=1e-12
 const AUDIO_BYTES=Float32Array.BYTES_PER_ELEMENT, MS_PER_SECOND=1000, PCM_LIMIT=0.301
 const REAL_TIME=1, SLOW=0.001, NEAR_EXHAUST_DEG=540, WALL_MS=100
+const INSPECTION_RATE=0.0001, AUDIO_CHUNK_MS=10, MICRO_INTERVAL_MS=INSPECTION_RATE*AUDIO_CHUNK_MS
+const DISK_INTERVAL_MS=0.02, VENT_AT_MS=0.36, QUIET_HEAT=100
+const WAV_SAMPLE_BYTES=2, WAV_SCALE=2**15-1, PCM_TOLERANCE=1/WAV_SCALE
 const NO_JET=0, ESTIMATED_JET=1
+const chamberStride=9, traceWidth=2
+const DISPLAY_HZ=60, DISPLAY_MS=MS_PER_SECOND/DISPLAY_HZ, BURST_WINDOW_MS=0.6
 
 function decodePCM(encoded:string|undefined) {
   assert.ok(encoded)
@@ -23,6 +28,7 @@ function decodePCM(encoded:string|undefined) {
 test("live sound retains all solver pulses across uneven frame boundaries and slow motion",async()=>{
   async function hear(rate:number,frames:number) {
     const model=createEngine()
+    model.set({exhaust:ESTIMATED_JET})
     if (rate===SLOW) model.set({crankAngleDeg:NEAR_EXHAUST_DEG})
     const firstPulse=model.cycle().find(s=>s.exhaustKg>0)!
     const update=session(model)
@@ -46,6 +52,89 @@ test("live sound retains all solver pulses across uneven frame boundaries and sl
   }
 })
 
+test("live PCM follows the requested clock through substep rate changes and checkpoint restore",async()=>{
+  const update=session(createEngine())
+  await update({autoStudy:true,values:{crankAngleDeg:NEAR_EXHAUST_DEG}})
+  const first=await update({advanceMs:MICRO_INTERVAL_MS,audioRate:REAL_TIME})
+  assert.ok("sample" in first && first.checkpoint)
+  assert.equal(first.sample.audioStartMs,0)
+  assert.equal(first.sample.audioEndMs,MICRO_INTERVAL_MS)
+  assert.equal(first.sample.audioPCM,"") // Shorter than a single audio sample.
+  assert.deepEqual(first.sample.chamberTrace?.slice(-traceWidth),[first.sample.ms,first.sample.gas?.at(-1)])
+  const slow={advanceMs:MICRO_INTERVAL_MS,audioRate:INSPECTION_RATE}
+  const next=await update(slow)
+  assert.ok("sample" in next && !next.checkpoint)
+  assert.equal(next.sample.ms,first.sample.ms)
+  assert.deepEqual(next.sample.chamberTrace,[first.sample.ms,first.sample.gas?.at(-1)])
+  assert.equal(next.sample.audioStartMs,first.sample.audioEndMs)
+  assert.equal(next.sample.audioEndMs,MICRO_INTERVAL_MS+slow.advanceMs)
+  assert.ok(next.sample.audioEndMs<next.sample.ms)
+  assert.equal(decodePCM(next.sample.audioPCM).length,HZ*AUDIO_CHUNK_MS/MS_PER_SECOND)
+  await update({advanceMs:DELTA_MS,audioRate:REAL_TIME})
+  await update({resumeFrom:first.checkpoint.id})
+  const replay=await update(slow)
+  assert.ok("sample" in replay)
+  assert.deepEqual(replay.sample,next.sample)
+})
+
+test("chamber microphone retains solved pressures across display stride and live blocks",async()=>{
+  const engine=createEngine()
+  engine.set({cycles:1})
+  const record=engine.recording
+  engine.recording=()=>record({displayStride:chamberStride})
+  const reference=engine.recording().samples
+  const points=reference.flatMap(({ms,pressureBar})=>[ms,pressureBar*BAR])
+  const update=session(engine)
+  const scene=await update({autoStudy:true})
+  assert.ok("motion" in scene && scene.motion && "housing" in scene.motion && scene.motion.housing)
+  const {barrel,head}=engine.resolve().parts.frame.parts
+  const shell=scene.motion.housing
+  assert.equal(shell.lengthMM,barrel.depth)
+  assert.equal(shell.radiusMM,engine.settings.bore/2)
+  assert.equal(shell.youngPa,barrel.mat!.youngsModulus)
+  assert.equal(shell.capMaterial?.youngPa,head.mat!.youngsModulus)
+  assert.equal(shell.capMaterial?.densityKgM3,head.mat!.density)
+  const result=await update({advanceMs:DELTA_MS,audioRate:REAL_TIME})
+  assert.ok("sample" in result && result.steps>1)
+  assert.deepEqual(result.sample.chamberTrace,points.slice(0,traceWidth*(result.steps+1)))
+  const replay=await update({solved:true,values:{runMode:runModes.baked}})
+  assert.ok("motion" in replay && replay.motion && "chamberTrace" in replay.motion)
+  assert.ok(replay.motion.samples.length<reference.length)
+  assert.deepEqual(replay.motion.chamberTrace,points)
+  assert.deepEqual(replay.motion.housing,shell)
+})
+
+test("sealed disk can be measured inside while the direct vent signal remains silent",async()=>{
+  const update=session(createDisk())
+  await update({autoStudy:true,values:{mesh:0,heatJ:QUIET_HEAT}})
+  const result=await update({advanceMs:DISK_INTERVAL_MS,audioRate:SLOW})
+  assert.ok("sample" in result && result.sample.chamberTrace)
+  assert.ok(result.sample.chamberTrace.at(-1)!>result.sample.chamberTrace[1])
+  assert.ok(decodePCM(result.sample.audioPCM).every(sample=>sample===0))
+})
+
+test("the capped Live disk at requested 1× feeds every wall-clock frame and preserves the solver timestamps",async()=>{
+  const disk=createDisk(),update=session(disk)
+  const scene=await update({autoStudy:true})
+  assert.ok("motion" in scene && scene.motion && "housing" in scene.motion && scene.motion.housing)
+  const {bottom,liner,shoulder}=disk.resolve().parts.chamber.parts
+  assert.equal(scene.motion.housing.capMM,bottom.depth)
+  assert.equal(scene.motion.housing.lengthMM,shoulder.top-liner.bottom)
+  const cap=disk.live()!.maxAdvanceMs
+  let end=0, heard=false
+  for (let i=0;i<Math.ceil(BURST_WINDOW_MS/cap);i++) {
+    const result=await update({advanceMs:DISPLAY_MS,audioRate:REAL_TIME})
+    assert.ok("sample" in result && !result.done)
+    assert.equal(result.sample.audioStartMs,end)
+    end+=cap
+    assert.equal(result.sample.audioEndMs,end)
+    const pcm=decodePCM(result.sample.audioPCM)
+    assert.equal(pcm.length,HZ/DISPLAY_HZ)
+    heard ||= pcm.some(v=>v!==0)
+  }
+  assert.ok(heard)
+})
+
 test("live audio is opt-in, drops tails on mute, and stops emitting after a stall",async()=>{
   const model=createEngine()
   const update=session(model)
@@ -58,6 +147,8 @@ test("live audio is opt-in, drops tails on mute, and stops emitting after a stal
   }
   const step=await update({advanceMs:ONE_STEP,audioRate:REAL_TIME})
   assert.ok("sample" in step && step.sample.audioPCM===undefined)
+  assert.equal(step.sample.audioStartMs,undefined)
+  assert.equal(step.sample.audioEndMs,undefined)
   for (let i=0;i<FRAME_LIMIT;i++) {
     const result=await update({advanceMs:DELTA_MS,audioRate:REAL_TIME})
     assert.ok("sample" in result)
@@ -84,6 +175,9 @@ test("Live advances on request, agrees with the recording and crosses the origin
   assert.ok("motion" in scene && scene.motion && "live" in scene.motion)
   assert.ok(scene.motion.live)
   assert.equal(scene.motion.playbackScale,REAL_TIME)
+  assert.deepEqual(scene.motion.readouts?.map(r=>r.field),
+    ["angleDeg","pressureBar","temperatureK","rpm","torqueNm","mm","velocity"])
+  assert.equal(scene.motion.readouts?.find(r=>r.field==="pressureBar")?.unit,"bar abs")
   assert.equal(scene.motion.samples.length,1)
   assert.equal(scene.motion.audioWav,undefined)
   const reference=model.cycle()
@@ -93,6 +187,8 @@ test("Live advances on request, agrees with the recording and crosses the origin
     const {gas,pressureBar,ms,vectors}=frame.sample
     assert.ok(gas && vectors)
     assert.equal(ms,reference[i].ms)
+    assert.equal(frame.sample.phaseLabel,reference[i].stroke+(reference[i].spark ? " · Spark" : ""))
+    for (const {field} of scene.motion.readouts!) assert.ok(Number.isFinite(frame.sample[field]))
     assert.equal(pressureBar,reference[i].pressureBar)
     assert.equal(gas[3],reference[i].pressureBar*BAR)
     assert.ok(Math.abs(Math.PI*gas[2]**2*gas[1]-reference[i].volumeM3)<GEOMETRY_ERROR)
@@ -114,6 +210,8 @@ test("Live advances on request, agrees with the recording and crosses the origin
   assert.equal(renders,1)
   assert.equal(replay.motion.samples.length,TWO_CYCLES*CYCLE_DEG+1)
   assert.equal(replay.motion.samples.filter(f=>f.spark).length,TWO_CYCLES)
+  assert.deepEqual(replay.motion.readouts,scene.motion.readouts)
+  assert.ok(replay.motion.samples.filter(f=>f.spark).every(f=>f.phaseLabel?.endsWith(" · Spark")))
   await assert.rejects(update({advanceMs:ONE_STEP}),RangeError)
   const back=await update({values:{runMode:runModes.live},solved:true})
   assert.ok("motion" in back && back.motion && "live" in back.motion && back.motion.live)
@@ -126,7 +224,9 @@ test("Live fracture retains the current mesh for exports and advances past recor
   const update=session(disk)
   const scene=await update({autoStudy:true,values:{mesh:0}})
   assert.ok("motion" in scene && scene.motion && "live" in scene.motion && scene.motion.live)
-  assert.equal(scene.motion.audioHz,undefined)
+  assert.equal(scene.motion.audioHz,HZ)
+  assert.ok(scene.motion.audioLabel)
+  assert.deepEqual(scene.motion.readouts,disk.readouts)
   const first=scene.motion.samples[0]
   assert.ok(first.replacement?.triangles)
   const size=first.replacement.triangles.length
@@ -145,11 +245,60 @@ test("Live fracture retains the current mesh for exports and advances past recor
   }
 })
 
+test("disk sound follows the solved vent, matches the bake and stays silent under a sealed cover",()=>{
+  const disk=createDisk()
+  disk.set({mesh:0})
+  const {samples,audioWav,audioScale}=disk.recording()
+  assert.equal(audioScale,SLOW)
+  const pcm=Buffer.from(audioWav,BASE64).subarray(WAV_HEADER)
+  const framesPerMs=HZ/(MS_PER_SECOND*audioScale)
+  assert.equal(pcm.length,WAV_SAMPLE_BYTES*Math.round(framesPerMs*samples.at(-1)!.ms))
+  const monitor=disk.live()!.audio
+  let count=0, heard=false
+  for (const sample of samples.slice(1)) {
+    const block=monitor.begin(sample.ms-sample.intervalMs,sample.intervalMs,audioScale)
+    block.push(sample)
+    for (const value of block.finish()) {
+      assert.ok(Math.abs(value)<PCM_LIMIT)
+      if (!sample.massOut) assert.equal(value,0)
+      if (sample.flow>0 && value!==0) heard=true
+      assert.ok(Math.abs(value-pcm.readInt16LE(WAV_SAMPLE_BYTES*count++)/WAV_SCALE)<PCM_TOLERANCE)
+    }
+  }
+  assert.ok(heard)
+  assert.equal(count*WAV_SAMPLE_BYTES,pcm.length)
+  disk.set({heatJ:QUIET_HEAT})
+  const sealed=disk.recording()
+  assert.ok(sealed.samples.some(frame=>frame.pressureBar>1))
+  assert.ok(sealed.samples.every(frame=>!frame.openingArea))
+  assert.ok(Buffer.from(sealed.audioWav,BASE64).subarray(WAV_HEADER).every(byte=>!byte))
+})
+
+test("disk jet spans sub-frame audio blocks at 0.0001× and a checkpoint replays the same signal",async()=>{
+  const update=session(createDisk())
+  await update({autoStudy:true})
+  for (let i=0;i<Math.round(VENT_AT_MS/DISK_INTERVAL_MS);i++) await update({advanceMs:ONE_STEP})
+  const tick={advanceMs:MICRO_INTERVAL_MS,audioRate:INSPECTION_RATE}
+  const first=await update(tick), second=await update(tick)
+  assert.ok("sample" in first && first.checkpoint && "sample" in second)
+  assert.equal(first.sample.ms,second.sample.ms)
+  for (const {sample} of [first,second]) {
+    const chunk=decodePCM(sample.audioPCM)
+    assert.equal(chunk.length,HZ*AUDIO_CHUNK_MS/MS_PER_SECOND)
+    assert.ok(chunk.some(value=>value!==0))
+  }
+  assert.notEqual(second.sample.audioPCM,first.sample.audioPCM)
+  await update({resumeFrom:first.checkpoint.id})
+  const replay=await update(tick)
+  assert.ok("sample" in replay)
+  assert.equal(replay.sample.audioPCM,second.sample.audioPCM)
+})
+
 test("estimated jet noise changes the signal without altering gas exchange or shaft work",()=>{
   const engine=createEngine()
-  engine.set({cycles:1,jetNoise:NO_JET})
+  engine.set({cycles:1,exhaust:NO_JET})
   const dry=engine.recording()
-  engine.set({jetNoise:ESTIMATED_JET})
+  engine.set({exhaust:ESTIMATED_JET})
   const wet=engine.recording()
   assert.notEqual(wet.audioWav,dry.audioWav)
   assert.deepEqual(wet.samples,dry.samples)

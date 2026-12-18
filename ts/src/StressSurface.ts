@@ -1,4 +1,4 @@
-import type { FieldMesh } from "./Recording.ts"
+import type { FieldMesh } from "./StudyPlayback.ts"
 import type { MeshPart } from "./Engine.ts"
 import type { StressResult } from "./Studies.ts"
 import type { Pascals } from "./Units.ts"

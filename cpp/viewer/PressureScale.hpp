@@ -9,15 +9,23 @@ namespace viewer::pressure {
 constexpr double paPerBar=1.e5, mmPerMetre=1.e3, cubicCmPerCubicM=1.e6;
 constexpr double defaultMaxBar=3;
 constexpr float channelMax=255;
-// Shared by the Metal field and the legend. The colour represents absolute
-// pressure. Surface lighting and transparency are confined to the 3D view.
-inline const std::array<simd_float3,5> palette{{
+// Shared by the Metal field and the legend. Each chamber has one gas state.
+using Ramp=std::array<simd_float3,5>;
+inline const Ramp palette{{
     {63,54,166},{36,125,240},{22,199,203},{245,194,64},{229,76,37}
 }};
-inline simd_float3 color(double ratio) {
-    const auto t=std::clamp(ratio,0.,1.)*(palette.size()-1);
-    const auto lo=std::min(std::size_t(t),palette.size()-2);
-    return (palette[lo]+float(t-lo)*(palette[lo+1]-palette[lo]))/channelMax;
+inline const Ramp thermalPalette{{
+    {18,52,140},{68,122,250},{195,51,129},{250,102,36},{255,228,86}
+}};
+constexpr double chamberRangeK=500, ignitionRangeK=2000, incrementK=250;
+inline double expandKelvin(double range,double kelvin) {
+    if (!std::isfinite(kelvin) || kelvin<=range) return range;
+    return std::ceil(kelvin/incrementK)*incrementK;
+}
+inline simd_float3 color(double ratio,const Ramp &ramp=palette) {
+    const auto t=std::clamp(ratio,0.,1.)*(ramp.size()-1);
+    const auto lo=std::min(std::size_t(t),ramp.size()-2);
+    return (ramp[lo]+float(t-lo)*(ramp[lo+1]-ramp[lo]))/channelMax;
 }
 struct Cylinder {
     std::size_t joint, body;

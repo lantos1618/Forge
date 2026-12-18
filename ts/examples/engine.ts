@@ -1,20 +1,84 @@
-import { exhaustSound, exhaustStream } from "../src/ExhaustSound.ts"
-import { b, u, runMode, runModes, maximumSpeed, Mate, createEngine, type Infer, type RigidPose, type Vec3 } from "../src/index.ts"
+import { exhaustSound, exhaustStream, probeSound, probeStream, type EngineAudio } from "../src/ExhaustSound.ts"
+import { b, u, runMode, definePlayback, maximumSpeed, Mate, createEngine, type Infer, type LiveCheckpoint, type RigidPose, type Vec3 } from "../src/index.ts"
 import { direction } from "../src/CoilMesh.ts"
-import { CYCLE_DEG, RAD_PER_RPM, loadReferenceRpm, engineCycle, engineSteps, linkage, valveAt, standardValve, exhaustStartDeg, type EngineSpec } from "../src/EngineCycle.ts"
+import { CYCLE_DEG, RAD_PER_RPM, loadReferenceRpm, engineCycle, engineSteps, linkage, camAt, valveAt,
+  standardValve, standardCamDeg, longestCamDeg, type EngineSpec, type EngineCheckpoint } from "../src/EngineCycle.ts"
+
+export interface EngineKeyframe {
+  readonly atMs:number
+  readonly throttlePct?:number
+  readonly loadMilliNm?:number
+}
+export interface EngineBake {
+  readonly cycles:number
+  readonly playbackScale:number
+  readonly displayStride:number
+  readonly initialRpm:number
+  readonly crankAngleDeg:number
+  readonly throttlePct:number
+  readonly loadMilliNm:number
+  readonly keyframes:readonly EngineKeyframe[]
+}
+
+// Sidebar settings override these starting values. Bake-only steps take
+// effect on the next crank interval and hold until the next change.
+const fullThrottle=100
+export const bakePlan:EngineBake={
+  cycles:27, playbackScale:1, displayStride:1,
+  initialRpm:loadReferenceRpm, crankAngleDeg:405,
+  throttlePct:fullThrottle, loadMilliNm:800,
+  keyframes:[
+    // {atMs:250, throttlePct:45},
+    // {atMs:650, throttlePct:100, loadMilliNm:1000},
+  ],
+}
 
 // Crank centre at the origin, cylinder along +Z, shaft along Y.
 // All CAD dimensions are in mm. The front of the cylinder is sectioned.
-const defaultCycles=8, maxCycles=32, milli=1e-3, defaultLoad=800, maximumLoad=1500, pascalPerBar=1e5, speedScale=8, pressureScale=4e6
+const maxCycles=108, milli=1e-3, maximumLoad=1500, pascalPerBar=1e5, speedScale=8, pressureScale=4e6
 const sparkOptions=["Off","On"], sparkOn=1
-const noiseOptions=["Off","Estimated"], estimated=1
+const sparkLabel=" · Spark"
+const readouts=[
+  {field:"angleDeg",label:"Crank",unit:"°",digits:0},
+  {field:"pressureBar",label:"Gas",unit:"bar abs",digits:2},
+  {field:"temperatureK",label:"Temp",unit:"K",digits:0},
+  {field:"rpm",label:"Shaft",unit:"rpm",digits:0},
+  {field:"torqueNm",label:"Torque",unit:"N·m",digits:2},
+  {field:"mm",label:"Piston",unit:"mm",digits:2},
+  {field:"velocity",label:"Velocity",unit:"m/s",digits:2},
+] as const
+const maxLift=standardValve.liftM/milli, minLift=0.75
+const driveControls=["throttlePct","loadMilliNm"] as const
+const liveGeometryControls=["bore"] as const
+const liveControls=[...driveControls,"heatJ","spark","advanceDeg"] as const
+const badGrab="Expected a finite crank target in degrees or null to release"
+const monitorOverhead=1024
+interface SavedEngine {
+  readonly solver:EngineCheckpoint
+  readonly audio:EngineAudio
+}
+const bakeControls=["cycles"] as const
+const initialControls=[...bakeControls,...driveControls,"initialRpm","crankAngleDeg"] as const
+const badInput="Invalid engine bake setting · "
+const badPlayback="Expected positive playbackScale and a positive integer displayStride"
+const badKeyframe="Expected increasing nonnegative atMs values with a throttle or load change"
+const pinnedControls=["camLift","camDurationDeg","exhaust"] as const
+const exhaustOptions=["Pulse","Estimated","3D air"], estimated=1, resolved=2
+// Match STEP_DEG in EngineCycle.ts and the symmetry-reduced port domain
+// in cad/exhaust.hpp. The cylinder itself always has one thermodynamic state.
+const airStudy={analysis:"0D cylinder · 3D exhaust",resolution:"1° steps · 9 × 9 × 8 exhaust"}
+const orificeStudy={analysis:"0D cylinder · orifice exhaust",resolution:"1° steps · 1 bar outlet"}
 export const controls = b.inputs({
-  runMode, cycles:b.count(defaultCycles,1,maxCycles),
-  crankAngleDeg:b.count(405,0,CYCLE_DEG),
-  initialRpm:b.count(loadReferenceRpm,2400,5000),
-  loadMilliNm:b.count(defaultLoad,0,maximumLoad),
+  runMode,
+  throttlePct:b.count(bakePlan.throttlePct,0,fullThrottle),
+  loadMilliNm:b.count(bakePlan.loadMilliNm,0,maximumLoad),
+  camLift:b.mm(maxLift).range(minLift,maxLift),
+  camDurationDeg:b.count(standardCamDeg,standardCamDeg,longestCamDeg),
+  cycles:b.count(bakePlan.cycles,1,maxCycles),
+  crankAngleDeg:b.count(bakePlan.crankAngleDeg,0,CYCLE_DEG),
+  initialRpm:b.count(bakePlan.initialRpm,2400,5000),
   spark:b.choice(sparkOptions,sparkOn),
-  jetNoise:b.choice(noiseOptions,estimated),
+  exhaust:b.choice(exhaustOptions,resolved),
   heatJ:b.count(24,0,36),
   advanceDeg:b.count(16,0,30),
   bore:b.mm(30).range(28,32),
@@ -35,10 +99,16 @@ const runningFit=0.06, cheekGap=0.3, side=rodThickness/2+cheekGap
 const portRadius=standardValve.portRadiusM/milli, stemRadius=standardValve.stemRadiusM/milli
 const headDepth=5, portX=8, stemLength=14
 const headRadius=4.4, seatDepth=0.8, capRadius=2.8, capDepth=1.6
+const camBase=4.1, camWidth=2.8, camSegments=180, camReduction=2
+const camShaft=1.5, camBack=4, bearingDepth=3, bearingRadius=3, camMarkRadius=0.65
+const rollerRadius=1.1, rollerWidth=3.2, followerRise=1.5, forkWall=0.5, forkWidth=1.4
+const rollerHeight=stemLength+capDepth+followerRise
+const camHeight=rollerHeight+rollerRadius+camBase
 const plugRadius=2.8, plugHeight=10, electrodeProjection=1.1, electrodeRadius=0.75
 const terminalHeight=2
 const origin:Vec3=[0,0,0], identity:RigidPose={translation:origin,rotation:[1,0,0,0]}
-const quarterTurn=Math.PI/2, xyz=3, liveScale=1, recordedScale=0.05
+const crankHandle={bodies:["crank"],center:origin,axis:[0,1,0]} as const
+const quarterTurn=Math.PI/2, xyz=3, liveScale=1
 const aluminium=b.material({
   density:u.kgPerM3(2700),youngsModulus:u.GPa(69),poissonsRatio:0.33,
   yieldStrength:u.MPa(276),friction:0.12,restitution:0.1,color:"#9CB3C6",
@@ -65,9 +135,45 @@ function valve(material:typeof steel) {
   return b.assembly({head,stem,cap})
 }
 
+// The roller centre describes the pitch curve in the rotating cam frame.
+// Offset along the curve normal so the face touches the roller at each lift.
+function camshaft(material:typeof steel,liftMm:number,duration:number) {
+  const contour=Array.from({length:camSegments},(_,i)=>{
+    const phi=2*Math.PI*i/camSegments
+    const {lift,slope}=camAt(liftMm,duration,CYCLE_DEG*i/camSegments)
+    const radius=camBase+rollerRadius+lift, dr=slope*camReduction
+    const offset=rollerRadius/Math.hypot(radius,dr)
+    const radial=radius*(1-offset), tangent=offset*dr
+    return [radial*Math.sin(phi)+tangent*Math.cos(phi),
+            -radial*Math.cos(phi)+tangent*Math.sin(phi)] as const
+  })
+  const shaft=b.circle(camShaft)
+  const lobe=b.poly(contour).cut(shaft).extrude(camWidth).material(material).on(-camWidth/2)
+  const depth=camBack+bearingDepth
+  const axle=shaft.extrude(depth+camWidth/2).material(steel).on(-depth)
+  const nose=duration*Math.PI/CYCLE_DEG
+  const mark=b.circle(camMarkRadius).at(camBase*Math.sin(nose),-camBase*Math.cos(nose))
+    .extrude(flange).material(gold).on(camWidth/2)
+  return b.assembly({lobe,axle,mark})
+}
+
+function follower() {
+  const roller=b.circle(rollerRadius).extrude(rollerWidth).material(bright).on(-rollerWidth/2)
+  const fork=b.rect(forkWidth,followerRise).at(0,-followerRise/2)
+    .add(b.circle(forkWidth/2)).extrude(forkWall).material(steel)
+  return b.assembly({roller,front:fork.on(rollerWidth/2),rear:fork.on(-rollerWidth/2-forkWall)})
+}
+
+function camBearings() {
+  const rise=camHeight-headDepth
+  return b.rect(2*bearingRadius,rise).at(0,-rise/2).add(b.circle(bearingRadius))
+    .cut(b.circle(camShaft+runningFit)).grid(2,1,2*portX,0)
+    .extrude(bearingDepth).material(steel).on(-camBack-bearingDepth)
+}
+
 // Manufacture each group on its own XY sketch plane. The rigid mounts
 // in motionAt() orient the transverse extrusions and place every component.
-export function model({bore,stroke,clearance:gap}:Settings) {
+export function model({bore,stroke,clearance:gap,camLift,camDurationDeg}:Settings) {
   const radius=bore/2, throwRadius=stroke/2
   const bottom=rodLength-throwRadius-skirtDepth
   const deck=rodLength+throwRadius+crownHeight+gap
@@ -134,7 +240,9 @@ export function model({bore,stroke,clearance:gap}:Settings) {
     .cut(b.circle(wristPin)).extrude(reach-side).material(pistonMetal)
   const gudgeon=b.circle(wristPin).extrude(2*reach).material(steel).on(-reach)
   const wrist=b.assembly({gudgeon,front:lug.on(side),rear:lug.on(-reach)})
-  return b.assembly({frame,support,crank,rod,piston,wrist,intake:valve(inlet),exhaust:valve(outlet)})
+  return b.assembly({frame,support,crank,rod,piston,wrist,intake:valve(inlet),exhaust:valve(outlet),
+    intakeCam:camshaft(inlet,camLift,camDurationDeg),exhaustCam:camshaft(outlet,camLift,camDurationDeg),
+    intakeFollower:follower(),exhaustFollower:follower(),camBearings:camBearings()})
     .resolve(parts=>Object.values(parts).map(body=>Mate.fix(body)))
 }
 
@@ -159,19 +267,26 @@ function motionAt(spec:EngineSpec,deg:number,rpm=0) {
   const omega=rpm*RAD_PER_RPM
   const deck=spec.rodM+spec.strokeM/2+u.mm(crownHeight)+spec.clearanceM
   const phase=deg%CYCLE_DEG
+  const exhaustOpen=CYCLE_DEG-(spec.camDurationDeg ?? standardCamDeg)
+  const axleZ=deck+u.mm(camHeight)
   function poppet(x:number,angle:number) {
     const cam=valveAt(spec,angle)
     const z=deck-cam.lift
     const vz=-cam.slope*omega
     const pose:RigidPose={translation:[u.mm(x),0,z],rotation:identity.rotation}
-    return {pose,vector:[u.mm(x),-u.mm(capRadius+runningFit),z+u.mm(stemLength+capDepth/2),0,0,vz]}
+    const shaft=transverse(2*Math.PI*angle/CYCLE_DEG,[u.mm(x),0,axleZ])
+    const tappet=transverse(0,[u.mm(x),0,z+u.mm(rollerHeight)])
+    return {pose,shaft,tappet,vector:[u.mm(x),-u.mm(capRadius+runningFit),z+u.mm(stemLength+capDepth/2),0,0,vz]}
   }
-  const intake=poppet(-portX,phase), exhaust=poppet(portX,phase-exhaustStartDeg)
+  const intake=poppet(-portX,phase), exhaust=poppet(portX,phase-exhaustOpen)
   const poses:Placements={
     frame:identity, support:transverse(0), crank:transverse(theta),
     rod:transverse(rodAngle,[crankX,0,crankZ]), wrist:transverse(0,[0,0,wristZ]),
     piston:{translation:[0,0,wristZ],rotation:identity.rotation},
     intake:intake.pose, exhaust:exhaust.pose,
+    intakeCam:intake.shaft, exhaustCam:exhaust.shaft,
+    intakeFollower:intake.tappet, exhaustFollower:exhaust.tappet,
+    camBearings:transverse(0,[0,0,axleZ]),
   }
   // Sample on the open (-Y) face. Scalar piston speed is positive down,
   // while world +Z points towards the head.
@@ -195,43 +310,108 @@ function flywheelInertia() {
   return annulus(shaftRadius,webRadius,webThickness)+annulus(webRadius,rimRadius,rimThickness)
 }
 
+function validateBake(plan:EngineBake) {
+  function check(name:typeof initialControls[number],value:number) {
+    const {min,max}=controls[name]
+    if (!Number.isSafeInteger(value) || value<min || value>max) throw new RangeError(badInput+name)
+  }
+  for (const name of initialControls) check(name,plan[name])
+  if (!Number.isFinite(plan.playbackScale) || plan.playbackScale<=0 ||
+      !Number.isSafeInteger(plan.displayStride) || plan.displayStride<1) throw new RangeError(badPlayback)
+  let previous=-Infinity
+  for (const step of plan.keyframes) {
+    if (!Number.isFinite(step.atMs) || step.atMs<0 || step.atMs<=previous ||
+        (step.throttlePct===undefined && step.loadMilliNm===undefined)) throw new RangeError(badKeyframe)
+    for (const name of driveControls) if (step[name]!==undefined) check(name,step[name])
+    previous=step.atMs
+  }
+}
+
 export default function createEngineStudy() {
   const design=createEngine({controls,model})
+  const grip:{targetDeg:number|null}={targetDeg:null}
+  function grabCrank(targetDeg:number|null) {
+    if (targetDeg!==null && !Number.isFinite(targetDeg)) throw new RangeError(badGrab)
+    grip.targetDeg=targetDeg
+  }
   function specification():EngineSpec {
-    const {bore,stroke,clearance,initialRpm,spark,heatJ,advanceDeg}=design.settings
+    const {bore,stroke,clearance,initialRpm,spark,heatJ,advanceDeg,throttlePct,camLift,camDurationDeg}=design.settings
     const {piston,wrist,rod}=design.resolve().bodies
     return {boreM:u.mm(bore), strokeM:u.mm(stroke), clearanceM:u.mm(clearance), rodM:u.mm(rodLength),
-      valve:standardValve,
+      throttle:throttlePct/fullThrottle,camDurationDeg,valve:{...standardValve,liftM:u.mm(camLift)},
+      ...(design.settings.exhaust===resolved && {exhaustHeadM:u.mm(headDepth)}),
       pistonKg:piston.mass+wrist.mass, rodKg:rod.mass, inertiaKgM2:flywheelInertia(),
       initialRpm,loadNm:design.settings.loadMilliNm*milli,sparkEnabled:spark===sparkOn,heatJ,advanceDeg}
   }
   function cycle() {return engineCycle(specification(),design.settings.crankAngleDeg)}
-  function stream(cycles=Infinity) {
-    const spec=specification(), startDeg=design.settings.crankAngleDeg
-    const start=motionAt(spec,startDeg).poses
+  // The restore closure holds only the saved quantities and the live owner.
+  // It never keeps an old generator or a chain of prior branches alive.
+  function savedEngine(saved:SavedEngine):LiveCheckpoint {
+    return {bytes:saved.solver.bytes+monitorOverhead,restore:()=>liveStream(saved)}
+  }
+  function stream(plan?:EngineBake,saved?:SavedEngine) {
+    const snapshot=specification(), startDeg=plan?.crankAngleDeg ?? design.settings.crankAngleDeg
+    const analysis=snapshot.exhaustHeadM===undefined ? orificeStudy : airStudy
+    const drive=plan && {...plan}
+    const spec={...snapshot,
+      boreM:saved?.solver.state.bore ?? snapshot.boreM,
+      initialRpm:plan?.initialRpm ?? snapshot.initialRpm,
+      get throttle(){return (drive ?? design.settings).throttlePct/fullThrottle},
+      get loadNm(){return (drive ?? design.settings).loadMilliNm*milli},
+      get heatJ(){return plan ? snapshot.heatJ : design.settings.heatJ},
+      get sparkEnabled(){return plan ? snapshot.sparkEnabled : design.settings.spark===sparkOn},
+      get advanceDeg(){return plan ? snapshot.advanceDeg : design.settings.advanceDeg},
+    } satisfies EngineSpec
+    // Poses remain relative to the actual CAD mesh, even with a start-angle override.
+    const start=motionAt(spec,design.settings.crankAngleDeg).poses
     const bodies=Object.keys(start) as BodyName[]
     const deck=spec.rodM+spec.strokeM/2+u.mm(crownHeight)+spec.clearanceM
+    const {barrel,head}=design.resolve().parts.frame.parts
+    const housing=b.housing(barrel.mat!,{radiusMM:spec.boreM/(2*milli),thicknessMM:liner,
+      lengthMM:barrel.depth,capMM:head.depth,capMaterial:head.mat})
+    const solver=engineSteps(spec,startDeg,plan?.cycles,plan ? undefined : grip,saved?.solver)
     function* frames() {
-      for (const state of engineSteps(spec,startDeg,cycles)) {
+      let cursor=0
+      for (const state of solver) {
+        while (drive && cursor<drive.keyframes.length && drive.keyframes[cursor].atMs<=state.ms) {
+          const step=drive.keyframes[cursor++]
+          for (const name of driveControls) if (step[name]!==undefined) drive[name]=step[name]
+        }
         const {angleDeg,pressureBar,mm,rpm}=state
         const {poses:current,vectors}=motionAt(spec,angleDeg,rpm)
         const height=spec.clearanceM+u.mm(mm)
         const gas=[deck-height,height,spec.boreM/2,pressureBar*pascalPerBar]
-        yield {...state,gas,vectors,maxSpeed:maximumSpeed(vectors),
+        const phaseLabel=state.spark ? state.stroke+sparkLabel : state.stroke
+        yield {...state,...analysis,phaseLabel,gas,vectors,maxSpeed:maximumSpeed(vectors),
+          ...(drive && {inputs:{throttlePct:drive.throttlePct,loadMilliNm:drive.loadMilliNm}}),
           poses:bodies.map(name=>delta(current[name],start[name]))}
+        // The pose reference does not depend on bore. Resolve fresh CAD
+        // masses only when the cylinder and piston have actually changed.
+        if (!plan && spec.boreM!==u.mm(design.settings.bore)) {
+          const {boreM,pistonKg}=specification()
+          spec.boreM=boreM
+          spec.pistonKg=pistonKg
+        }
       }
     }
-    return {bodies,frames:frames()}
+    return {bodies,housing,frames:frames(),checkpoint:solver.checkpoint}
   }
-  function live() {
-    if (design.settings.runMode===runModes.live)
-      return {...stream(),playbackScale:liveScale,speedScale,pressureScale,audio:exhaustStream(design.settings.jetNoise===estimated)}
+  function liveStream(saved?:SavedEngine) {
+    const {checkpoint,...simulation}=stream(undefined,saved)
+    const audio=saved?.audio.fork() ?? (design.settings.exhaust===resolved
+      ? probeStream() : exhaustStream(design.settings.exhaust===estimated))
+    return {...simulation,playbackScale:liveScale,speedScale,pressureScale,audio,
+      checkpoint:()=>savedEngine({solver:checkpoint(),audio:audio.fork()})}
   }
-  function recording() {
-    const {frames,...options}=stream(design.settings.cycles)
+  function bake(overrides:Partial<EngineBake>={}) {
+    const plan={...bakePlan,...design.settings,...overrides}
+    validateBake(plan)
+    const {frames,bodies,housing}=stream(plan)
     const samples=Array.from(frames)
-    const stalled=samples.length<design.settings.cycles*CYCLE_DEG+1
-    return {...options,samples,playbackScale:recordedScale,stalled,audioWav:exhaustSound(samples,design.settings.jetNoise===estimated)}
+    const stalled=samples.length<plan.cycles*CYCLE_DEG+1
+    const audioWav=design.settings.exhaust===resolved ? probeSound(samples) : exhaustSound(samples,design.settings.exhaust===estimated)
+    return {bodies,samples,housing,playbackScale:plan.playbackScale,displayStride:plan.displayStride,
+      pressureScale,speedScale,stalled,audioWav}
   }
   function resolve() {
     const result=design.resolve()
@@ -257,10 +437,11 @@ export default function createEngineStudy() {
     }
     return solids
   }
-  return {
-    controls, set:design.set, get settings(){return design.settings},
+  return definePlayback({
+    controls, crankHandle, grabCrank,
+    set:design.set, get settings(){return design.settings},
     get joints(){return design.joints}, get mechanism(){return design.mechanism},
     hasPhysics:design.hasPhysics,physics:design.physics,stress:design.stress,optimize:design.optimize,
-    mesh,resolve,specification,cycle,recording,live,
-  }
+    mesh,resolve,specification,cycle,
+  },{live:liveStream,bake,liveControls,liveGeometryControls,bakeControls,pinnedControls,readouts})
 }

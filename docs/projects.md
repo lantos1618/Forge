@@ -2,6 +2,20 @@
 
 A project is a folder. Forge opens `ts/examples` by default with `lever.ts` active. Use **File → Open Project…** (⇧⌘O) or the folder button in **Project** to switch folders. Forge keeps the current design running if it belongs to the new folder. Otherwise the viewport waits for you to open a design.
 
+## Command palette
+
+Press **⌘K** or click the magnifying glass by the Forge title. Type a few letters of an action, setting, filename or folder. Search includes collapsed project folders. Use **↑** and **↓** to select a match. **Escape** closes the palette. Searching leaves playback running.
+
+| Input | Result |
+| --- | --- |
+| `>grid` | Show only matching commands. Return toggles the viewport grid. |
+| `@engine` | Show only matching files. Folder paths distinguish duplicate filenames. |
+| **Return** | Run the selected command, open a model, edit the active file or reveal an asset in Finder. |
+| **⌘Return** | Edit the selected TypeScript source without running it. |
+| **⌘E** | Open the current model's source directly. |
+
+The palette follows the current model. Search for a parameter to jump to its control, or find simulation actions and export tools by name. Use **Refresh project files** after adding or moving files outside Forge.
+
 ## Browse and run
 
 Expand folders using their disclosure arrows. A click or the arrow keys select a file. Double-click or press Return on a `.ts` file to run it as the design. **File → Open TypeScript model…** (⌘O) opens a file directly and uses its containing folder as the project if it is outside the current one.
@@ -15,7 +29,11 @@ Expand folders using their disclosure arrows. A click or the arrow keys select a
 
 ## Edit and export
 
-Use **Code** (⌘E) for the current model. **Save & Reload** (⌘S) runs the saved design. **Save As…** (⇧⌘S) creates a new sibling file so relative imports keep working. Each editor keeps its own unsaved changes when switching designs. Saving a helper opened from the tree refreshes the active design in the same project.
+**File → Code** (⌘E) opens the current model beside the viewport. Drag the divider to resize the pane, or double-click it to restore its width. **⌘F** finds text. After 350 ms without typing, Forge evaluates the draft in the model worker. The same applies to imported helpers in the entry file’s directory tree. Drafts execute as trusted Node code.
+
+Compatible edits preserve the running iterator, clock and camera. Runtime control overrides remain in effect unless their defaults changed in the file. A syntax error leaves the last valid model running. A change requiring a new physical setup shows a rebuild message. **⌘S** saves the source and **⌘R** explicitly starts a fresh session from disk. Closing a modified pane offers Save, Cancel and Discard. **Save As…** (⇧⌘S) creates a sibling file. Saving an entry under a new name opens the new model.
+
+See [runtime and state ownership](runtime.md) for the edit rules.
 
 **Tools** exports the active design or selected part. Saving into the project refreshes the file tree. Picking a different row alone leaves the active design and export selection unchanged.
 

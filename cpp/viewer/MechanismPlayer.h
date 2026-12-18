@@ -3,8 +3,10 @@
 @class Viewport, PressureBar;
 
 // Uses the resolved model in memory for the entire drag, including coast-down.
-@interface Interaction : NSObject
+@interface MechanismPlayer : NSObject
 @property(class,nonatomic,readonly) CGFloat transportHeight;
+@property(nonatomic,readonly) NSSegmentedControl *runMode;
+@property(nonatomic,readonly) NSArray<NSButton *> *transportButtons;
 - (BOOL)handleKey:(NSEvent *)event;
 - (instancetype)initWithViewport:(Viewport *)view readout:(NSTextField *)label title:(NSTextField *)title;
 - (void)load:(NSDictionary *)model;

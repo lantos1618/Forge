@@ -1,4 +1,5 @@
 #include "cad/air_solver.hpp"
+#include "cad/exhaust.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -25,6 +26,11 @@ constexpr chamber::Spec chamberGas{bore,depth*spacing,bar,bar,gammaAir,temperatu
 constexpr air::Outlet outlet{{7*mm,-11*mm,5*mm},{2,-2,1},spacing,width,depth};
 constexpr Vec3 direction=outlet.axis/3;
 constexpr double inletOffset=1.5*spacing, roundoff=2e-12, floatTolerance=2e-7;
+constexpr double portRadius=3.5*mm, stemRadius=1.2*mm, head=5*mm, openArea=18*mm*mm;
+constexpr double chargeVolume=20.e-6, chargePressure=3*bar, chargeK=700, interval=50.e-6;
+constexpr double chargeMass=chargeVolume*chargePressure/(airR*chargeK);
+constexpr double chargeEnergy=chargePressure*chargeVolume/(gammaAir-1);
+constexpr double probeTolerance=1.e-7, reversalInterval=5.e-6, afterPulse=1.e-3;
 enum Channel : unsigned { pressure, vx, vy, vz, rho, stride };
 
 void check(bool ok,std::source_location where=std::source_location::current()) {
@@ -144,11 +150,43 @@ void atmosphericExchange() {
         near(s.mass,s.initialMass+s.portMass-s.boundaryMass);
     }
 }
+void breathing() {
+    using air::Exhaust;
+    Exhaust port(portRadius,stemRadius,head), full(portRadius,stemRadius,head,Exhaust::GridMode::full);
+    const auto quiet=port.step(interval,chargeMass,chargeEnergy,chargeVolume,0);
+    check(quiet.probe.empty() && quiet.mass==chargeMass && quiet.energy==chargeEnergy);
+    const auto blow=port.step(interval,chargeMass,chargeEnergy,chargeVolume,openArea);
+    const auto reference=full.step(interval,chargeMass,chargeEnergy,chargeVolume,openArea);
+    check(blow.mass<chargeMass && blow.energy<chargeEnergy && blow.outletPa>bar);
+    check(blow.probe.size()>1 && std::abs(blow.probe.front())<probeTolerance && blow.probe.back()>0);
+    check(blow.probe.size()==reference.probe.size());
+    for (size_t i=0;i<blow.probe.size();++i) check(std::abs(blow.probe[i]-reference.probe[i])<probeTolerance);
+    near(blow.mass,reference.mass);
+    near(blow.energy,reference.energy);
+    near(blow.outletPa,reference.outletPa);
+    const auto& expanded=port.snapshot();
+    const auto& direct=full.snapshot();
+    check(expanded.cellUpdates<direct.cellUpdates);
+    near(expanded.boundaryMass,direct.boundaryMass);
+    near(expanded.portMass,chargeMass-blow.mass);
+    near(expanded.mass,expanded.initialMass+expanded.portMass-expanded.boundaryMass);
+    for (size_t i=0;i<direct.field.size();++i)
+        check(std::abs(expanded.field[i]-direct.field[i])<=floatTolerance*(1+std::abs(direct.field[i])));
+    // A cylinder at ambient pressure initially inhales from the pressurised
+    // port. Test before the outgoing wave can depressurise it and reverse.
+    constexpr double equalEnergy=bar*chargeVolume/(gammaAir-1);
+    const auto back=port.step(reversalInterval,chargeMass,equalEnergy,chargeVolume,openArea);
+    check(back.mass>chargeMass && back.energy>equalEnergy);
+    const auto tail=port.step(afterPulse,back.mass,back.energy,chargeVolume,0);
+    check(tail.mass==back.mass && tail.energy==back.energy && !tail.probe.empty());
+    check(std::abs(tail.probe.back())<std::abs(tail.probe.front()));
+}
 } // namespace
 
 int main() {
     restAndOrientation();
     sealedDuct();
     atmosphericExchange();
+    breathing();
     std::cout<<passed<<'\n';
 }

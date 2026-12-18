@@ -55,6 +55,7 @@ Each output line contains `{"id":…,"ok":true,"result":…}` or `{"id":…,"ok"
 For `examples/engine.ts` and `examples/burst-disk.ts`, samples report `time` in seconds, `pressureBar` in absolute bar and `temperatureK` in kelvin.
 
 - The [engine](../docs/engine.md) adds `angleDeg`, `rpm`, `torqueNm`, `mm` and `velocity` in m/s. `intakeKg` is positive into the cylinder, `exhaustKg` is positive out, and `exhaustJetJ` gives outgoing jet energy in joules. These three quantities describe a single integration step. Downsampling drops the intervening transfers.
+- The engine's `exhaust` choices are Pulse (0), Estimated (1) and 3D air (2, default). In 3D air, `outletPa` is the absolute port pressure and `intervalMs` is the last integration interval. The agent trace omits the raw audio-rate pressure arrays. Use the TypeScript iterator for `probePa`. Set `throttlePct` and `loadMilliNm` to change the operating point.
 - The disk includes `maxZ` in m, `peakStress` in Pa and `openingArea` in m². The cumulative counters `torn` and `sheared` count mesh splits and released rim supports respectively. All triangles remain in the mesh.
 
 For `examples/loaded-arm.ts`, `trace` returns a static sweep of eleven load levels before downsampling. Each sample includes `loadN`, downward tip deflection `mm` and `peakStress` in Pa. Static samples omit time. Use `{"op":"stress","study":"tip","id":"full","values":{"loadN":380}}` to solve only the requested force. Both aluminium studies include an illustrative, uncalibrated `materialLabel` in the trace.

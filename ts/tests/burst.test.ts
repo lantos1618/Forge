@@ -28,6 +28,8 @@ function balances(frames:BurstFrame[]) {
       assert.ok(f.ms>previous.ms)
       const discharged=f.flow*(f.ms-previous.ms)*MS
       assert.ok(Math.abs(previous.mass-f.mass-discharged)<roundoff*start.mass)
+      assert.ok(Math.abs(f.exhaustKg-discharged)<roundoff*start.mass)
+      assert.ok(f.exhaustJetJ>=0 && f.exhaustJetJ<=f.energyOut-previous.energyOut+roundoff)
     }
     const energy=start.internalEnergy+f.heatAdded+f.energyIn-f.energyOut-f.sheetWork-BAR*f.volume
     const mass=start.mass+f.massIn-f.massOut
@@ -72,6 +74,7 @@ test("fracture opens the chamber and bidirectional discharge balances mass and e
   assert.ok(torn>0 && sheared>torn)
   assert.ok(frames.slice(0,torn).every(f=>!f.openingArea && !f.massOut && !f.massIn))
   assert.ok(frames[torn].openingArea>0 && frames[torn].flow>0)
+  assert.ok(frames[torn].exhaustJetJ>0)
   assert.ok(frames.every(f=>f.openingArea>=0 && f.openingArea<=diskArea))
   assert.ok(frames[sheared].mesh.vertices.length>frames[0].mesh.vertices.length)
   const initial=frames[0].mesh.masses.reduce((a,b)=>a+b)

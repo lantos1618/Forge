@@ -31,9 +31,10 @@ struct AirDisplay {
     float4x4 world;
     float3 corner,du,dv,layer;
     uint4 shape;
-    float4 scale; // ambient Pa, pitch mm, asinh knee Pa, asinh limit
+    float4 scale; // ambient Pa or K, pitch mm, asinh knee in same units, asinh limit
     float3 right,up,normal;
     float3 colours[3];
+    float gasConstant; // positive only for the temperature view
 };
 struct AirVertex {
     float4 position [[position]];
@@ -314,7 +315,8 @@ fragment float4 airCell(AirVertex v [[stage_in]], constant AirDisplay &air [[buf
     const auto sample=field[i.x+air.shape.x*(i.y+air.shape.y*i.z)];
     if (sample.density<=0) discard_fragment();
 
-    const float gauge=sample.pressure-air.scale.x;
+    const float value=air.gasConstant>0 ? sample.pressure/(sample.density*air.gasConstant) : sample.pressure;
+    const float gauge=value-air.scale.x;
     const float weight=saturate(asinh(abs(gauge)/air.scale.z)/air.scale.w);
     const float3 colour=mix(air.colours[1],air.colours[gauge>0 ? 2 : 0],weight);
     const bool sliced=air.shape.w==1;

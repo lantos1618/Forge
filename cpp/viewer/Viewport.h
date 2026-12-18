@@ -5,7 +5,7 @@
 
 enum class PressureMode { Off, Volume, Slice };
 // Chamber pose in current world coordinates (mm). The slice normal is
-// perpendicular to the bore axis. Color is the uniform pressure legend RGB.
+// perpendicular to the bore axis. Color is the selected gas legend RGB.
 struct PressureField {
     simd_float3 base, axis, normal, color;
     float radius, length;
@@ -20,6 +20,11 @@ namespace cad::air { struct State; }
 @interface Viewport : MTKView
 @property(nonatomic,copy) void (^picked)(NSInteger);
 @property(nonatomic,copy) void (^orbited)(void);
+// Metal presentation time in monotonic seconds, delivered on the main thread.
+@property(nonatomic,copy) void (^framePresented)(double atSeconds);
+// Zero starts a turn. Unwrapped degrees are relative to the original grip.
+// Releasing the mouse or losing focus ends the gesture with nil.
+@property(nonatomic,copy) void (^crankDrag)(NSNumber *deltaDegrees);
 // The grab and its target are world points in millimetres. Body indices
 // correspond to the ordered list of rigid roots in the resolved scene.
 @property(nonatomic,copy) void (^grabBegan)(NSUInteger body, simd_float3 worldPoint);
@@ -29,7 +34,8 @@ namespace cad::air { struct State; }
 // World coordinates (m) and instantaneous velocity (m/s) as x,y,z,vx,vy,vz.
 @property(nonatomic,copy) NSArray<NSNumber *> *studyVectors;
 // Axial chamber for recorded motion. Base Z, height, radius (m) and pressure (Pa).
-@property(nonatomic,copy) NSArray<NSNumber *> *studyGas;
+// Supply the solved gas temperature for thermal colour or nil for pressure.
+- (void)applyStudyGas:(NSArray<NSNumber *> *)gas temperatureK:(NSNumber *)temperature;
 @property(nonatomic) BOOL showStudyVectors;
 // Color solved wire and flexure stresses relative to the material's yield.
 @property(nonatomic) BOOL showStress;
@@ -48,9 +54,14 @@ namespace cad::air { struct State; }
 // Peak bending stress / yield by rigid root. A negative value means no data.
 - (void)applyBodyStress:(const std::vector<float>&)ratios;
 - (void)applyPressure:(const std::vector<PressureField>&)fields;
-// Null clears the outer gas field. The range is symmetric about ambient, in Pa.
-- (void)applyAir:(const cad::air::State *)state range:(float)range;
+// Range is symmetric about ambient in K when ambientK is positive, otherwise Pa.
+- (void)applyAir:(const cad::air::State *)state range:(float)range ambientK:(float)ambientK;
 - (void)cancelGrab;
+// World millimetres. The marker follows the projected location through
+// camera changes and stays visible through the chamber walls.
+- (simd_float3)listenerPositionMM;
+- (void)showMicrophoneAtMM:(simd_float3)position;
+- (void)hideMicrophone;
 - (void)orient:(viewer::View)view;
 - (void)fitSelection:(BOOL)selection;
 - (void)toggleHidden:(NSInteger)index;

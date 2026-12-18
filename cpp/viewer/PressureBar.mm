@@ -1,4 +1,5 @@
 #import "PressureBar.h"
+#import "GasMonitor.h"
 #import "Viewport.h"
 #import <QuartzCore/QuartzCore.h>
 #include "PressureScale.hpp"
@@ -10,7 +11,8 @@ using namespace viewer::pressure;
 using cad::mechanism::Config;
 using cad::mechanism::State;
 constexpr CGFloat panelHeight=73, topRow=43, valueY=9, labelHeight=18, pad=12;
-constexpr CGFloat scaleLeft=284, scaleWidth=180, scaleY=49, scaleHeight=7, markerWidth=3;
+constexpr CGFloat fieldWidth=158, modesLeft=178, modesWidth=140, selectorHeight=26, selectorFont=12;
+constexpr CGFloat scaleLeft=346, scaleWidth=114, scaleY=49, scaleHeight=7, markerWidth=3;
 constexpr CGFloat offsetLeft=350, sliderWidth=120, buttonWidth=78;
 constexpr float maxOffset=0.99f;
 constexpr CGFloat valveRow=36, valveLeft=203, valveWidth=181;
@@ -25,6 +27,7 @@ double gramsPerSecond(double flow) {
 }
 constexpr double legendIncrementBar=0.1, halfReadoutBar=0.005;
 enum class PilotMode : NSInteger { Supply, Vent };
+enum class GasField : NSInteger { Pressure, Temperature };
 struct Passage {
     simd_float3 base,axis;
     float length,radius,inner;
@@ -37,6 +40,13 @@ NSString *const pilotTitle=@"Pilot connection";
 NSString *const switchHelp=@"Switch the pilot between supply and atmosphere. The shuttle responds to pressure.";
 NSString *const pilotHelp=@"The marker follows the pilot. The annulus, side port and cylinder share one pressure. Hover over the values for details.";
 NSString *const valveValues=@"Pilot %.2f  Cylinder %.2f bar abs  Lip %.0f µm";
+NSString *const valveTemperatures=@"Pilot %.1f K  Cylinder %.1f K  Lip %.0f µm";
+NSString *const uniformTemperature=@"%.1f K  %.2f bar abs  %.2f cm³  %.2f N";
+NSString *const kelvinFormat=@"%.0f K", *const airKelvin=@"Air ΔT", *const warm=@"+%g K";
+NSString *const extrema=@"Air %.1f – %.1f K", *const noAir=@"No air cells";
+NSString *const airThermalHelp=@"Temperature change from %.2f K outside the valve. Each fluid cell uses its own pressure and density. Blue is cooler, red is warmer. Arrows show velocity.";
+NSString *const chamberThermalHelp=@"Uniform gas temperature in kelvin. The marker follows the first chamber. No solid temperatures are inferred.";
+NSString *const pilotThermalHelp=@"Each chamber has one gas temperature. The marker follows the pilot. The annulus and side port share the cylinder temperature.";
 NSString *const outletFormat=@"Outlet %.2f  Peak %.2f bar abs";
 NSString *const airTitle=@"Air Δp", *const below=@"−%g", *const above=@"+%g bar";
 NSString *const airHelp=@"Blue is below ambient pressure, red is above. The symmetric asinh scale expands small pressure changes near ambient. Arrows show velocity projected into the view or the slice. Solid cells are blank.";
@@ -48,8 +58,10 @@ NSString *const inletHelp=@"Supply to pilot, past the lip into the ram and out t
 constexpr auto badGeometry="Invalid chamber visualisation coordinates";
 NSString *const chamber=@"chamber", *const baseKey=@"base", *const normalKey=@"sliceNormal", *const nameKey=@"name";
 NSString *const title=@"Pressure", *const zero=@"0", *const maxFormat=@"%g bar abs";
-NSString *const values=@"Uniform   %.2f bar abs    %.2f cm³    %.0f K    %.2f N";
-NSString *const heat=@"   +%.2f J", *const named=@"%@    %@", *const lineBreak=@"\n";
+NSString *const fieldTitle=@"Gas field", *const viewTitle=@"Gas display";
+NSArray<NSString *> *const quantities=@[title,@"Thermal"];
+NSString *const values=@"%.2f bar abs  %.2f cm³  %.1f K  %.2f N";
+NSString *const heat=@"  +%.2f J", *const named=@"%@    %@", *const lineBreak=@"\n";
 NSString *const help=@"Uniform pressure in a sealed chamber. The colour follows the solver's absolute pressure. The legend marker and readout follow the first chamber.";
 NSString *const offsetTip=@"Move the lengthwise slice across the bore. Positive offsets follow the slice normal.";
 NSString *const centreTip=@"Centre the slice", *const offsetFormat=@"%.1f mm";
@@ -64,18 +76,18 @@ simd_float3 point(NSArray *a) {
 
 @implementation PressureBar {
     __weak Viewport *_view;
-    NSSegmentedControl *_modes,*_connection;
+    NSSegmentedControl *_modes,*_connection,*_quantity;
     NSSlider *_slice;
     NSButton *_centre;
-    NSTextField *_values, *_high, *_flows, *_title;
+    NSTextField *_values, *_high, *_flows;
     CALayer *_marker;
     NSArray *_joints;
     std::vector<Cylinder> _chambers;
     std::vector<PressureField> _fields;
     std::vector<Passage> _passages;
     NSTextField *_outlet,*_airTitle,*_below,*_above;
-    CAGradientLayer *_airRamp;
-    double _airRange;
+    CAGradientLayer *_airRamp,*_ramp;
+    double _airRange,_airDeltaK,_ambientK,_maxK;
     std::optional<cad::qev::Spec> _valve;
     double _cylinderLength;
     double _maxBar;
@@ -95,7 +107,14 @@ simd_float3 point(NSArray *a) {
         [panel addSubview:field];
         return field;
     };
-    _title=label(title,pad,topRow,70);
+    _quantity=[NSSegmentedControl segmentedControlWithLabels:quantities trackingMode:NSSegmentSwitchTrackingSelectOne
+        target:self action:@selector(fieldChanged:)];
+    _quantity.frame=NSMakeRect(pad,topRow-4,fieldWidth,selectorHeight);
+    _quantity.font=[NSFont systemFontOfSize:selectorFont];
+    _quantity.segmentDistribution=NSSegmentDistributionFillEqually;
+    _quantity.accessibilityLabel=fieldTitle;
+    _quantity.selectedSegment=NSInteger(GasField::Pressure);
+    [panel addSubview:_quantity];
     _connection=[NSSegmentedControl segmentedControlWithLabels:connections trackingMode:NSSegmentSwitchTrackingSelectOne
         target:self action:@selector(changePilot:)];
     _connection.frame=NSMakeRect(pad,panelHeight, valveWidth,26);
@@ -123,26 +142,21 @@ simd_float3 point(NSArray *a) {
     [panel.layer addSublayer:_airRamp];
     _modes=[NSSegmentedControl segmentedControlWithLabels:labels trackingMode:NSSegmentSwitchTrackingSelectOne
         target:self action:@selector(modeChanged:)];
-    _modes.frame=NSMakeRect(80,topRow-4,168,26);
+    _modes.frame=NSMakeRect(modesLeft,topRow-4,modesWidth,selectorHeight);
+    _modes.font=_quantity.font;
     _modes.segmentDistribution=NSSegmentDistributionFillEqually;
-    _modes.accessibilityLabel=title;
+    _modes.accessibilityLabel=viewTitle;
     _modes.selectedSegment=NSInteger(PressureMode::Volume);
     _modes.toolTip=help;
     [panel addSubview:_modes];
     label(zero,scaleLeft-14,topRow,12);
     _high=label(maxFormat,scaleLeft+scaleWidth+8,topRow,82);
-    auto ramp=[CAGradientLayer layer];
-    ramp.frame=NSMakeRect(scaleLeft,scaleY,scaleWidth,scaleHeight);
-    ramp.cornerRadius=scaleHeight/2;
-    ramp.startPoint=CGPointMake(0,0.5);
-    ramp.endPoint=CGPointMake(1,0.5);
-    auto colors=[NSMutableArray array];
-    for (auto c:palette) {
-        c/=channelMax;
-        [colors addObject:(id)[NSColor colorWithSRGBRed:c.x green:c.y blue:c.z alpha:1].CGColor];
-    }
-    ramp.colors=colors;
-    [panel.layer addSublayer:ramp];
+    _ramp=[CAGradientLayer layer];
+    _ramp.frame=NSMakeRect(scaleLeft,scaleY,scaleWidth,scaleHeight);
+    _ramp.cornerRadius=scaleHeight/2;
+    _ramp.startPoint=CGPointMake(0,0.5);
+    _ramp.endPoint=CGPointMake(1,0.5);
+    [panel.layer addSublayer:_ramp];
     _marker=[CALayer layer];
     _marker.backgroundColor=NSColor.whiteColor.CGColor;
     _marker.cornerRadius=markerWidth/2;
@@ -161,16 +175,21 @@ simd_float3 point(NSArray *a) {
     _centre.bordered=NO;
     _centre.toolTip=centreTip;
     [panel addSubview:_centre];
+    _monitor=[[GasMonitor alloc] initWithPanel:panel viewport:view];
     [self clear];
     return self;
 }
 - (void)clear {
+    [_monitor clear];
     _panel.hidden=YES;
     _chambers.clear();
     _fields.clear();
     _passages.clear();
     _airRange=viewer::air::rangePa;
-    [_view applyAir:nullptr range:0];
+    _airDeltaK=viewer::air::rangeK;
+    _maxK=chamberRangeK;
+    _ambientK=0;
+    [_view applyAir:nullptr range:0 ambientK:0];
     _valve.reset();
     _joints=nil;
     [_view applyPressure:_fields];
@@ -184,7 +203,6 @@ simd_float3 point(NSArray *a) {
     _maxBar=defaultMaxBar;
     _valve=config.quickExhaust;
     _connection.hidden=_flows.hidden=!_valve;
-    _title.toolTip=_modes.toolTip=_valve ? pilotHelp : help;
     const auto height=panelHeight+(_valve ? valveRow : 0)+(config.outlet ? airRow : 0);
     [_panel setFrameSize:NSMakeSize(_panel.frame.size.width,height)];
     _outlet.hidden=_airTitle.hidden=_below.hidden=_above.hidden=_airRamp.hidden=!config.outlet;
@@ -192,6 +210,7 @@ simd_float3 point(NSArray *a) {
         const auto& link=config.joints.at(_valve->cylinder);
         if (!link.chamber) throw std::invalid_argument(badGeometry);
         _cylinderLength=link.chamber->initialLength;
+        _ambientK=link.chamber->temperature;
         _airRange=std::max(_airRange,_valve->supply-link.chamber->backPressure);
         _maxBar=std::max(_maxBar,std::ceil(_valve->supply/paPerBar));
         for (NSDictionary *entry in passages) {
@@ -214,7 +233,29 @@ simd_float3 point(NSArray *a) {
         _maxBar=std::max(_maxBar,std::ceil(spec.pressure/paPerBar));
     }
     _panel.hidden=_chambers.empty();
-    if (!_panel.hidden) [self modeChanged:nil];
+    [_monitor configure:config cylinders:_chambers joints:_joints];
+    if (!_panel.hidden) [self fieldChanged:nil];
+}
+- (BOOL)thermal { return _quantity.selectedSegment==NSInteger(GasField::Temperature); }
+- (void)fieldChanged:(id)sender {
+    const auto thermal=self.thermal;
+    _quantity.toolTip=_modes.toolTip=thermal ? (_valve ? pilotThermalHelp : chamberThermalHelp) : (_valve ? pilotHelp : help);
+    _airTitle.stringValue=thermal ? airKelvin : airTitle;
+    _airTitle.toolTip=_below.toolTip=_above.toolTip=thermal ?
+        [NSString stringWithFormat:airThermalHelp,_ambientK] : airHelp;
+    auto colors=[NSMutableArray array];
+    for (auto c:thermal ? thermalPalette : palette) {
+        c/=channelMax;
+        [colors addObject:(id)[NSColor colorWithSRGBRed:c.x green:c.y blue:c.z alpha:1].CGColor];
+    }
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    _ramp.colors=colors;
+    [CATransaction commit];
+    if (sender && _modes.selectedSegment==NSInteger(PressureMode::Off))
+        _modes.selectedSegment=NSInteger(PressureMode::Volume);
+    [self modeChanged:nil];
+    if (sender && self.redisplay) self.redisplay();
 }
 - (void)modeChanged:(id)sender {
     _view.pressureMode=PressureMode(_modes.selectedSegment);
@@ -233,10 +274,12 @@ simd_float3 point(NSArray *a) {
 }
 - (void)update:(const State&)state poses:(const std::vector<simd_float4x4>&)poses {
     if (_chambers.empty()) return;
-    // Keep one common scale. Expand only for new pressure highs.
+    const BOOL thermal=self.thermal;
+    // Keep separate high-water marks so switching fields is reversible.
     for (const auto& c:_chambers) {
         const auto p=state.joints[c.joint].pressure/paPerBar;
         if (p>_maxBar+halfReadoutBar) _maxBar=std::ceil(p/legendIncrementBar)*legendIncrementBar;
+        _maxK=expandKelvin(_maxK,state.joints[c.joint].temperature);
     }
     _fields.clear();
     auto lines=[NSMutableArray array];
@@ -245,7 +288,8 @@ simd_float3 point(NSArray *a) {
         const auto& j=state.joints[c.joint];
         const auto pose=poses[c.body];
         const double p=j.pressure/paPerBar;
-        const auto hue=color(p/_maxBar), normal=c.direction(pose,c.normal);
+        const auto hue=thermal ? color(j.temperature/_maxK,thermalPalette) : color(p/_maxBar);
+        const auto normal=c.direction(pose,c.normal);
         double length=c.length(j.volume);
         if (_valve && c.joint==_valve->cylinder) {
             // The working volume also includes the passages. Only the ram
@@ -260,28 +304,43 @@ simd_float3 point(NSArray *a) {
             }
         }
         _fields.push_back({c.origin(pose),c.direction(pose,c.axis),normal,hue,float(c.radius),float(length),0,sliceRadius});
-        NSString *line=[NSString stringWithFormat:values,p,j.volume*cubicCmPerCubicM,j.temperature,j.gasForce];
+        NSString *line=thermal ?
+            [NSString stringWithFormat:uniformTemperature,j.temperature,p,j.volume*cubicCmPerCubicM,j.gasForce] :
+            [NSString stringWithFormat:values,p,j.volume*cubicCmPerCubicM,j.temperature,j.gasForce];
         if (j.heatAdded>0) line=[line stringByAppendingFormat:heat,j.heatAdded];
         if (!_valve && lines.count==0) _values.stringValue=line;
         [lines addObject:[NSString stringWithFormat:named,_joints[c.joint][nameKey],line]];
     }
     if (const auto& q=state.quickExhaust) {
         _connection.selectedSegment=NSInteger(q->supplying?PilotMode::Supply:PilotMode::Vent);
-        _values.stringValue=[NSString stringWithFormat:valveValues,
-            state.joints[_valve->pilot].pressure/paPerBar,state.joints[_valve->cylinder].pressure/paPerBar,
-            q->lipGap*micronsPerMetre];
+        const auto& pilot=state.joints[_valve->pilot];
+        const auto& cylinder=state.joints[_valve->cylinder];
+        _values.stringValue=thermal ?
+            [NSString stringWithFormat:valveTemperatures,pilot.temperature,cylinder.temperature,q->lipGap*micronsPerMetre] :
+            [NSString stringWithFormat:valveValues,pilot.pressure/paPerBar,cylinder.pressure/paPerBar,q->lipGap*micronsPerMetre];
         if (const auto& air=state.air) {
             const double magnitude=std::max(air->ambient,air->peakPressure-air->ambient);
             if (magnitude>_airRange) _airRange=std::ceil(magnitude/paPerBar)*paPerBar;
-            _below.stringValue=[NSString stringWithFormat:below,_airRange/paPerBar];
-            _above.stringValue=[NSString stringWithFormat:above,_airRange/paPerBar];
-            _outlet.stringValue=[NSString stringWithFormat:outletFormat,
-                air->outletPressure/paPerBar,air->peakPressure/paPerBar];
-            _outlet.toolTip=[NSString stringWithFormat:airDetails,
-                air->grid.width,air->grid.width,air->grid.depth,air->grid.spacing*mmPerMetre,
-                air->peakSpeed,air->portMass*mgPerKg,air->boundaryMass*mgPerKg,
-                air->mass*mgPerKg,air->initialMass*mgPerKg];
-            [_view applyAir:&*air range:float(_airRange)];
+            if (thermal) {
+                const auto temps=viewer::air::temperatures(*air);
+                if (temps) {
+                    const auto change=std::max(_ambientK-temps->low,temps->high-_ambientK);
+                    _airDeltaK=std::max(_airDeltaK,std::ceil(change/viewer::air::rangeK)*viewer::air::rangeK);
+                }
+                _outlet.stringValue=temps ? [NSString stringWithFormat:extrema,temps->low,temps->high] : noAir;
+                _outlet.toolTip=_airTitle.toolTip;
+            } else {
+                _outlet.stringValue=[NSString stringWithFormat:outletFormat,
+                    air->outletPressure/paPerBar,air->peakPressure/paPerBar];
+                _outlet.toolTip=[NSString stringWithFormat:airDetails,
+                    air->grid.width,air->grid.width,air->grid.depth,air->grid.spacing*mmPerMetre,
+                    air->peakSpeed,air->portMass*mgPerKg,air->boundaryMass*mgPerKg,
+                    air->mass*mgPerKg,air->initialMass*mgPerKg];
+            }
+            const auto limit=thermal ? _airDeltaK : _airRange/paPerBar;
+            _below.stringValue=[NSString stringWithFormat:below,limit];
+            _above.stringValue=[NSString stringWithFormat:thermal ? warm : above,limit];
+            [_view applyAir:&*air range:float(thermal ? _airDeltaK : _airRange) ambientK:float(thermal ? _ambientK : 0)];
         }
         _flows.toolTip=q->supplying ? inletHelp : ventHelp;
         _flows.stringValue=q->supplying ?
@@ -290,9 +349,9 @@ simd_float3 point(NSArray *a) {
                 gramsPerSecond(q->peakVentFlow),gramsPerSecond(q->peakExhaustFlow)];
     }
     _values.toolTip=[lines componentsJoinedByString:lineBreak];
-    _high.stringValue=[NSString stringWithFormat:maxFormat,_maxBar];
+    _high.stringValue=[NSString stringWithFormat:thermal ? kelvinFormat : maxFormat,thermal ? _maxK : _maxBar];
     const auto source=_valve ? _valve->pilot : _chambers.front().joint;
-    const auto ratio=state.joints[source].pressure/(paPerBar*_maxBar);
+    const auto ratio=thermal ? state.joints[source].temperature/_maxK : state.joints[source].pressure/(paPerBar*_maxBar);
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
     _marker.frame=NSMakeRect(scaleLeft+ratio*scaleWidth-markerWidth/2,scaleY-4,markerWidth,scaleHeight+8);

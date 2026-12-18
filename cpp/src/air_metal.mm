@@ -24,7 +24,7 @@ constexpr int exterior=-1,firstWall=-2;
 constexpr unsigned maxBatch=6,groupSize=128;
 constexpr double predictionSafety=0.98;
 enum Buffer : unsigned { Before, After, Neighbors, Velocities, Loads, Statistics, Parameters,
-                         PortCells, BatchSettings, Finish, DensityTail, LeafMap, LeafGrid };
+                         PortCells, BatchSettings, Finish, DensityTail, LeafMap, LeafGrid, NextTail };
 
 // Mirrors the shader layout. The reference Valve remains in double precision.
 struct Gas {
@@ -44,7 +44,7 @@ struct Step {
     float ambientEnergy, gamma, ratio, wallFloor;
     float mass, momentum, energy;
     unsigned count;
-    float wallTime;
+    float wallTime, lowMachSpeed, velocityCorrection;
 };
 struct Run {
     Step step;
@@ -192,7 +192,7 @@ class Metal final : public Accelerator {
     Storage<Links> links;
     AirLod lod;
     Storage<simd_uint2> leaves;
-    Storage<float> velocities,densityTail;
+    Storage<float> velocities;
     Storage<Run> run;
     Storage<Coupling> settings;
     Storage<WallFace> faces;
@@ -202,10 +202,14 @@ class Metal final : public Accelerator {
     // wave never forces us to accept a stale source or an unstable step.
     struct Frame {
         Storage<Gas> gas;
-        Storage<float> loads;
+        Storage<float> loads, tail;
         Storage<Reduction> stats;
     };
     std::array<Frame,maxBatch+1> frames;
+    void publish(unsigned index) {
+        std::swap(frames.front().gas,frames[index].gas);
+        std::swap(frames.front().tail,frames[index].tail);
+    }
     unsigned groups,partials;
     Step params{};
 
@@ -228,11 +232,12 @@ public:
         params.ambientEnergy=d.atmosphere.energy;
         params.gamma=d.gamma;
         params.wallFloor=Domain::minWallRatio;
+        params.lowMachSpeed=Domain::lowMachLimit*params.ambient.sound;
         params.count=d.count;
         links.reserve(p.device,d.count);
-        densityTail.reserve(p.device,d.count);
         for (auto& f:frames) {
             f.gas.reserve(p.device,d.count);
+            f.tail.reserve(p.device,d.count);
             f.stats.reserve(p.device,partials);
         }
         d.state.backend=metalBackend;
@@ -251,7 +256,7 @@ public:
         for (auto i:d.cells) {
             grid[i].fluid=1;
             frames.front().gas.ptr[i]=pack(d,d.gas[i],d.primitive[i]);
-            densityTail.ptr[i]=float(d.gas[i].density-frames.front().gas.ptr[i].q.w);
+            frames.front().tail.ptr[i]=float(d.gas[i].density-frames.front().gas.ptr[i].q.w);
         }
         for (auto i:d.ports) grid[i].inlet=1;
         for (unsigned a=0;a<Domain::dimensions;++a) {
@@ -276,7 +281,7 @@ public:
         if (!d.state.transportSteps) return;
         for (auto i:d.cells) {
             readCell(d,i,frames.front().gas.ptr[i]);
-            if (d.state.backend==coupledBackend) d.gas[i].density+=densityTail.ptr[i];
+            d.gas[i].density+=frames.front().tail.ptr[i];
         }
     }
 
@@ -284,6 +289,7 @@ private:
     Step parameters(const Domain& d,const Pass& pass) const {
         auto s=params;
         s.ratio=pass.dt/d.grid.spacing;
+        s.velocityCorrection=d.velocityCorrection();
         const auto& src=pass.flux;
         if (!src.mass && !src.energy) return s;
         if (d.ports.empty()) throw std::runtime_error(Domain::invalidMask);
@@ -310,7 +316,6 @@ private:
             auto encoder=[command computeCommandEncoder];
             if (!encoder) throw std::runtime_error(submitFailure);
             [encoder setComputePipelineState:pipeline.kernel];
-            [encoder setBuffer:densityTail.buffer offset:0 atIndex:DensityTail];
             [encoder setBuffer:links.buffer offset:0 atIndex:Neighbors];
             [encoder setBuffer:velocities.buffer offset:0 atIndex:Velocities];
             for (unsigned k=0;k<count;++k) {
@@ -318,6 +323,8 @@ private:
                 const Step s=parameters(d,passes[k]);
                 [encoder setBuffer:frames[k].gas.buffer offset:0 atIndex:Before];
                 [encoder setBuffer:next.gas.buffer offset:0 atIndex:After];
+                [encoder setBuffer:frames[k].tail.buffer offset:0 atIndex:DensityTail];
+                [encoder setBuffer:next.tail.buffer offset:0 atIndex:NextTail];
                 [encoder setBuffer:next.loads.buffer offset:0 atIndex:Loads];
                 [encoder setBuffer:next.stats.buffer offset:0 atIndex:Statistics];
                 [encoder setBytes:&s length:sizeof(s) atIndex:Parameters];
@@ -392,7 +399,6 @@ private:
                 [encoder setBuffer:run.buffer offset:0 atIndex:Parameters];
                 [encoder setBuffer:ports.buffer offset:0 atIndex:PortCells];
                 [encoder setBuffer:settings.buffer offset:0 atIndex:BatchSettings];
-                [encoder setBuffer:densityTail.buffer offset:0 atIndex:DensityTail];
             };
             const auto newStage=[&] {
                 [encoder endEncoding];
@@ -414,6 +420,8 @@ private:
                 }
                 [encoder setComputePipelineState:transport];
                 [encoder setBuffer:frames[1-k%2].gas.buffer offset:0 atIndex:After];
+                [encoder setBuffer:frames[k%2].tail.buffer offset:0 atIndex:DensityTail];
+                [encoder setBuffer:frames[1-k%2].tail.buffer offset:0 atIndex:NextTail];
                 [encoder dispatchThreadgroups:MTLSizeMake(groups,1,1) threadsPerThreadgroup:MTLSizeMake(groupSize,1,1)];
             }
             if (timer.enabled()) newStage();
@@ -435,7 +443,7 @@ public:
         unsigned particles=d.count;
         if (d.state.adaptive) {
             leaves.reserve(pipeline.device,d.count);
-            lod.update(d.state,d.cells,links.ptr,frames.front().gas.ptr,densityTail.ptr,
+            lod.update(d.state,d.cells,links.ptr,frames.front().gas.ptr,frames.front().tail.ptr,
                        leaves.ptr,params.gamma,d.speedBound);
             particles=unsigned(d.state.leafCells);
             groups=std::max(1u,(particles+groupSize-1)/groupSize);
@@ -466,7 +474,10 @@ public:
         // instantaneous wave speed every pass and requests more work if needed.
         do {
             const unsigned previous=r.passes;
-            const double cflStep=settings.ptr->cfl*d.grid.spacing/(r.wave+d.wallSpeed);
+            // Include the low-Mach CFL on the first submission too. Otherwise
+            // every slow moving wall would need an extra command buffer.
+            const double cflStep=!r.passes ? d.stableStep()
+                                           : settings.ptr->cfl*d.grid.spacing/(r.wave+d.wallSpeed);
             const auto stepsLeft=batch.steps-r.rigid;
             const double predicted=stepsLeft*std::ceil(batch.dt/cflStep)+std::ceil(r.remaining/cflStep);
             const bool quiet=!r.active && d.wallSpeed<Domain::velocityTolerance && batch.supplying && !r.passes;
@@ -474,7 +485,7 @@ public:
             submitBatch(d,slots);
             if (r.failed || (r.passes==previous && (r.rigid!=batch.steps || r.remaining>0)))
                 throw std::runtime_error(invalidBatch);
-            if ((r.passes-previous)%2) std::swap(frames.front().gas,frames[1].gas);
+            if ((r.passes-previous)%2) publish(1);
         } while (r.rigid<batch.steps || r.remaining>0);
 
         auto& state=d.state;
@@ -531,7 +542,9 @@ public:
             // Choked forward discharge is independent of downstream pressure.
             // Predict a short batch. Never predict reverse flow, whose source
             // distribution needs the actual inlet cell masses and energies.
-            if (batch && candidate.flux.mass>=0 && next.remaining()>0) {
+            // A corrected pass needs the actual gas speed from the previous
+            // pass. Only speculate while the unmodified flux still applies.
+            if (batch && !d.velocityCorrection() && candidate.flux.mass>=0 && next.remaining()>0) {
                 auto trial=candidate;
                 auto clock=next;
                 while (n<maxBatch && clock.remaining()>0) {
@@ -557,7 +570,7 @@ public:
             unsigned valid=1;
             for (;valid<n;++valid) {
                 const auto& pass=passes[valid];
-                if (pass.dt>d.stableStep() || !d.needsTransport(pass.flux)) break;
+                if (d.velocityCorrection() || pass.dt>d.stableStep() || !d.needsTransport(pass.flux)) break;
                 auto trial=valve;
                 auto clock=step;
                 clock.tick(trial,d.port(),pass.dt);
@@ -567,7 +580,7 @@ public:
                 step=clock;
             }
             batch=valid==n;
-            std::swap(frames.front().gas,frames[valid].gas);
+            publish(valid);
         }
     }
 };

@@ -83,6 +83,8 @@ Pass `chamber: b.chamber({bore, initialLength, pressure, backPressure, gamma, te
 
 The optional `base` is the centre of the closed end in initial world mm, defaulting to the origin. The cylinder extends along the positive slide axis. Give `sliceNormal` a nonzero direction perpendicular to the axis or omit it for an automatic perpendicular. Both follow the first body. These fields place the pressure overlay and its longitudinal slice. They do not alter the slide force or add a printable part.
 
+An optional `housing` on the chamber or study describes a cylindrical pressure shell for camera audio. Use `b.housing(material, {radiusMM, thicknessMM, lengthMM, capMM})` with the internal radius, wall thickness, unsupported length and fixed end thickness in mm. The optional `capMaterial` overrides the barrel material for the end. The optional `dampingRatio` defaults to 0.02 and must lie strictly between zero and one. Use the full pressure-bearing geometry even for a cutaway. This reduced acoustic model needs a pressure history and applies no reaction forces to the solver.
+
 Positive travel expands the chamber. The lower limit must leave a positive gas length. The solver recomputes volume from actual slide position, updates gas energy for volume work and any prescribed heat, and applies the pressure difference times bore area along the slide. Back pressure stays constant. The chamber assumes a perfect seal, uniform ideal gas and constant specific heats. It does not infer a pressure boundary from the mesh or resolve ports, chemical kinetics or spatial flow.
 
 ### Pilot-operated exhaust
@@ -170,16 +172,48 @@ The tetrahedral mesh has `nx`, `ny`, `nz` cells along the three axes. The node a
 
 ## Live and baked studies
 
-**Live** computes the requested state on demand. **Baked** lets the viewer scrub through a finite set of results. Guided slides support both automatically. Interactive mechanisms use **Capture** and **Finish** to build a replay of the actual interactions. Returning to Live resumes from the latest solved state.
+**Live** computes the requested state on demand. **Baked** lets the viewer scrub through a finite set of results. Guided slides support both automatically. Interactive mechanisms use **Capture** and **Finish** to record a replay. Returning to Live on a mechanism resumes its retained world.
 
-For a custom solver, include the exported `runMode` control in `b.inputs` and expose `live()` and `recording()` on the model returned to the viewer. Either method may return a promise. The [study types](ts/src/Recording.ts) define the shared frame format.
+Include the exported `runMode` in `b.inputs` and return `definePlayback(design, {live, bake, kind, liveControls, liveGeometryControls, bakeControls, pinnedControls, readouts})`. Only `live` and `bake` are required. Both can be async functions. The helper attaches mode-aware `live()` and explicit `recording()` providers to the same reactive design. Existing factories can still implement these methods directly. The [study types](ts/src/StudyPlayback.ts) define the frame format.
+
+Control lists use keys from the design's inputs. The helper includes geometry edits in the live set automatically. A bake control cannot also be live. Supply `kind` to select the axis. The viewer owns playback, layout, key bindings, seeking and audio timing.
+
+Each optional `StudyReadout` declares a numeric `StudySample` field, a nonempty `label`, `digits` from 0 through 6, an optional `unit` and an optional finite `scale` multiplier for display. The worker preserves the original numeric values. A label or unit edit can update the footer without replacing the live iterator. A sample can also carry a short `phaseLabel` string to identify the current state.
 
 | Mode | What the viewer requests |
 | --- | --- |
 | `runModes.live` (0, default) | Return a `LiveStudy` with `frames: Iterator<StudySample>` from `live()`. Forge consumes the initial frame, then advances on play or step. Optional `maxAdvanceMs` limits the requested simulation interval. |
 | `runModes.baked` (1) | Return `undefined` from `live()`. The viewer then calls `recording()` for a `Study` with a finite `samples` array. The older name `runModes.recorded` remains an alias. |
 
-`playbackScale` sets the initial speed. Sample times `ms` begin at zero and increase strictly. Supply one of three measurements per sample.
+Pass `kind: StudyKind.Equilibrium` to `definePlayback` or set `studyKind: StudyKind.Equilibrium` directly on the model for an on-demand static result or load sweep. The default, `StudyKind.Dynamic`, uses elapsed time and a seekable playhead. The worker sends this distinction as `motion.kind`, separately from `motion.live`. See [runtime and state ownership](docs/runtime.md).
+
+For a recorded input schedule, provide `StudySample.inputs` with numeric values keyed by the corresponding live control names. Record each change at the time it takes effect. The viewer keeps these samples when reducing the display frame count and plots the values as steps under **ⓘ → Inputs**.
+
+The model may also declare these control lists.
+
+| Property | When edits take effect |
+| --- | --- |
+| `liveControls` | At the live edge the viewer calls `set()` on the running model. Editing a saved frame first restores the iterator there. Read current settings at the appropriate integration step. |
+| `liveGeometryControls` | Subset of `liveControls` that needs updated CAD buffers. The running solver must explicitly handle changes to the corresponding physical quantities. |
+| `pinnedControls` | Place setup controls above Assembly. A change rebuilds the study unless the key is also live. |
+| `bakeControls` | A nonempty list enables explicit baking. These controls appear only in Baked. All edits there stay local until **Bake** or **Bake again**. Switching to Live applies the draft settings to a fresh run. |
+
+Live setup sliders commit on release. A setup change starts a new study from its initial conditions and preserves the play or pause state. During a bake the viewer retains the previous recording and its export poses. Later edits belong to the next bake. Define recording defaults and scripted changes in the model module. The viewer calls `recording()` with the settings submitted for that bake.
+
+### Solver checkpoints
+
+To allow branching in a dynamic study, implement `checkpoint(): LiveCheckpoint` on the `LiveStudy` returned by `live()`. Without it, history supports pose review only.
+
+| Member | Contract |
+| --- | --- |
+| `bytes: number` | Estimate the storage retained by this snapshot, including native buffers, as a nonnegative integer. |
+| `restore(): LiveStudy` | Create an independent iterator that returns the saved sample at its original `ms` on its first `next()`. Later calls integrate forward. The restored study must support checkpoints too. |
+
+Capture immutable copies of all state needed for the next step, including integrator history, pending events and any native fields. The worker saves the live inputs and both the requested and solved time. It restores those inputs before calling `restore()`, then applies edits after consuming the saved sample. Read the new inputs on subsequent steps. Keep snapshots independent so a second restore yields the same state. See [the viewer protocol and retention limits](docs/runtime.md#branch-from-a-live-checkpoint).
+
+### Study samples
+
+`playbackScale` sets the initial speed. On a fresh run, sample times `ms` begin at zero and increase strictly. Supply at least one finite declared readout value or one of these standard measurements per sample.
 
 - `pressureBar` gives absolute pressure in bar.
 - `peakN` gives the running peak reaction in newtons. For guided motion, `slide` holds moving root `names` and a world unit `axis`. Each sample gives displacement `mm`, `velocity` in m/s and forces `springN` and `stopN` in newtons.
@@ -188,9 +222,12 @@ For a custom solver, include the exported `runMode` control in `b.inputs` and ex
 Optional fields control what the viewer draws, exports and plays.
 
 - List rigid root names in `bodies`. Supply matching `poses` relative to the design pose, with translations in metres and rotations as unit quaternions in WXYZ order.
-- `gas` is a cylinder along +Z with base Z, height and radius in metres followed by absolute pressure in Pa. `vectors` packs world XYZ positions in metres and XYZ velocities in m/s. Optional `pressureScale` and `speedScale` establish the initial display ranges.
+- `gas` is a cylinder along +Z with base Z, height and radius in metres followed by absolute pressure in Pa. `vectors` packs world XYZ positions in metres and XYZ velocities in m/s. Add `temperatureK` to the sample to expose uniform chamber temperature. Optional `pressureScale` and `speedScale` establish the initial display ranges.
 - `replacement` updates one top-level solid. Its `FieldMesh` can carry a `Float32Array` of `stressRatios`, one stress-to-yield ratio per triangle vertex. Provide `physical()` for full-scale export when displaying a cut or magnified deflection. Use `materialLabel` on the model to identify material assumptions.
-- Live `audio` consumes the intervening integration steps through `LiveAudio` when the listener enables sound. `exhaustStream()` uses signed mass transfer `exhaustKg` per step and optional outward jet energy `exhaustJetJ` to estimate mono audio at 48 kHz. Pass `false` to omit the estimated broadband noise. A baked study can supply `audioWav` as a base64 WAV preview.
+- Live `audio` consumes intervening integration steps through `LiveAudio` during timed playback, including when the viewer is muted. A block's optional `cover(sample)` receives the interval that straddles its right edge.
+- Baked `audioWav` accepts a base64 WAV with a standard 44-byte header and 48 kHz, 16-bit mono PCM. Start the samples at zero simulation time. Playback, seeking and spectral analysis use the same waveform. Playback speed changes pitch. The baked spectrum reports the recorded frequencies. `audioScale` sets simulated seconds per recorded second and defaults to 1. Optional `audioLabel` names the source for analysis.
+- Optional `displayStride` is a positive integer. It spaces the poses sent to the viewer and allows further thinning above 7,200 frames. The viewer retains the endpoints, sparks and first peak pressure. Pose exports use the displayed indices. The model's full sample array and audio stay unchanged.
+- `probeStream()` and `probeSound(samples)` convert pressure histories to live and baked mono audio at 48 kHz. Supply a `Float64Array` of gauge pressures in Pa as `probePa`, sampled evenly from `ms - intervalMs` to `ms` inclusive. Omit it for quiet intervals. `exhaustStream()` and `exhaustSound(samples)` estimate sound from signed mass transfer `exhaustKg` and optional jet energy `exhaustJetJ` instead.
 
 ## Units and results
 
@@ -199,7 +236,8 @@ Sketch coordinates, solid placement, slide limits and coil dimensions use **plai
 - `engine.resolve()` returns mass in kg, the typed part graph, body translations in metres, rotations as [w, x, y, z], residual and geometric degrees of freedom before applying dynamics joints.
 - `engine.controls` exposes input definitions and bounds. `engine.joints` returns the named connections for the current assembly. `engine.hasPhysics` indicates a guided slide study. Check `engine.mechanism` for interactive contact.
 - `engine.mesh()` produces a caller-owned design-pose snapshot per solid and mounted coil. Each `MeshPart` carries its assembly path as an array of keys, colour, mass in kg and two flat Float32 arrays of XYZ points in world metres. `triangles` groups three vertices per face and `edges` groups two per feature segment.
-- `engine.physics.frames()` returns a fresh synchronous iterator for the current settings. Its first `next()` yields time zero. Each subsequent call advances one outer step with all substeps and drive checks. It can continue past the duration declared with `sim.record()`. Each iterator owns its native state. Request a new iterator to apply changed settings.
+- `const frames = engine.physics.frames()` creates a synchronous iterator for the current settings. Its first `next()` yields time zero. Each subsequent call advances one outer step with all substeps and drive checks. It can continue past the duration declared with `sim.record()`. After a sample, use `const saved = frames.checkpoint()` and then `saved.restore()` to get an independent slide iterator at that sample.
+- In `slide.drive({ force, forceControl, until })`, optional `forceControl` names a numeric input in newtons. List that key in `liveControls` to edit it while driving. Missing controls fall back to `force`. Keep `until` a function of the supplied state. Forge saves the release decision but cannot copy arbitrary JavaScript closure state. Changes to assembly geometry require a new iterator.
 - `engine.physics.run()` returns the final position and velocity, spring and stop forces, release time, step count and peak reaction. `until` runs at outer step boundaries. The finite duration must span a whole number of outer steps. Constant loads execute in native batches with the original substeps. A rigid stop's force depends on substep size.
 - `engine.physics.trace(maxSamples?)` records a fresh run with time in seconds, position in metres, velocity in m/s, spring force, stop force and running peak reaction in N. It retains the initial and final states. The integer sample budget defaults to 2,048 and accepts 2 through 8,192. The recording stride only affects which outer steps are retained. A short impact can occur between samples.
 - `engine.stress[name].solve()` returns peak element stress in Pa, maximum displacement in metres, yield margin, solver diagnostics and a copy of the nodal stress field. `resolution` counts cells along X. Stress is a separate static calculation.

@@ -26,12 +26,15 @@ constexpr unsigned ringsPerTurn = 48, tubeSides = 16, verticesPerQuad = 6;
 constexpr unsigned boreSectors = 128, portSides = 4;
 constexpr unsigned outerWallAndCaps = 3;
 constexpr float turnRadians = 2*std::numbers::pi_v<float>;
+constexpr double degreesPerRadian = 180/std::numbers::pi;
+constexpr float minimumCrankFacing = 0.04f;
 constexpr float minSpan = 1e-6f, verticalThreshold = 0.9f;
 constexpr V3 poleZ{0,0,1}, poleY{0,1,0};
 constexpr NSUInteger pointComponents = 3, recordedSlide = 0;
 constexpr NSUInteger vectorComponents=2*pointComponents, gasComponents=4;
 constexpr CGFloat keyWidth=188, keyRow=24, keyPad=8, keyBottom=68;
 constexpr CGFloat keyCorner=7, keyFontSize=11, keyOpacity=0.89, keyBarHeight=8;
+constexpr CGFloat micOffset=23, micRadius=13, micDot=3.5, micStroke=1.5, micIconSize=13, micInk=0.1;
 enum class Pass { Shadow, Surface, Outline };
 constexpr V4 linePaint = {0.19,0.245,0.318,edgeWidth}, activePaint = {0.025,0.32,0.8,highlightWidth};
 NSString *const shaderName = @"Viewport", *const shaderType = @"metal", *const errorDomain = @"Forge";
@@ -47,16 +50,19 @@ NSString *const ratiosKey=@"stressRatios";
 NSString *const speedScaleKey=@"speedScale", *const pressureScaleKey=@"pressureScale";
 NSString *const speedLabel=@"Speed · log   0", *const speedLimit=@"%.3g m/s";
 NSString *const pressureLabel=@"Pressure       0", *const pressureLimit=@"%.3g bar abs";
+NSString *const gasTemperature=@"Gas temp       0", *const gasXRay=@"Gas X-ray    0", *const temperatureLimit=@"%.0f K";
 NSString *const yieldLabel=@"σᵥₘ / yield     0", *const yieldLimit=@"1+";
 NSString *const depthMarks=@"⊙  Toward you      ⊗  Away";
 NSString *const bodiesKey = @"bodies", *const fixedKey = @"fixed", *const coilsKey = @"coils";
 NSString *const travelKey = @"travel";
+NSString *const centerKey = @"center";
 NSString *const firstBodyKey = @"a", *const secondBodyKey = @"b";
 NSString *const startKey = @"start", *const endKey = @"end", *const nameKey = @"name";
 NSString *const wireKey = @"wireDiameter", *const meanKey = @"meanDiameter", *const turnsKey = @"turns";
 NSString *const freeKey = @"freeLength", *const solidKey = @"solidHeight", *const yieldKey = @"yieldStrength";
 NSString *const innerKey = @"inner", *const outerKey = @"outer";
 NSString *const scaleFormat = @"%g mm";
+NSString *const micSymbol = @"mic.fill", *const micLabel = @"Measurement microphone";
 NSArray<NSString *> *const axisLabels = @[@"X", @"Y", @"Z"];
 
 struct Bounds {
@@ -233,6 +239,39 @@ V3 unproject(const viewer::Camera &camera, NSSize size, NSPoint screen, float de
     return transform(inverse,clip);
 }
 
+// The rotation plane passes through the surface that was picked. The front
+// and back of a thick flywheel can project to very different screen centres.
+struct CrankPlane {
+    V3 center{}, axis{}, origin{}, ray{}, previous{};
+    double degrees{};
+    bool held{};
+
+    bool begin(const viewer::Camera& camera,V3 picked) {
+        const V3 view=simd_normalize(simd_transpose(camera.matrix()).columns[2].xyz);
+        const float facing=simd_dot(view,axis);
+        if (std::abs(facing)<minimumCrankFacing) return false;
+        ray=view/facing;
+        origin=center+axis*simd_dot(picked-center,axis);
+        previous=picked-origin;
+        degrees=0;
+        held=simd_length(previous)>dragThreshold*camera.unitsPerPoint();
+        return held;
+    }
+    bool move(const viewer::Camera& camera,V3 pointOnRay) {
+        const V3 offset=pointOnRay-origin;
+        const V3 radius=offset-ray*simd_dot(offset,axis);
+        // Crossing the spindle has no defined angle. Take a new bearing on
+        // the other side rather than injecting a half-turn into the engine.
+        if (simd_length(radius)<=dragThreshold*camera.unitsPerPoint()) { previous={}; return false; }
+        if (simd_length_squared(previous)==0) { previous=radius; return false; }
+        const double sine=simd_dot(axis,simd_cross(previous,radius));
+        const double cosine=simd_dot(previous,radius);
+        degrees+=std::atan2(sine,cosine)*degreesPerRadian;
+        previous=radius;
+        return true;
+    }
+};
+
 V4 paintFromHex(NSString *color) {
     const auto code = strtoul(color.UTF8String+1, nullptr, 16);
     return V4{float(code >> 16),float((code >> 8) & 255),float(code & 255),0}/packScale;
@@ -273,13 +312,57 @@ NSPoint cursor(NSView *view, NSEvent *event) {
 
 // A transparent, non-interactive overlay keeps text sharp at the display scale.
 @interface Axes : NSView
+@property(nonatomic) CGFloat transportTop;
 @property(nonatomic) viewer::Camera camera;
 @property(nonatomic) float vectorLimit, gasLimit;
+@property(nonatomic) BOOL thermal, thermalXRay;
 @property(nonatomic) BOOL sheetStress;
+@property(nonatomic) BOOL hasMic;
+@property(nonatomic) V3 micPosition;
 @end
 @implementation Axes
 - (NSView *)hitTest:(NSPoint)p { return nil; }
+- (void)drawMicrophone {
+    const auto screen=_camera.project(_micPosition);
+    const NSPoint dot=NSMakePoint(screen.x,NSHeight(self.bounds)-screen.y);
+    if (!NSPointInRect(dot,self.bounds)) return;
+    // The dot locates the sample precisely. Keep the symbol clear of it,
+    // flipping the leader when the probe approaches the viewport edge.
+    const CGFloat margin=micOffset+micRadius+micStroke;
+    const NSPoint badge=NSMakePoint(dot.x+(dot.x+margin>NSWidth(self.bounds) ? -micOffset : micOffset),
+                                    dot.y+(dot.y+margin>NSHeight(self.bounds) ? -micOffset : micOffset));
+    auto circle=[](NSPoint p,CGFloat r) {
+        return [NSBezierPath bezierPathWithOvalInRect:NSMakeRect(p.x-r,p.y-r,2*r,2*r)];
+    };
+    auto ink=[NSColor colorWithWhite:micInk alpha:1];
+    auto accent=NSColor.systemCyanColor;
+    auto leader=[NSBezierPath bezierPath];
+    [leader moveToPoint:dot];
+    [leader lineToPoint:badge];
+    [ink setStroke];
+    leader.lineWidth=2*micStroke;
+    [leader stroke];
+    [accent setStroke];
+    leader.lineWidth=micStroke;
+    [leader stroke];
+    [ink setFill];
+    [circle(dot,micDot+micStroke) fill];
+    [circle(badge,micRadius+micStroke) fill];
+    [accent setFill];
+    [circle(dot,micDot) fill];
+    [circle(badge,micRadius) fill];
+    [ink setFill];
+    [circle(badge,micRadius-micStroke) fill];
+    static NSImage *const icon=[] {
+        auto image=[NSImage imageWithSystemSymbolName:micSymbol accessibilityDescription:micLabel];
+        auto size=[NSImageSymbolConfiguration configurationWithPointSize:micIconSize weight:NSFontWeightMedium];
+        auto white=[NSImageSymbolConfiguration configurationWithPaletteColors:@[NSColor.whiteColor]];
+        return [image imageWithSymbolConfiguration:[size configurationByApplyingConfiguration:white]];
+    }();
+    [icon drawInRect:NSMakeRect(badge.x-icon.size.width/2,badge.y-icon.size.height/2,icon.size.width,icon.size.height)];
+}
 - (void)drawRect:(NSRect)rect {
+    if (_hasMic) [self drawMicrophone];
     const CGFloat pad=26, radius=32, axisPadding=18;
     NSPoint center=NSMakePoint(pad+radius,pad+radius);
     const auto origin=_camera.project({});
@@ -311,7 +394,8 @@ NSPoint cursor(NSView *view, NSEvent *event) {
     if (!_sheetStress && !_vectorLimit && !_gasLimit) return;
     const CGFloat left=right-keyWidth;
     const CGFloat height=keyRow*(_sheetStress+2*(_vectorLimit>0)+(_gasLimit>0))+keyPad;
-    auto frame=NSMakeRect(left-keyPad,keyBottom,keyWidth+2*keyPad,height);
+    const CGFloat bottom=std::max(keyBottom,_transportTop+keyPad);
+    auto frame=NSMakeRect(left-keyPad,bottom,keyWidth+2*keyPad,height);
     [[NSColor colorWithWhite:0.06 alpha:keyOpacity] setFill];
     [[NSBezierPath bezierPathWithRoundedRect:frame xRadius:keyCorner yRadius:keyCorner] fill];
     auto keyAttrs=@{NSFontAttributeName:[NSFont monospacedDigitSystemFontOfSize:keyFontSize weight:NSFontWeightMedium],
@@ -332,7 +416,11 @@ NSPoint cursor(NSView *view, NSEvent *event) {
         y-=keyRow;
     };
     if (_sheetStress) drawKey(yieldLabel,yieldLimit,viewer::study::stressRamp);
-    if (_gasLimit>0) drawKey(pressureLabel,[NSString stringWithFormat:pressureLimit,_gasLimit],viewer::pressure::palette);
+    if (_gasLimit>0) {
+        if (_thermal) drawKey(_thermalXRay ? gasXRay : gasTemperature,
+            [NSString stringWithFormat:temperatureLimit,_gasLimit],viewer::pressure::thermalPalette);
+        else drawKey(pressureLabel,[NSString stringWithFormat:pressureLimit,_gasLimit],viewer::pressure::palette);
+    }
     if (_vectorLimit>0) {
         drawKey(speedLabel,[NSString stringWithFormat:speedLimit,_vectorLimit],viewer::study::speedRamp);
         [depthMarks drawAtPoint:NSMakePoint(left,y) withAttributes:keyAttrs];
@@ -352,12 +440,14 @@ NSPoint cursor(NSView *view, NSEvent *event) {
     std::vector<PressureField> _fields;
     std::vector<viewer::study::Sample> _vectors;
     float _vectorLimit, _gasLimitPa;
+    double _thermalLimitK;
+    BOOL _studyGas, _thermal;
     NSUInteger _deformedPart;
     Bounds _fragmentTravel;
     BOOL _fractureStudy, _manualCamera;
     id<MTLBuffer> _airCells;
     cad::air::Grid _airGrid;
-    float _ambient, _airRange;
+    float _ambient, _ambientK, _airRange;
     id<MTLCommandQueue> _queue;
     id<MTLRenderPipelineState> _ground, _solid, _line, _shadow, _coil, _pressure, _air, _vectorPipeline;
     id<MTLDepthStencilState> _depth, _readOnlyDepth;
@@ -366,6 +456,8 @@ NSPoint cursor(NSView *view, NSEvent *event) {
     BOOL _dragged, _recording, _slide;
     NSInteger _grabIndex;
     float _grabDepth;
+    NSIndexSet *_crankBodies;
+    CrankPlane _crank;
 }
 
 - (instancetype)initWithFrame:(NSRect)frame error:(NSError **)error {
@@ -429,20 +521,44 @@ NSPoint cursor(NSView *view, NSEvent *event) {
     NSArray *bodies=mechanism[bodiesKey] ?: motion[field::bodies], *fixed=mechanism[fixedKey];
     _recording=!mechanism && motion;
     _slide=_recording && motion[field::axis];
+    _crankBodies=nil;
+    NSDictionary *handle=scene[field::crankHandle];
+    if (_recording && !_slide && [handle isKindOfClass:NSDictionary.class]) {
+        NSArray *axis=handle[field::axis], *center=handle[centerKey];
+        auto valid=[](NSArray *components) {
+            if (![components isKindOfClass:NSArray.class] || components.count!=pointComponents) return false;
+            for (NSNumber *v in components)
+                if (![v isKindOfClass:NSNumber.class] || !std::isfinite(v.floatValue)) return false;
+            return true;
+        };
+        if (valid(axis) && valid(center) && simd_length(point(axis))>minSpan &&
+            [handle[field::bodies] isKindOfClass:NSArray.class]) {
+            _crank.center=point(center)*mmPerMetre;
+            _crank.axis=simd_normalize(point(axis));
+            auto indices=[NSMutableIndexSet indexSet];
+            for (NSString *name in handle[field::bodies]) {
+                const auto index=[bodies indexOfObject:name];
+                if (index!=NSNotFound) [indices addIndex:index];
+            }
+            _crankBodies=indices;
+        }
+    }
     _poses.bodies.assign(_slide?1:bodies.count,matrix_identity_float4x4);
     _bodyStress.clear();
     _fields.clear();
     self.studyVectors=nil;
-    self.studyGas=nil;
+    _studyGas=_thermal=NO;
     _deformedPart=NSNotFound;
     // Live studies may start with a single sample and an estimated range.
     // Recorded studies use the same full scale throughout playback.
     _vectorLimit=[motion[speedScaleKey] floatValue];
     _gasLimitPa=[motion[pressureScaleKey] floatValue];
+    _thermalLimitK=viewer::pressure::ignitionRangeK;
     for (NSDictionary *sample in motion[field::samples]) {
         _vectorLimit=std::max(_vectorLimit,[sample[field::maxSpeed] floatValue]);
         NSArray *gas=sample[field::gas];
         if (gas.count==gasComponents) _gasLimitPa=std::max(_gasLimitPa,[gas.lastObject floatValue]);
+        _thermalLimitK=viewer::pressure::expandKelvin(_thermalLimitK,[sample[field::temperature] doubleValue]);
     }
     _airCells=nil;
     _springs.clear();
@@ -520,16 +636,20 @@ NSPoint cursor(NSView *view, NSEvent *event) {
     }
     self.needsDisplay=YES;
 }
-- (void)setStudyGas:(NSArray<NSNumber *> *)gas {
+- (void)applyStudyGas:(NSArray<NSNumber *> *)gas temperatureK:(NSNumber *)temperature {
     if (!_studyGas && !gas) return;
     _fields.clear();
     if (gas.count==gasComponents) _gasLimitPa=std::max(_gasLimitPa,[gas.lastObject floatValue]);
-    _studyGas=gas.count==gasComponents && _gasLimitPa>0 ? [gas copy] : nil;
+    const auto kelvin=temperature.doubleValue;
+    _thermal=temperature!=nil;
+    _thermalLimitK=viewer::pressure::expandKelvin(_thermalLimitK,kelvin);
+    _studyGas=gas.count==gasComponents && (_thermal ? kelvin>0 && std::isfinite(kelvin) : _gasLimitPa>0);
     if (_studyGas) {
         const float base=[gas[0] floatValue]*mmPerMetre;
         const float length=[gas[1] floatValue]*mmPerMetre;
         const float radius=[gas[2] floatValue]*mmPerMetre;
-        const auto tint=viewer::pressure::color([gas.lastObject doubleValue]/_gasLimitPa);
+        const auto tint=_thermal ? viewer::pressure::color(kelvin/_thermalLimitK,viewer::pressure::thermalPalette)
+                                 : viewer::pressure::color([gas.lastObject doubleValue]/_gasLimitPa);
         _fields.push_back({poleZ*base,poleZ,-poleY,tint,radius,length});
     }
     self.needsDisplay=YES;
@@ -568,7 +688,8 @@ NSPoint cursor(NSView *view, NSEvent *event) {
     _fields=fields;
     if (_pressureMode!=PressureMode::Off) self.needsDisplay=YES;
 }
-- (void)applyAir:(const cad::air::State *)state range:(float)range {
+- (void)applyAir:(const cad::air::State *)state range:(float)range ambientK:(float)ambientK {
+    _ambientK=ambientK;
     if (state) {
         _airGrid=state->grid;
         _ambient=float(state->ambient);
@@ -618,6 +739,22 @@ NSPoint cursor(NSView *view, NSEvent *event) {
     self.needsDisplay=YES;
 }
 - (void)orient:(viewer::View)view { _camera.orient(view); [self fitSelection:NO]; }
+- (V3)listenerPositionMM { return _camera.listenerPositionMM(); }
+- (void)showMicrophoneAtMM:(V3)position {
+    if (!std::isfinite(position.x) || !std::isfinite(position.y) || !std::isfinite(position.z)) {
+        [self hideMicrophone];
+        return;
+    }
+    if (_axes.hasMic && simd_equal(_axes.micPosition,position)) return;
+    _axes.micPosition=position;
+    _axes.hasMic=YES;
+    _axes.needsDisplay=YES;
+}
+- (void)hideMicrophone {
+    if (!_axes.hasMic) return;
+    _axes.hasMic=NO;
+    _axes.needsDisplay=YES;
+}
 - (void)setSelection:(NSInteger)i { _selection=i; self.needsDisplay=YES; }
 - (void)setShowEdges:(BOOL)on { _showEdges=on; self.needsDisplay=YES; }
 - (void)setShowGrid:(BOOL)on { _showGrid=on; self.needsDisplay=YES; }
@@ -669,9 +806,12 @@ NSPoint cursor(NSView *view, NSEvent *event) {
         }
     }
     const bool vectors=_showStudyVectors && (_deformedPart==NSNotFound || sheet) && !_vectors.empty();
+    _axes.transportTop=_fitInsets.bottom;
     _axes.vectorLimit=vectors ? _vectorLimit : 0;
     _axes.sheetStress=sheet && _parts[_deformedPart].stress;
-    _axes.gasLimit=_studyGas ? _gasLimitPa/viewer::pressure::paPerBar : 0;
+    _axes.thermal=_studyGas && _thermal;
+    _axes.thermalXRay=_axes.thermal && _fractureStudy;
+    _axes.gasLimit=!_studyGas ? 0 : _thermal ? _thermalLimitK : _gasLimitPa/viewer::pressure::paPerBar;
     _axes.camera=_camera; _axes.needsDisplay=YES;
     const auto clip=_camera.matrix();
     float spacing=_showGrid ? niceLength(_camera.unitsPerPoint()*gridPoints) : 0;
@@ -745,9 +885,11 @@ NSPoint cursor(NSView *view, NSEvent *event) {
                      instanceCount:glyphs.size()];
         }
     }
-    // Overlay the gas after the opaque parts, retaining their depth buffer.
+    // The sealed disk has no cutaway. Its thermal overlay shows gas through
+    // the shell without assigning any thermal state to the solid itself.
     // The chamber data never enters the CAD mesh, fit or picking paths.
     if ((_studyGas || _pressureMode!=PressureMode::Off) && !_fields.empty()) {
+        if (_axes.thermalXRay) [encoder setDepthStencilState:nil];
         const bool volume=_studyGas || _pressureMode==PressureMode::Volume;
         if (volume) {
             auto depth=[&](const PressureField &f) {
@@ -788,7 +930,7 @@ NSPoint cursor(NSView *view, NSEvent *event) {
             const float scale=field.sliceRadius>0 ? field.sliceRadius : field.radius;
             plane=simd_make_float4(field.normal,-simd_dot(field.normal,field.base)-_sliceFraction*scale);
         }
-        const auto display=viewer::air::display(_airGrid,_ambient,_airRange,u.world,plane);
+        const auto display=viewer::air::display(_airGrid,_ambient,_airRange,u.world,plane,_ambientK);
         [encoder setRenderPipelineState:_air];
         [encoder setDepthStencilState:_readOnlyDepth];
         [encoder setCullMode:MTLCullModeNone];
@@ -800,10 +942,22 @@ NSPoint cursor(NSView *view, NSEvent *event) {
                  instanceCount:display.shape.w];
     }
     [encoder endEncoding];
-    [cmd presentDrawable:self.currentDrawable];
+    auto drawable=self.currentDrawable;
+    if (auto presented=_framePresented) {
+        [drawable addPresentedHandler:^(id<MTLDrawable> frame) {
+            const double seconds=frame.presentedTime;
+            if (seconds>0) dispatch_async(dispatch_get_main_queue(),^{ presented(seconds); });
+        }];
+    }
+    [cmd presentDrawable:drawable];
     [cmd commit];
 }
 - (BOOL)acceptsFirstResponder { return YES; }
+- (BOOL)resignFirstResponder {
+    if (![super resignFirstResponder]) return NO;
+    if (_crank.held) [self cancelGrab];
+    return YES;
+}
 - (Hit)partAt:(NSPoint)p {
     Hit hit;
     for (NSUInteger i=0;i<_parts.size();++i) {
@@ -842,30 +996,51 @@ NSPoint cursor(NSView *view, NSEvent *event) {
 - (void)endOnFocusLoss:(NSNotification *)note { [self cancelGrab]; }
 - (void)cancelGrab {
     if (_grabIndex==NSNotFound) return;
+    const bool crank=_crank.held, turned=_dragged;
+    _crank.held=false;
     _grabIndex=NSNotFound;
     _dragged=YES;
     [NSCursor.arrowCursor set];
-    if (_grabEnded) _grabEnded();
+    if (crank) {
+        if (turned && _crankDrag) _crankDrag(nil);
+    } else if (_grabEnded) _grabEnded();
 }
 - (void)mouseDown:(NSEvent *)e {
     [self cancelGrab];
     [self.window makeFirstResponder:self];
     _previous=_dragStart=cursor(self,e);
     _dragged=NO;
-    if (_recording || _poses.bodies.empty() || !_grabBegan || e.buttonNumber || (e.modifierFlags & NSEventModifierFlagShift)) return;
+    if (_poses.bodies.empty() || e.buttonNumber || (e.modifierFlags & NSEventModifierFlagShift)) return;
+    if (_recording ? (!_crankBodies.count || !_crankDrag) : !_grabBegan) return;
     const auto hit=[self partAt:_dragStart];
-    if (hit.index==NSNotFound || !_parts[hit.index].draggable) return;
+    if (hit.index==NSNotFound) return;
+    const auto& part=_parts[hit.index];
+    const auto picked=unproject(_camera,self.bounds.size,_dragStart,hit.depth);
+    if (_recording) {
+        if (part.body==NSNotFound || ![_crankBodies containsIndex:part.body] || !_crank.begin(_camera,picked)) return;
+    } else if (!part.draggable) return;
     _grabDepth=hit.depth;
     _grabIndex=hit.index;
     [NSCursor.closedHandCursor set];
-    _grabBegan(_parts[hit.index].body,unproject(_camera,self.bounds.size,_dragStart,_grabDepth));
+    if (!_crank.held) _grabBegan(part.body,picked);
 }
 - (void)mouseDragged:(NSEvent *)e {
     const auto p=cursor(self,e);
     if (_grabIndex!=NSNotFound) {
         if (!(e.modifierFlags & NSEventModifierFlagShift)) {
-            if (_grabMoved) _grabMoved(unproject(_camera,self.bounds.size,p,_grabDepth));
-            _dragged|=std::hypot(p.x-_dragStart.x,p.y-_dragStart.y)>=dragThreshold;
+            const auto target=unproject(_camera,self.bounds.size,p,_grabDepth);
+            const bool moved=std::hypot(p.x-_dragStart.x,p.y-_dragStart.y)>=dragThreshold;
+            if (_crank.held) {
+                if (!_dragged && !moved) return;
+                if (!_dragged && _crankDrag) {
+                    _dragged=YES;
+                    _crankDrag(@0);
+                }
+                if (_crank.held && _crankDrag && _crank.move(_camera,target)) _crankDrag(@(_crank.degrees));
+            } else {
+                if (_grabMoved) _grabMoved(target);
+                _dragged|=moved;
+            }
             _previous=p;
             return;
         }

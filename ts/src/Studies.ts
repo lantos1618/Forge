@@ -26,6 +26,8 @@ export interface Motion {
 }
 export interface Drive {
   readonly force: Newtons
+  /** Optional force input in N. The drive uses force when no such control is registered. */
+  readonly forceControl?: string
   readonly until?: (state: Motion) => boolean
 }
 export interface SlideCommands {

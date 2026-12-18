@@ -1,8 +1,10 @@
-import { Axis, Mate, b, createEngine, u, type Chamber, type Controls, type Infer } from "../src/index.ts"
+import { Axis, Mate, b, createEngine, u, type Infer } from "../src/index.ts"
 
 // A sealed gas charge expands against a guided steel coil. The front half
 // of the barrel is cut away to show the piston, rod and spring. The chamber
 // uses the full circular bore and assumes a perfect sliding seal.
+const energy = [0, 1, 2, 4, 6] as const, duration = [10, 20, 40] as const
+const heatLabel = " J", durationLabel = " ms", unheated = 0, initialDuration = 1
 const charges = [1, 1.5, 2, 2.5, 3] as const
 const rates = [1, 0.1, 0.02] as const
 const initialCharge = 3, initialRate = 2
@@ -51,17 +53,26 @@ export function model({ bore, initialLength }: Infer<typeof boreControls>) {
   return b.assembly({ cylinder, piston }).resolve(({cylinder}) => [Mate.fix(cylinder)])
 }
 
-// Both studies use the same moving solids, seats and mechanical loads.
-type Charge = Pick<Chamber, "pressure" | "heatJ" | "heatDuration">
-export function pistonStudy<C extends Controls>(inputs:C, source:(values:Infer<C>) => Charge) {
-  const controls = b.inputs({ ...inputs, ...boreControls })
+// Optional prescribed heat input to the same sealed charge.
+export default function createPneumatic() {
+  const controls = b.inputs({
+    chargeBarAbs:b.choice(charges.map(String), initialCharge),
+    heat:b.choice(energy.map(value=>value+heatLabel), unheated),
+    pulse:b.choice(duration.map(value=>value+durationLabel), initialDuration),
+    ...boreControls,
+  })
   return createEngine({
     controls, model: settings => model(settings),
     mechanism: ({cylinder, piston}, settings) => {
       const {bore, initialLength, turns, wireDiameter, playback} = settings
+      const {barrel,foot}=cylinder.parts
       const chamber = b.chamber({
         base:[0,0,0], sliceNormal:Axis.NegY,
-        bore, initialLength, temperature, gamma, backPressure:ambient, ...source(settings),
+        housing:b.housing(barrel.mat!,{radiusMM:bore/2, thicknessMM:wall, lengthMM:barrel.depth,
+          capMM:foot.depth, capMaterial:foot.mat}),
+        bore, initialLength, temperature, gamma, backPressure:ambient,
+        pressure:u.bar(charges[settings.chargeBarAbs]),
+        heatJ:energy[settings.heat], heatDuration:u.ms(duration[settings.pulse]),
       })
       const spring = b.coil(springSteel, { wireDiameter, meanDiameter, turns, freeLength:springLength })
       return {
@@ -78,9 +89,4 @@ export function pistonStudy<C extends Controls>(inputs:C, source:(values:Infer<C
       }
     },
   })
-}
-
-export default function createPneumatic() {
-  const chargeBarAbs = b.choice(charges.map(String), initialCharge)
-  return pistonStudy({chargeBarAbs}, values => ({pressure:u.bar(charges[values.chargeBarAbs])}))
 }

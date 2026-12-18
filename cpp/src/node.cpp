@@ -1,9 +1,11 @@
 #define NODE_ADDON_API_CPP_EXCEPTIONS_ALL
 #include <napi.h>
 #include "cad/ffi.h"
+#include "cad/exhaust.hpp"
 #include "cad/optimize.hpp"
 #include "cad/wave.hpp"
 #include "mechanism_config.hpp"
+#include "slide_checkpoint.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -14,9 +16,12 @@
 namespace {
 using namespace Napi;
 namespace key {
+constexpr auto exhaust="Exhaust",jetJ="jetJ",probe="probePa",outletPa="outletPa";
+constexpr auto checkpoint="checkpoint",restore="restore";
 constexpr auto scene = "Scene", optimize = "optimize", resolve = "resolve", body = "body";
 constexpr auto mesh = "mesh", triangles = "triangles", edges = "edges";
 constexpr auto begin = "begin", step = "step", stress = "stress";
+constexpr auto bytes = "bytes";
 constexpr auto dof = "degreesOfFreedom", residual = "residual", mass = "mass";
 constexpr auto translation = "translation", rotation = "rotation";
 constexpr auto position = "position", velocity = "velocity", spring = "springForce";
@@ -64,6 +69,8 @@ constexpr auto invalidNumber = "Expected a finite number";
 constexpr auto invalidIndex = "Expected a nonnegative integer within native range";
 constexpr auto invalidVector = "Expected a Float64Array";
 constexpr auto invalidBatch = "A batch must contain at least one step";
+constexpr auto invalidSlide = "Expected a saved native slide";
+constexpr napi_type_tag slideTag{0xfed65d3ca33e4d2a,0x8695941349ce3bb0};
 constexpr auto invalidWave = "Expected a boolean reaction switch";
 constexpr auto invalidSupply = "Expected a boolean supply switch";
 constexpr auto invalidAirField = "Expected a boolean air field option";
@@ -109,6 +116,31 @@ Object motion(Env env, const CadSlide& s) {
     return out;
 }
 
+class Exhaust : public ObjectWrap<Exhaust> {
+    cad::air::Exhaust gas;
+public:
+    explicit Exhaust(const CallbackInfo &info) : ObjectWrap<Exhaust>(info),
+        gas(scalar(info[0]),scalar(info[1]),scalar(info[2])) {}
+    Napi::Value step(const CallbackInfo& info) {
+        const auto result=gas.step(scalar(info[0]),scalar(info[1]),scalar(info[2]),scalar(info[3]),scalar(info[4]));
+        auto out=Object::New(info.Env());
+        out.Set(key::mass,result.mass);
+        out.Set(key::energy,result.energy);
+        out.Set(key::jetJ,result.jetJ);
+        out.Set(key::outletPa,result.outletPa);
+        if (!result.probe.empty()) out.Set(key::probe,numbers(info.Env(),result.probe));
+        return out;
+    }
+    Napi::Value checkpoint(const CallbackInfo& info) {
+        return numbers(info.Env(),gas.checkpoint());
+    }
+    void restore(const CallbackInfo& info) { gas.restore(vectorOf(info[0])); }
+    static Function create(Napi::Env env) {
+        return DefineClass(env,key::exhaust,{InstanceMethod(key::step,&Exhaust::step),
+            InstanceMethod(key::checkpoint,&Exhaust::checkpoint),InstanceMethod(key::restore,&Exhaust::restore)});
+    }
+};
+
 class Scene : public ObjectWrap<Scene> {
     std::unique_ptr<EngineHandle,decltype(&cad_engine_destroy)> owner{cad_engine_create(),cad_engine_destroy};
     EngineHandle* handle = owner.get();
@@ -147,6 +179,24 @@ class Scene : public ObjectWrap<Scene> {
         CadSlide state{};
         check(cad_slide_begin(handle,indexOf(info[0]),&state));
         return motion(info.Env(),state);
+    }
+    Napi::Value checkpoint(const CallbackInfo& info) {
+        using State = cad::physics::SlideCheckpoint;
+        auto snapshot = std::make_unique<State>(cad::physics::saveSlide(*handle));
+        const auto saved = External<State>::New(info.Env(),snapshot.get(),
+            [](Napi::Env, State* state) { delete state; });
+        snapshot.release();
+        saved.TypeTag(&slideTag);
+        auto out = Object::New(info.Env());
+        out.Set(key::state,saved);
+        out.Set(key::bytes,sizeof(State));
+        return out;
+    }
+    Napi::Value restore(const CallbackInfo& info) {
+        if (!info[0].IsExternal()) throw std::invalid_argument(invalidSlide);
+        const auto saved = info[0].As<External<cad::physics::SlideCheckpoint>>();
+        if (!saved.CheckTypeTag(&slideTag)) throw std::invalid_argument(invalidSlide);
+        return motion(info.Env(),cad::physics::restoreSlide(*handle,*saved.Data()));
     }
     Napi::Value step(const CallbackInfo& info) {
         const double dt = scalar(info[0]);
@@ -208,6 +258,7 @@ public:
             InstanceMethod(key::resolve,&Scene::resolve), InstanceMethod(key::body,&Scene::body),
             InstanceMethod(key::mesh,&Scene::mesh),
             InstanceMethod(key::begin,&Scene::begin), InstanceMethod(key::step,&Scene::step),
+            InstanceMethod(key::checkpoint,&Scene::checkpoint), InstanceMethod(key::restore,&Scene::restore),
             InstanceMethod(key::stress,&Scene::stress),
         });
     }
@@ -442,6 +493,7 @@ Value waveBenchmark(const CallbackInfo& info) {
     return result;
 }
 Object init(Env env, Object exports) {
+    exports.Set(key::exhaust,Exhaust::create(env));
     exports.Set(key::scene,Scene::create(env));
     exports.Set(key::mechanism,Mechanism::create(env));
     exports.Set(key::optimize,Function::New(env,optimize));

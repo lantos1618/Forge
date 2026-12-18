@@ -18,7 +18,7 @@ constexpr double settle=0.30, distanceTolerance=30e-6, velocityTolerance=1e-3, a
 constexpr double nanValue=std::numeric_limits<double>::quiet_NaN();
 constexpr auto mismatch="Unexpected 3D mechanism result";
 constexpr auto badInput="Accepted invalid mechanism input";
-constexpr auto passed="Mechanism passed: 3D contact, cutouts, free fall, momentum, oblique hinge and slide, spring return, closed gas";
+constexpr auto passed="Mechanism passed: 3D contact, cutouts, free fall, momentum, oblique hinge and slide, spring return, closed gas, pressure and vent traces";
 constexpr Vec3 gravity{0,0,-9.81};
 constexpr chamber::Spec air{
     .bore=0.020, .initialLength=0.040, .pressure=200000, .backPressure=100000,
@@ -28,6 +28,11 @@ constexpr double pistonArea=std::numbers::pi*air.bore*air.bore/4;
 constexpr double firstVolume=pistonArea*air.initialLength;
 constexpr double pulseEnergy=2, pulseTime=0.125;
 constexpr double gasTolerance=1e-11, derivativeStep=1e-7, derivativeTolerance=1e-6;
+constexpr double traceInterval=0.002, ramStroke=0.030, pilotLift=0.002;
+constexpr qev::Spec ports{
+    .pilot=1,.cylinder=0,.supply=air.pressure,.inletBore=0.003,.ventBore=0.003,.exhaustBore=0.010,
+    .maxLipGap=0.0005,.lipStiffness=20000,.discharge=0.7
+};
 
 void check(bool condition, std::source_location where=std::source_location::current()) {
     if (condition) return;
@@ -147,6 +152,46 @@ void invalidChamber() {
     rejects([&] { gas.advance(0,nanValue); });
     rejects([&] { gas.advance(0,-pulseTime); });
     near(gas.pressure,air.pressure,gasTolerance);
+}
+
+void gasTrace() {
+    AssemblyBuilder builder;
+    const auto anchor=ground(builder), piston=builder.add(cube());
+    const Link ram{.kind=Kind::Slide,.a=anchor,.b=piston,.axis={0,0,1},.upper=ramStroke,.chamber=air};
+    const Config sealed{.joints={ram}};
+    System control(builder.build(),sealed), measured(builder.build(),sealed);
+    std::vector<GasSample> trace;
+    const auto& reference=control.step(traceInterval).joints.front();
+    const auto& result=measured.step(traceInterval,trace).joints.front();
+    check(result.position==reference.position && result.speed==reference.speed && result.pressure==reference.pressure);
+    check(trace.size()>1 && trace.back().seconds==traceInterval && trace.back().pressure==result.pressure);
+    double previous=0;
+    for (const auto& sample:trace) {
+        check(sample.joint==0 && sample.seconds>previous && sample.ventFlow==0);
+        check(sample.pressure>0 && sample.pressure<=air.pressure);
+        previous=sample.seconds;
+    }
+    check(trace.front().pressure>trace.back().pressure);
+
+    // Reverse the usual cylinder/pilot order and reuse the same buffer.
+    const auto shuttle=builder.add(cube(40_mm));
+    const Link pilot{.kind=Kind::Slide,.a=anchor,.b=shuttle,.axis={0,0,1},.lower=-pilotLift,.chamber=air};
+    System valve(builder.build(),Config{.joints={ram,pilot},.quickExhaust=ports});
+    valve.setSupply(false);
+    const auto& vented=valve.step(traceInterval,trace);
+    check(!trace.empty() && trace.size()%2==0 && trace.back().seconds==traceInterval);
+    previous=0;
+    double mass=0;
+    for (std::size_t i=0;i<trace.size();i+=2) {
+        const auto& a=trace[i];
+        const auto& b=trace[i+1];
+        check(a.joint==ports.cylinder && a.ventFlow==0 && b.joint==ports.pilot);
+        check(a.seconds==b.seconds && b.seconds>previous);
+        mass+=b.ventFlow*(b.seconds-previous);
+        previous=b.seconds;
+    }
+    check(mass>0 && trace.back().pressure==vented.joints[ports.pilot].pressure);
+    near(mass/traceInterval,vented.quickExhaust->ventFlow,derivativeTolerance);
 }
 
 void cutout() {
@@ -284,6 +329,7 @@ int main() {
     adiabaticChamber();
     heatedChamber();
     invalidChamber();
+    gasTrace();
     cutout();
     clearance(0_mm);
     clearance(24_mm);

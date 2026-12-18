@@ -24,6 +24,13 @@ export type DiaphragmSample = {
 const DEFAULT_RINGS=6, DEFAULT_SECTORS=6, MIN_SECTORS=3, XYZ=3
 const MAX_ELEMENTS=131072, MAX_STEPS=1000000
 const MEMBRANE_CFL=0.35, BENDING_CFL=0.08, TURN=2*Math.PI
+// Fixed reference data can be regenerated. Retain the exact integrator
+// precision for positions, moment history and plastic strains.
+const POINT_STATE=["x","y","z","vx","vy","vz","area","plasticBend","rim","shear","damage"] as const
+const FACE_STATE=["xx","yy","xy","strain","tensile","stress"] as const
+const POINT_WIDTH=POINT_STATE.length+2 // original vertex and free edge
+const FACE_WIDTH=XYZ+FACE_STATE.length+1 // corner ids and fracture flag
+const CHECKPOINT_OVERHEAD=512
 const BAD_GEOMETRY="Invalid sheet dimensions or polar mesh resolution"
 const BAD_MATERIAL="Invalid sheet material"
 const BAD_STEP="Expected a finite pressure and a nonnegative, resolvable time interval"
@@ -168,6 +175,8 @@ export class Diaphragm {
   readonly material:Readonly<SheetMaterial>
   private readonly points:Point[]
   private readonly faces:Face[]
+  private readonly rings:number
+  private readonly sectors:number
   private readonly area:number
   private readonly modulus:number
   private readonly rigidity:number
@@ -194,6 +203,8 @@ export class Diaphragm {
       throw new RangeError(BAD_MATERIAL)
     this.radius=radius
     this.thickness=thickness
+    this.rings=rings
+    this.sectors=sectors
     const grid=disk(radius,rings,sectors)
     this.points=grid.points
     this.faces=grid.faces
@@ -367,6 +378,61 @@ export class Diaphragm {
     for (let i=0;i<steps;i++) this.advance(dtSec/steps,deltaPa)
     this.time+=dtSec
     return this.sample()
+  }
+
+  /** A snapshot between completed steps. Force, normal and curvature
+   * accumulators are cleared on every step. The split topology and plastic
+   * history cannot be recovered from the rendered surface. */
+  checkpoint() {
+    const {radius,thickness,rings,sectors,material,time,volume,peakStress,plasticStrain,
+      shearDamage,tearDamage,torn,sheared}=this
+    const nodes=new Float64Array(this.points.length*POINT_WIDTH)
+    const elements=new Float64Array(this.faces.length*FACE_WIDTH)
+    let i=0
+    for (const p of this.points) {
+      nodes[i++]=p.origin
+      for (const key of POINT_STATE) nodes[i++]=p[key]
+      nodes[i++]=Number(p.freeEdge)
+    }
+    i=0
+    for (const f of this.faces) {
+      elements[i++]=f.a.id; elements[i++]=f.b.id; elements[i++]=f.c.id
+      for (const key of FACE_STATE) elements[i++]=f[key]
+      elements[i++]=Number(f.split)
+    }
+    return Object.freeze({
+      bytes:CHECKPOINT_OVERHEAD+nodes.byteLength+elements.byteLength,
+      restore() {
+        const copy=new Diaphragm({radius,thickness,rings,sectors,material})
+        Object.assign(copy,{time,volume,peakStress,plasticStrain,shearDamage,tearDamage,torn,sheared})
+        const points=copy.points
+        let cursor=0
+        for (let id=0;cursor<nodes.length;id++) {
+          // A split node has the same reference position as its parent.
+          const source=nodes[cursor++]
+          if (id===points.length) {
+            const origin=points[source]
+            points.push(new Point(id,origin.x0,origin.y0))
+          }
+          const p=points[id]
+          p.origin=source
+          for (const key of POINT_STATE) p[key]=nodes[cursor++]
+          p.freeEdge=!!nodes[cursor++]
+          p.faces.length=0
+        }
+        cursor=0
+        for (const f of copy.faces) {
+          f.a=points[elements[cursor++]]
+          f.b=points[elements[cursor++]]
+          f.c=points[elements[cursor++]]
+          for (const key of FACE_STATE) f[key]=elements[cursor++]
+          f.split=!!elements[cursor++]
+          for (const p of corners(f)) p.faces.push(f)
+        }
+        copy.reconnect()
+        return copy
+      },
+    })
   }
 
   sample():DiaphragmSample {

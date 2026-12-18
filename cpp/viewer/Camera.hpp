@@ -91,6 +91,12 @@ public:
 
     [[nodiscard]] float unitsPerPoint() const { return scale_; }
 
+    // An orthographic view has no finite eye. Listen from one visible
+    // viewport height in front of the target, independent of clip depth.
+    [[nodiscard]] simd_float3 listenerPositionMM() const {
+        return target_ + eye_ * (height_ * scale_);
+    }
+
     // Column-major world -> Metal clip space, with nearer points at depth 0.
     [[nodiscard]] simd_float4x4 matrix() const {
         const auto x = right_ * (2 / (width_ * scale_));

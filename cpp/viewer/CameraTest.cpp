@@ -1,5 +1,6 @@
 #include "AirDisplay.hpp"
 #include "Camera.hpp"
+#include "HousingRadiation.hpp"
 #include "PressureScale.hpp"
 #include "StudyVectors.hpp"
 
@@ -10,12 +11,16 @@ namespace {
 using viewer::Camera;
 using viewer::View;
 constexpr auto failure = "Camera projection check failed";
-constexpr auto success = "Camera passed: presets, fit, orbit, pan, cursor zoom, Metal depth and free-air projection";
+constexpr auto success = "Camera passed: presets, fit, orbit, pan, cursor zoom, listener placement, Metal depth, free air and gas temperatures";
 constexpr float tolerance = 0.001f;
 constexpr float width = 1000, height = 600;
 constexpr simd_float3 origin{0, 0, 0};
 constexpr simd_float3 box{40, 25, 5};
 constexpr simd_float3 offset{30, -12, 14};
+constexpr viewer::audio::Solid aluminium{2700,69.e9,0.33}, steel{7850,200.e9,0.3};
+constexpr viewer::audio::Housing testShell{0.025,0.004,0.030,0.005,0.02,aluminium,aluminium};
+constexpr double precharge=3.e5, excited=3.1e5, rampTime=1.e-5, interval=1.e-6;
+constexpr unsigned ringFrames=240,settlingFrames=12000;
 
 void check(bool ok) {
     if (!ok) throw std::runtime_error(failure);
@@ -23,6 +28,54 @@ void check(bool ok) {
 
 void near(float actual, float expected) {
     check(std::abs(actual - expected) < tolerance);
+}
+
+void radiation() {
+    using namespace viewer::audio;
+    auto pulse=[](const Housing& shell) {
+        Radiator response;
+        response.reset(shell,precharge);
+        response.advance(precharge,interval);
+        check(response.pressurePa()==0);
+        response.advance(excited,rampTime);
+        return response;
+    };
+    auto source=pulse(testShell);
+    check(source.enabled());
+    auto thicker=testShell, denser=testShell, differentCap=testShell;
+    thicker.wall*=2;
+    denser.barrel=steel;
+    differentCap.head=steel;
+    const double initial=source.pressurePa();
+    check(initial>0 && std::isfinite(initial));
+    for (const auto& variant:{thicker,denser,differentCap})
+        check(std::abs(pulse(variant).pressurePa()-initial)>tolerance*initial);
+    // Splitting a linear pressure segment cannot change its excitation.
+    Radiator split;
+    split.reset(testShell,precharge);
+    split.advance(precharge,interval);
+    check(split.pressurePa()==0);
+    split.advance((precharge+excited)/2,rampTime/2);
+    split.advance(excited,rampTime/2);
+    check(std::abs(split.pressurePa()-initial)<tolerance*initial);
+    auto saved=source;
+    bool negative=false,positive=false;
+    for (unsigned i=0;i<ringFrames;++i) {
+        source.advance(excited,interval);
+        saved.advance(excited,interval);
+        const double pa=source.pressurePa();
+        check(pa==saved.pressurePa());
+        negative|=pa<0;
+        positive|=pa>0;
+    }
+    check(negative && positive);
+    for (unsigned i=0;i<settlingFrames;++i) {
+        source.advance(excited,interval);
+        check(std::isfinite(source.pressurePa()));
+    }
+    source.advance(excited,interval);
+    check(std::abs(source.pressurePa())<tolerance*initial);
+    check(!pulse({}).enabled());
 }
 
 void presets() {
@@ -75,6 +128,31 @@ void navigation() {
     check(std::isfinite(c.project(box).x) && c.unitsPerPoint() > 0);
 }
 
+void listenerPlacement() {
+    Camera c;
+    c.resize(width, height);
+    c.orient(View::Front);
+    c.fit(offset - box, offset + box);
+    const float scale = c.unitsPerPoint(), distance = height * scale;
+    const simd_float3 front{0, -1, 0};
+    near(simd_distance(c.listenerPositionMM(), offset + front * distance), 0);
+    constexpr float panX = 50, panY = -15, zoom = 2;
+    c.pan(panX, panY);
+    const auto target = offset + simd_float3{-panX, 0, panY} * scale;
+    near(simd_distance(c.listenerPositionMM(), target + front * distance), 0);
+    c.zoom(zoom, width / 2, height / 2);
+    near(simd_distance(c.listenerPositionMM(), target + front * (distance / zoom)), 0);
+    c.orbit(panX, panY);
+    const auto eye = c.listenerPositionMM();
+    near(simd_distance(eye, target), distance / zoom);
+    const auto p = c.project(eye);
+    near(p.x, width / 2);
+    near(p.y, height / 2);
+    check(p.z < c.project(target).z);
+    c.resize(width / 2, height);
+    near(simd_distance(c.listenerPositionMM(), eye), 0);
+}
+
 void chamberPlacement() {
     using namespace viewer::pressure;
     constexpr float radius=12, length=28, travel=16;
@@ -116,6 +194,36 @@ void airPlacement() {
         for (auto p:{slice.corner,slice.corner+slice.du,slice.corner+slice.dv})
             near(simd_dot(section,simd_mul(slice.world,simd_make_float4(p,1))),0);
     }
+}
+
+void gasTemperature() {
+    using namespace viewer::air;
+    using namespace viewer::pressure;
+    constexpr float cold=220, ambientK=294, hot=410, spanK=200;
+    constexpr float light=0.5f, dense=2.f;
+    constexpr float gasR=cad::air::gasConstant;
+    cad::air::State air;
+    air.field={0,0,0,0,0};
+    check(!temperatures(air));
+    air.field.insert(air.field.end(),{cold*light*gasR,0,0,0,light, hot*dense*gasR,0,0,0,dense});
+    const auto extrema=temperatures(air);
+    check(bool(extrema));
+    near(extrema->low,cold);
+    near(extrema->high,hot);
+    const cad::air::Grid grid{7,13,0.0015,{},{{{1,0,0},{0,1,0},{0,0,1}}}};
+    const auto thermal=display(grid,rangePa,spanK,matrix_identity_float4x4,{},ambientK);
+    near(thermal.scale.x,ambientK);
+    near(thermal.scale.z,kneeK);
+    near(thermal.scale.w,std::asinh(spanK/kneeK));
+    near(thermal.gasConstant,gasR);
+    const auto pressure=display(grid,rangePa,rangePa,matrix_identity_float4x4,{});
+    near(pressure.scale.x,rangePa);
+    near(pressure.gasConstant,0);
+    near(expandKelvin(chamberRangeK,cold),chamberRangeK);
+    near(expandKelvin(chamberRangeK,chamberRangeK+1),chamberRangeK+incrementK);
+    for (std::size_t i=0;i<thermalPalette.size();++i)
+        near(simd_distance(color(double(i)/(thermalPalette.size()-1),thermalPalette),
+                           thermalPalette[i]/viewer::pressure::channelMax),0);
 }
 
 void fitAroundControls() {
@@ -185,9 +293,12 @@ void fitAndOrbit() {
 int main() {
     presets();
     navigation();
+    listenerPlacement();
+    radiation();
     fitAroundControls();
     chamberPlacement();
     airPlacement();
+    gasTemperature();
     studyProjection();
     fitAndOrbit();
     std::cout << success << '\n';

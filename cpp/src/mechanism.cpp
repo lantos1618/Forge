@@ -545,6 +545,21 @@ struct System::World {
         constraints.push_back(constraint);
     }
 
+    const chamber::Gas* gasAt(std::size_t i) const {
+        if (valve) {
+            if (config.quickExhaust->pilot==i) return &valve->pilot;
+            if (config.quickExhaust->cylinder==i) return &valve->cylinder;
+        }
+        return chambers[i] ? &*chambers[i] : nullptr;
+    }
+    void sampleGas(double seconds,std::vector<GasSample>& trace) const {
+        for (std::size_t i=0;i<chambers.size();++i) {
+            if (const auto* gas=gasAt(i)) {
+                const auto vent=valve && config.quickExhaust->pilot==i ? valve->ventFlow : 0.;
+                trace.push_back({seconds,i,gas->pressure,vent});
+            }
+        }
+    }
     JointState joint(std::size_t i,bool apply) {
         const auto& l=config.joints[i];
         if (l.kind==Kind::Fixed) return {};
@@ -574,12 +589,7 @@ struct System::World {
         const auto speed=axis.Dot(b.GetLinearVelocity()-a.GetPointVelocity(point))/scale;
         const double spring=l.stiffness*(l.rest-position);
         JointState result{position,speed,spring};
-        const auto* gas=chambers[i] ? &*chambers[i] : nullptr;
-        if (valve) {
-            if (config.quickExhaust->pilot==i) gas=&valve->pilot;
-            if (config.quickExhaust->cylinder==i) gas=&valve->cylinder;
-        }
-        if (gas) {
+        if (const auto* gas=gasAt(i)) {
             result.pressure=gas->pressure;
             result.temperature=gas->temperature;
             result.volume=gas->volume;
@@ -879,6 +889,13 @@ void System::grab(BodyId id,Vec3 point) {
 void System::drag(Vec3 target) { world_->target=lengthUnits(target); }
 void System::release() { world_->held=nullptr; }
 const State& System::step(double seconds) {
+    return advance(seconds,nullptr);
+}
+const State& System::step(double seconds,std::vector<GasSample>& trace) {
+    trace.clear();
+    return advance(seconds,&trace);
+}
+const State& System::advance(double seconds,std::vector<GasSample>* trace) {
     if (!(seconds>0 && seconds<=maxFrame)) throw std::invalid_argument(badStep);
     const int count=int(std::ceil(seconds/world_->timeLimit));
     const float h=float(seconds/count);
@@ -895,6 +912,9 @@ const State& System::step(double seconds) {
             advanced=world_->stepCoupled(h,count-i);
         else world_->update(h);
         i+=advanced;
+        // The clock follows the requested duration, avoiding float-step
+        // drift. Read only chamber values already available on the CPU.
+        if (trace) world_->sampleGas(seconds*(double(i)/count),*trace);
         const double interval=double(h)*advanced;
         if (const auto& v=world_->valve) {
             total.inletFlow+=v->inletFlow*interval;

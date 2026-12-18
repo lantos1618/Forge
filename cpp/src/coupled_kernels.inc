@@ -105,7 +105,10 @@ kernel void couple(device Run& stored [[buffer(6)]],
     }
     const float portTemp=cfg.ports ? port.x/(port.y*cfg.gasConstant) : cfg.valve.ramTemperature;
     const float portVolume=cfg.volume*float(max(1u,cfg.ports));
-    const float stable=cfg.cfl*cfg.pitch/(r.wave+cfg.wallSpeed);
+    r.step.velocityCorrection=cfg.wallSpeed<cfg.velocityTolerance ? 0.f :
+        max(0.f,1.f-max(r.speed,cfg.wallSpeed)/r.step.lowMachSpeed);
+    const float courant=min(cfg.cfl,(1.f-0.5f*r.step.velocityCorrection)/float(dimensions));
+    const float stable=courant*cfg.pitch/(r.wave+cfg.wallSpeed);
     if (!(stable>=cfg.minStep)) {
         stored.failed=1;
         stored.step.count=0;

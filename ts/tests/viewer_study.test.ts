@@ -24,6 +24,16 @@ test("the native disk timeline transfers the deformed cover, its diagnostics and
   const index=scene.parts.findIndex(p=>p.path[0]===COVER)
   assert.ok(index>=0)
   assert.equal(scene.motion.playbackScale,RATE)
+  assert.deepEqual(scene.motion.readouts?.map(r=>r.field),
+    ["pressureBar","temperatureK","maxZ","maxSpeed","peakStress","torn","sheared","openingArea"])
+  assert.equal(scene.motion.readouts?.find(r=>r.field==="maxZ")?.scale,MM_PER_M)
+  assert.equal(scene.motion.readouts?.find(r=>r.field==="peakStress")?.scale,1e-6)
+  assert.equal(scene.motion.readouts?.find(r=>r.field==="openingArea")?.scale,MM_PER_M**2)
+  assert.ok(scene.motion.audioWav && scene.motion.audioLabel)
+  const reference=study.resolve().parts.chamber.parts
+  assert.equal(scene.motion.housing?.capMM,reference.bottom.depth)
+  assert.equal(scene.motion.housing?.youngPa,reference.liner.mat!.youngsModulus)
+  assert.equal(scene.motion.audioScale,RATE)
   const frames=study.frames(), samples=scene.motion.samples
   const failed=frames.findIndex(s=>s.torn>0 && s.sheared>0)
   assert.ok(failed>0)
@@ -32,6 +42,8 @@ test("the native disk timeline transfers the deformed cover, its diagnostics and
     assert.equal(samples[i].ms,frames[i].ms)
     assert.equal(samples[i].pressureBar,frames[i].pressureBar)
     assert.equal(samples[i].mm,frames[i].maxZ*MM_PER_M)
+    for (const {field} of scene.motion.readouts!) assert.ok(Number.isFinite(samples[i][field]))
+    assert.ok(Math.abs(samples[i].maxSpeed!-frames[i].maxSpeed)<1e-5)
     const cover=samples[i].replacement
     assert.deepEqual(cover?.path,[COVER])
     assert.ok(cover?.triangles && cover.stressRatios)

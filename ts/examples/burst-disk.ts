@@ -1,14 +1,29 @@
-import { b, createEngine, runMode, runModes, type FieldMesh, Mate, u, type Infer, type MeshPart } from "../src/index.ts"
-import { burstDepth, burstDuration, burstHeat, burstRadius, burstSteps, runBurst } from "../src/BurstStudy.ts"
+import { b, createEngine, definePlayback, runMode, type FieldMesh, Mate, u, type Infer, type MeshPart, type LiveCheckpoint } from "../src/index.ts"
+import { burstDepth, burstDuration, burstHeat, burstRadius, burstSteps, runBurst, type BurstCheckpoint } from "../src/BurstStudy.ts"
 import { aluminiumLabel, sheetAluminium, type DiaphragmMesh } from "../src/Diaphragm.ts"
+import { ventSound, ventStream, type EngineAudio } from "../src/ExhaustSound.ts"
 
 const MM=1e3, US=1e6, XYZ=3, COVER="cover", playbackScale=0.001
 const radius=burstRadius*MM, depth=burstDepth*MM, wall=4, flange=radius+10
 const flangeDepth=4, baseDepth=5, clampDepth=3, plugRadius=4, plugDepth=6
 const tipRadius=1.3, tipDepth=2, screwCount=8, screwRadius=2.3, boltCircle=flange-5
 const levels=[6,8,12], meshOptions=["216","384","864"], middle=1
+const analysis="Membrane · uniform gas"
+const audioLabel="Disk · flow estimate", monitorBytes=512
 const maxAdvanceMs=0.025, speedScale=100, pressureScale=2e6, pascalPerBar=1e5
 const pulse=["Off","On"], ON=1
+const liveControls=["heatJ","spark","stress"] as const
+const pascalsToMPa=1e-6
+const readouts=[
+  {field:"pressureBar",label:"Gas",unit:"bar abs",digits:2},
+  {field:"temperatureK",label:"Temp",unit:"K",digits:0},
+  {field:"maxZ",label:"Max Z",unit:"mm",digits:2,scale:MM},
+  {field:"maxSpeed",label:"Max speed",unit:"m/s",digits:1},
+  {field:"peakStress",label:"Peak",unit:"MPa",digits:1,scale:pascalsToMPa},
+  {field:"torn",label:"Split edges",digits:0},
+  {field:"sheared",label:"Rim releases",digits:0},
+  {field:"openingArea",label:"Open",unit:"mm²",digits:2,scale:MM*MM},
+] as const
 export const controls=b.inputs({
   runMode, mesh:b.choice(meshOptions,middle), stress:b.choice(pulse,ON),
   spark:b.choice(pulse,ON),
@@ -107,25 +122,41 @@ function surface({vertices,triangles:indices,velocities,stress}:DiaphragmMesh,th
 export default function createBurstDisk() {
   const design=createEngine({controls,model})
   function inputs() {
-    const {spark,heatJ,durationUs,thickness,mesh}=design.settings
-    return {heat:spark===ON ? heatJ : 0,duration:durationUs/US,thickness:u.mm(thickness),rings:levels[mesh]}
+    const {durationUs,thickness,mesh}=design.settings
+    return {duration:durationUs/US,thickness:u.mm(thickness),rings:levels[mesh],
+      get heat() {return design.settings.spark===ON ? design.settings.heatJ : 0}}
   }
   function frames() {return runBurst(inputs())}
-  function* samples(live=false) {
-    const {mass}=design.resolve().bodies.cover
-    const options=inputs(), showStress=design.settings.stress===ON
+  function capture(state:BurstCheckpoint,stress:boolean,audio:EngineAudio):LiveCheckpoint {
+    return Object.freeze({bytes:state.bytes+monitorBytes,restore:()=>stream(true,state,stress,audio.fork())})
+  }
+  function stream(running:boolean,saved?:BurstCheckpoint,showStress=design.settings.stress===ON,audio=ventStream()) {
+    const {bodies,parts}=design.resolve()
+    const {mass}=bodies.cover
+    // The fixed end plate is the bottom. The membrane has its own solve.
+    const {bottom,liner,shoulder}=parts.chamber.parts
+    const housing=b.housing(liner.mat!,{radiusMM:radius,thicknessMM:wall,lengthMM:shoulder.top-liner.bottom,
+      capMM:bottom.depth,capMaterial:bottom.mat})
+    const options=inputs(), solver=burstSteps(options,running,saved)
     const base=-burstDepth-options.thickness/2
-    for (const {mesh,...sample} of burstSteps(options,live)) {
-      // The cylindrical overlay represents the fixed chamber. Swept
-      // volume is accounted for by the gas solve and the moving surface.
-      const gas=[base,burstDepth,burstRadius,sample.pressureBar*pascalPerBar]
-      yield {...sample,gas,...surface(mesh,options.thickness,mass,showStress)}
+    function* samples() {
+      for (const {mesh,...sample} of solver) {
+        // The cylindrical overlay represents the fixed chamber. Swept
+        // volume is accounted for by the gas solve and the moving surface.
+        const gas=[base,burstDepth,burstRadius,sample.pressureBar*pascalPerBar]
+        const resolution=`${options.rings} rings · ${mesh.triangles.length/XYZ} triangles · ${mesh.vertices.length/XYZ} nodes`
+        yield {...sample,analysis,resolution,gas,...surface(mesh,options.thickness,mass,showStress)}
+        showStress=design.settings.stress===ON
+      }
     }
+    return {frames:samples(),housing,playbackScale,speedScale,pressureScale,maxAdvanceMs,audio,audioLabel,
+      checkpoint:()=>capture(solver.checkpoint(),showStress,audio.fork())}
   }
-  function live() {
-    if (design.settings.runMode===runModes.live)
-      return {frames:samples(true),playbackScale,speedScale,pressureScale,maxAdvanceMs}
+  function bake() {
+    const {frames,housing}=stream(false)
+    const samples=Array.from(frames)
+    return {samples,housing,playbackScale,audioLabel,audioScale:playbackScale,audioWav:ventSound(samples,playbackScale)}
   }
-  function recording() { return {samples:Array.from(samples()),playbackScale} }
-  return Object.assign(design,{frames,recording,live,materialLabel:aluminiumLabel})
+  const playback=definePlayback(design,{live:()=>stream(true),bake,liveControls,readouts})
+  return Object.assign(playback,{frames,materialLabel:aluminiumLabel})
 }

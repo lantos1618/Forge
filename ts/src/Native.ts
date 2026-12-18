@@ -23,6 +23,8 @@ export interface Scene {
   body(index: number): Body
   mesh(body: number, child: number): SolidMesh
   begin(joint: number): Motion
+  checkpoint(): { readonly bytes: number; readonly state: object }
+  restore(state: object): Motion
   step(dt: Seconds, substeps: number, ticks: number, force: Newtons, ...gravity: Vec3<Acceleration>): Motion
   stress(body: number, child: number, force: Newtons, resolution: number,
          loadCase?: BarLoadCase): Omit<StressResult, "passed" | "force">
@@ -46,6 +48,13 @@ export interface WaveHistory {
   readonly frames:readonly WaveFrame[]
 }
 interface Bindings {
+  Exhaust: new (radiusM:number,stemM:number,headM:number) => {
+    checkpoint(): Float64Array
+    restore(state:Float64Array): void
+    step(dt:number,mass:number,energy:number,volume:number,area:number):{
+      mass:number; energy:number; jetJ:number; outletPa:number; probePa?:Float64Array
+    }
+  }
   waveBenchmark(cells:200|400|800, reactive:boolean): WaveHistory
   Mechanism: new (scene: Uint8Array, settings: Float64Array) => {
     coilProperties(index:number): {

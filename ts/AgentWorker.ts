@@ -89,7 +89,7 @@ async function execute({ op, values = {}, study, tool, part, solved, maxSamples,
       }
       const frames=indices.sort((a,b)=>a-b).map(i=>samples[i])
       return {materialLabel:engine.materialLabel,...(samples[0].loadN===undefined && {duration:samples[last].ms*SECONDS_PER_MS}), steps:last,
-        samples:frames.map(({replacement,physical,poses,gas,vectors,ms,...metrics})=>({...metrics,...(metrics.loadN===undefined && {time:ms*SECONDS_PER_MS})}))}
+        samples:frames.map(({replacement,physical,poses,gas,vectors,probePa,ms,...metrics})=>({...metrics,...(metrics.loadN===undefined && {time:ms*SECONDS_PER_MS})}))}
     }
     case OP.mechanism:
       return runMechanism(engine.mechanism, actions)
@@ -109,7 +109,7 @@ async function execute({ op, values = {}, study, tool, part, solved, maxSamples,
         return update({ tool, part, solved })
       }
       const scene = await update({ solved }, op === OP.mesh)
-      if (!("parts" in scene)) throw new Error(BAD_SCENE)
+      if (!("parts" in scene) || !scene.parts) throw new Error(BAD_SCENE)
       if (op === OP.mesh) return { ...scene, encoding: ENCODING, coordinates: COORDINATES }
       const live = scene.mechanism
       const hasMechanism = !!live

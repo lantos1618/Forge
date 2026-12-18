@@ -16,10 +16,15 @@ NSString *const fileHint=@"%@\nDouble-click or press Return to run with Node.js.
 NSString *const assetHint=@"%@\nDouble-click to reveal in Finder.";
 NSString *const emptyHint=@"This folder is empty", *const unavailable=@"Cannot read folder";
 NSString *const rowID=@"ProjectFile", *const itemKey=@"NSObject", *const escaped=@"Unavailable model in project";
+NSString *const missingFile=@"Unavailable file in project";
 NSString *const expandIcon=@"chevron.right", *const collapseIcon=@"chevron.down";
 NSString *const openIcon=@"folder.badge.plus", *const refreshIcon=@"arrow.clockwise";
 NSString *const folderIcon=@"folder.fill", *const modelIcon=@"chevron.left.forwardslash.chevron.right";
 NSString *const documentIcon=@"doc", *const activeIcon=@"cube.fill";
+NSArray<NSURLResourceKey> *const listingKeys=@[NSURLIsDirectoryKey,NSURLIsRegularFileKey,NSURLIsSymbolicLinkKey,
+                                              NSURLIsPackageKey,NSURLIsHiddenKey];
+using DirectoryCache=NSDictionary<NSString *,NSArray<NSURL *> *>;
+using CommandFilesReply=void (^)(NSArray<NSString *> *);
 
 NSImage *symbol(NSString *name,CGFloat size) {
     auto icon=[NSImage imageWithSystemSymbolName:name accessibilityDescription:nil];
@@ -33,6 +38,49 @@ BOOL skipped(NSString *component) {
 }
 NSString *canonical(NSString *path) {
     return path.stringByStandardizingPath.stringByResolvingSymlinksInPath;
+}
+BOOL allowedEntry(NSURL *entry) {
+    if (skipped(entry.lastPathComponent)) return NO;
+    auto info=[entry resourceValuesForKeys:listingKeys error:nil];
+    if ([info[NSURLIsSymbolicLinkKey] boolValue] || [info[NSURLIsPackageKey] boolValue] ||
+        [info[NSURLIsHiddenKey] boolValue]) return NO;
+    return [info[NSURLIsRegularFileKey] boolValue] || [info[NSURLIsDirectoryKey] boolValue];
+}
+NSArray<NSURL *> *listFolder(NSString *path,NSError **error) {
+    auto url=[NSURL fileURLWithPath:path isDirectory:YES];
+    auto files=[NSFileManager.defaultManager contentsOfDirectoryAtURL:url includingPropertiesForKeys:listingKeys
+                        options:NSDirectoryEnumerationSkipsHiddenFiles error:error];
+    if (!files) return nil;
+    auto sorted=[NSMutableArray<NSURL *> array];
+    for (NSURL *entry in files) if (allowedEntry(entry)) [sorted addObject:entry];
+    [sorted sortUsingComparator:^NSComparisonResult(NSURL *a,NSURL *b) {
+        if (a.hasDirectoryPath!=b.hasDirectoryPath) return a.hasDirectoryPath?NSOrderedAscending:NSOrderedDescending;
+        return [a.lastPathComponent localizedStandardCompare:b.lastPathComponent];
+    }];
+    return sorted;
+}
+
+// Read directory metadata only. The worker gets a snapshot of the listings
+// already fetched by the outline and never touches AppKit or the live cache.
+void collectFiles(NSString *root,NSString *path,NSString *prefix,DirectoryCache *cached,NSMutableArray<NSString *> *files) {
+    @autoreleasepool {
+        NSArray<NSURL *> *entries=cached[path];
+        if (!entries) {
+            // A collapsed folder cached by its parent may have become a link.
+            if (![canonical(path) isEqual:[root stringByAppendingPathComponent:prefix]]) return;
+            entries=listFolder(path,nil);
+        }
+        for (NSURL *entry in entries) {
+            auto relative=[prefix stringByAppendingPathComponent:entry.lastPathComponent];
+            if (entry.hasDirectoryPath) collectFiles(root,entry.path,relative,cached,files);
+            else [files addObject:relative];
+        }
+    }
+}
+NSArray<NSString *> *indexFiles(NSString *root,DirectoryCache *cached) {
+    auto files=[NSMutableArray<NSString *> array];
+    if (root) collectFiles(root,root,empty,cached,files);
+    return [files copy];
 }
 }
 
@@ -68,6 +116,8 @@ NSString *canonical(NSString *path) {
     BOOL _collapsed;
     NSMutableDictionary<NSString *,NSArray<NSURL *> *> *_entries;
     NSMutableDictionary<NSString *,NSMutableSet<NSString *> *> *_expanded;
+    NSArray<NSString *> *_commandFiles;
+    NSMutableArray<CommandFilesReply> *_pendingFiles;
 }
 - (BOOL)isFlipped { return YES; }
 - (instancetype)initWithWidth:(CGFloat)width {
@@ -86,18 +136,20 @@ NSString *canonical(NSString *path) {
         return button;
     };
     const CGFloat actions=width-pad-2*actionSize;
-    control(actions,actionSize,openIcon,choose,@selector(choose:));
-    control(actions+actionSize,actionSize,refreshIcon,refreshHint,@selector(refresh:));
+    control(actions,actionSize,openIcon,choose,@selector(choose:)).autoresizingMask=NSViewMinXMargin;
+    control(actions+actionSize,actionSize,refreshIcon,refreshHint,@selector(refresh:)).autoresizingMask=NSViewMinXMargin;
     auto label=[&](CGFloat left,CGFloat top,CGFloat w,NSString *title) {
         auto text=[NSTextField labelWithString:title];
         text.frame=NSMakeRect(left,top,w,labelHeight);
         text.lineBreakMode=NSLineBreakByTruncatingMiddle;
         text.font=[NSFont systemFontOfSize:textSize];
         text.textColor=NSColor.secondaryLabelColor;
+        text.autoresizingMask=NSViewWidthSizable;
         [self addSubview:text];
         return text;
     };
     _fold=control(indent,actions-indent,collapseIcon,collapse,@selector(fold:));
+    _fold.autoresizingMask=NSViewWidthSizable;
     _fold.imagePosition=NSImageLeading;
     _fold.alignment=NSTextAlignmentLeft;
     _fold.image=symbol(collapseIcon,chevronSize);
@@ -108,10 +160,12 @@ NSString *canonical(NSString *path) {
     _empty=label(pad,header,width-2*pad,emptyHint);
     _empty.hidden=YES;
     _scroll=[[NSScrollView alloc] initWithFrame:NSMakeRect(inset,header,width-2*inset,rowHeight*visibleRows)];
+    _scroll.autoresizingMask=NSViewWidthSizable;
     _scroll.hasVerticalScroller=YES;
     _scroll.scrollerStyle=NSScrollerStyleOverlay;
     _scroll.drawsBackground=NO;
     _outline=[[ProjectOutline alloc] initWithFrame:_scroll.contentView.bounds];
+    _outline.autoresizingMask=NSViewWidthSizable;
     auto column=[[NSTableColumn alloc] initWithIdentifier:rowID];
     column.resizingMask=NSTableColumnAutoresizingMask;
     column.width=_scroll.contentSize.width;
@@ -165,24 +219,9 @@ NSString *canonical(NSString *path) {
 // traverse links or evaluate a module while populating the outline.
 - (NSArray<NSURL *> *)children:(NSString *)path error:(NSError **)error {
     if (_entries[path]) return _entries[path];
-    auto url=[NSURL fileURLWithPath:path isDirectory:YES];
-    NSArray *keys=@[NSURLIsDirectoryKey,NSURLIsRegularFileKey,NSURLIsSymbolicLinkKey,NSURLIsPackageKey];
-    auto files=[NSFileManager.defaultManager contentsOfDirectoryAtURL:url includingPropertiesForKeys:keys
-                        options:NSDirectoryEnumerationSkipsHiddenFiles error:error];
-    if (!files) return nil;
-    auto sorted=[NSMutableArray<NSURL *> array];
-    for (NSURL *entry in files) {
-        if (skipped(entry.lastPathComponent)) continue;
-        auto info=[entry resourceValuesForKeys:keys error:nil];
-        if ([info[NSURLIsSymbolicLinkKey] boolValue] || [info[NSURLIsPackageKey] boolValue]) continue;
-        if ([info[NSURLIsRegularFileKey] boolValue] || [info[NSURLIsDirectoryKey] boolValue]) [sorted addObject:entry];
-    }
-    [sorted sortUsingComparator:^NSComparisonResult(NSURL *a,NSURL *b) {
-        if (a.hasDirectoryPath!=b.hasDirectoryPath) return a.hasDirectoryPath?NSOrderedAscending:NSOrderedDescending;
-        return [a.lastPathComponent localizedStandardCompare:b.lastPathComponent];
-    }];
-    _entries[path]=sorted;
-    return sorted;
+    auto files=listFolder(path,error);
+    if (files) _entries[path]=files;
+    return files;
 }
 - (BOOL)openFolder:(NSString *)path {
     NSString *next=canonical(path);
@@ -198,6 +237,8 @@ NSString *canonical(NSString *path) {
     }
     const BOOL changed=![_root isEqual:next];
     _root=[next copy];
+    _commandFiles=nil;
+    _pendingFiles=nil;
     if (!_expanded[_root]) _expanded[_root]=[NSMutableSet set];
     _name.stringValue=_root.lastPathComponent;
     _name.toolTip=_root;
@@ -225,13 +266,49 @@ NSString *canonical(NSString *path) {
     for (NSString *component in rest) if (skipped(component)) return nil;
     return [NSString pathWithComponents:rest];
 }
-- (NSString *)resolveModel:(NSString *)relative {
-    if (!_root || !relative.length || relative.isAbsolutePath || !isSource(relative)
-        || [relative.pathComponents containsObject:parent]) return nil;
+- (NSString *)resolveFile:(NSString *)relative {
+    if (!_root || !relative.length || relative.isAbsolutePath || [relative.pathComponents containsObject:parent]) return nil;
     NSString *full=[_root stringByAppendingPathComponent:relative];
     if (![[self relativeFile:full] isEqual:relative]) return nil;
     NSDictionary *attrs=[NSFileManager.defaultManager attributesOfItemAtPath:full error:nil];
     return [attrs[NSFileType] isEqual:NSFileTypeRegular] ? full : nil;
+}
+- (NSString *)resolveModel:(NSString *)relative {
+    return isSource(relative) ? [self resolveFile:relative] : nil;
+}
+- (NSArray<NSString *> *)commandFiles {
+    if (!_commandFiles) _commandFiles=indexFiles(_root,_entries);
+    return _commandFiles;
+}
+- (void)requestCommandFiles:(CommandFilesReply)completion {
+    if (_commandFiles || !_root) { completion(self.commandFiles); return; }
+    if (_pendingFiles) { [_pendingFiles addObject:completion]; return; }
+    _pendingFiles=[NSMutableArray arrayWithObject:completion];
+    auto pending=_pendingFiles;
+    NSString *root=_root;
+    DirectoryCache *cached=[_entries copy];
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0),^{
+        auto files=indexFiles(root,cached);
+        dispatch_async(dispatch_get_main_queue(),^{
+            if (self->_pendingFiles==pending) {
+                self->_commandFiles=files;
+                self->_pendingFiles=nil;
+            }
+            for (CommandFilesReply reply in pending) reply(self->_commandFiles==files ? files : @[]);
+        });
+    });
+}
+- (BOOL)isModelFile:(NSString *)relative { return isSource(relative); }
+- (void)openCommandFile:(NSString *)relative {
+    // Directory entries can be moved or replaced while the palette is open.
+    NSString *full=[_commandFiles containsObject:relative] ? [self resolveFile:relative] : nil;
+    if (!full) {
+        if (_reportError) _reportError(missingFile);
+        return;
+    }
+    if (isSource(relative)) {
+        if (_openModel) _openModel(relative);
+    } else [self revealURL:[NSURL fileURLWithPath:full isDirectory:NO]];
 }
 - (void)showModel:(NSString *)relative {
     _activeFile=[relative copy];
@@ -319,7 +396,10 @@ NSString *canonical(NSString *path) {
 }
 - (void)reveal:(id)sender {
     auto item=[self selection];
-    if (item) [NSWorkspace.sharedWorkspace activateFileViewerSelectingURLs:@[item]];
+    if (item) [self revealURL:item];
+}
+- (void)revealURL:(NSURL *)item {
+    [NSWorkspace.sharedWorkspace activateFileViewerSelectingURLs:@[item]];
 }
 - (void)activate:(id)sender {
     auto item=[self selection];

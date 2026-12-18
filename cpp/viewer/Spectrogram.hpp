@@ -2,29 +2,44 @@
 #include "Spectrum.hpp"
 
 namespace viewer::audio {
-constexpr size_t rows=150, stftLength=4096, stftBits=13, stftSize=1u<<stftBits;
-constexpr size_t halfLength=stftLength/2, hop=sampleRate/100;
+constexpr size_t stftBits=13, stftSize=1u<<stftBits, hop=sampleRate/100;
 constexpr double historySeconds=double(columns*hop)/sampleRate;
 constexpr size_t fastBits=11, fastSize=1u<<fastBits, fastLength=fastSize/2;
 constexpr float quietDB=-90, loudDB=-15;
+constexpr double crossoverHz=600;
+constexpr double bassStep=double(sampleRate)/stftSize, trebleStep=double(sampleRate)/fastSize;
+constexpr size_t bassBins=size_t(crossoverHz/bassStep)+2, trebleBins=size_t(highHz/trebleStep)+2;
+
+// Compute one vertical lookup per visible row and reuse it across history.
+// The join frequency belongs to the analysis windows, independent of zoom.
+struct FrequencyRow {
+    bool treble;
+    BinRange bins;
+    FrequencyRow(const FrequencyAxis &axis, size_t y):
+        treble(axis.hz((y+0.5)/rows)>crossoverHz),
+        bins(axis.hz(double(y)/rows)/(treble ? trebleStep : bassStep),
+             axis.hz((y+0.5)/rows)/(treble ? trebleStep : bassStep),
+             axis.hz(double(y+1)/rows)/(treble ? trebleStep : bassStep),
+             treble ? trebleBins : bassBins) {}
+};
 
 // Time runs left to right. Colour is absolute in the *digital* signal,
 // referenced to a full-scale sinusoid. Never auto-normalise individual columns.
 class Spectrogram {
-    using Column=std::array<float,rows>;
-    using Image=std::array<Column,columns>;
-    Image detail,wide;
+    struct Column {
+        std::array<float,bassBins> bass;
+        std::array<float,trebleBins> treble;
+    };
+    std::array<Column,columns> history;
     FFTSetup setup=vDSP_create_fftsetup(stftBits,kFFTRadix2);
     std::array<float,stftSize> real{},imag{};
     std::array<float,stftLength> hann{},ring{},frame{};
     std::array<float,fastLength> shortHann{};
     size_t cursor=0, samples=0, filled=0;
-    static double frequencyAt(double y,Band band) {
-        return band==Band::Detail ? y*detailHz : lowHz*std::pow(highHz/lowHz,y);
-    }
     // Use a shorter centred window above 600 Hz to resolve individual
     // exhaust pulses, keeping the longer window for low engine harmonics.
-    template<size_t length> void transform(const std::array<float,length> &window,size_t bits) {
+    template<size_t length,size_t bins>
+    void transform(const std::array<float,length> &window,size_t bits,std::array<float,bins> &db) {
         const size_t size=1u<<bits;
         constexpr size_t offset=(stftLength-length)/2;
         for (size_t i=0;i<length;++i) real[i]=frame[offset+i]*window[i];
@@ -34,30 +49,15 @@ class Spectrogram {
         vDSP_fft_zip(setup,&split,1,bits,FFT_FORWARD);
         // The one-sided amplitude scale is 2/sum(Hann).
         constexpr double scale=4.0/length;
-        for (size_t i=0;i<=size/2;++i)
-            real[i]=(real[i]*real[i]+imag[i]*imag[i])*scale*scale;
+        for (size_t i=0;i<bins;++i) {
+            const double power=(real[i]*real[i]+imag[i]*imag[i])*scale*scale;
+            db[i]=power>silencePower ? powerDecibels*std::log10(power) : quietDB;
+        }
     }
     void analyse() {
         if (!setup) return;
-        auto paint=[&](Column &column,Band band,bool treble) {
-            const double stftHz=double(sampleRate)/(treble ? fastSize : stftSize);
-            for (size_t j=0;j<rows;++j) {
-                if ((frequency(j,band)>detailHz)!=treble) continue;
-                const double bin=frequency(j,band)/stftHz;
-                const auto i=static_cast<size_t>(bin);
-                double power=std::lerp(real[i],real[i+1],bin-i);
-                // Keep narrow high-frequency peaks on the logarithmic scale.
-                const auto first=std::ceil(frequencyAt(double(j)/rows,band)/stftHz);
-                const auto end=frequencyAt(double(j+1)/rows,band)/stftHz;
-                for (size_t k=first;k<end;++k) power=std::max<double>(power,real[k]);
-                column[j]=power>silencePower ? powerDecibels*std::log10(power) : quietDB;
-            }
-        };
-        transform(hann,stftBits);
-        paint(detail[cursor],Band::Detail,false);
-        paint(wide[cursor],Band::Wide,false);
-        transform(shortHann,fastBits);
-        paint(wide[cursor],Band::Wide,true);
+        transform(hann,stftBits,history[cursor].bass);
+        transform(shortHann,fastBits,history[cursor].treble);
         cursor=(cursor+1)%columns;
         filled=std::min(columns,filled+1);
     }
@@ -77,11 +77,11 @@ public:
         samples=filled=cursor=0;
         ring.fill(0);
     }
-    static double frequency(size_t row,Band band) {return frequencyAt((row+0.5)/rows,band);}
     size_t size() const { return filled; }
-    float at(size_t x,size_t y,Band band) const {
-        if (x<columns-filled || x>=columns || y>=rows) return quietDB;
-        return (band==Band::Detail ? detail : wide)[(cursor+x)%columns][y];
+    float at(size_t x,const FrequencyRow &row) const {
+        if (x<columns-filled || x>=columns) return quietDB;
+        const auto &column=history[(cursor+x)%columns];
+        return row.treble ? row.bins.level(column.treble) : row.bins.level(column.bass);
     }
     // Emit every hop even if several fall in the same display frame. Each
     // column is centred half a window behind the latest arriving sound.

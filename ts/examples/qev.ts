@@ -69,6 +69,7 @@ const sheetWidth = 34, sheetDepth = 42, sheetThickness = 0.6, sideShift = 32
 const airGap = 12, railDepth = 2, railWidth = 2, railPitch = 26, supportPitch = 30
 const sheetZ = exhaustTop + airGap, railBase = sheetZ-railDepth
 export const catchRise = 52
+const restingLift = 0, maxSheetLift = catchRise-sheetThickness
 const postX = sheetWidth/2 + railWidth
 const catchLength = postX + railWidth/2 + supportPitch/2
 const paperboard = b.material({
@@ -157,7 +158,7 @@ export function model() {
 }
 
 // This is an ordinary assembly. Any solid in the air grid participates.
-export function experiment(sheetX:number, gateX=-gateTravel) {
+export function experiment(sheetX:number, gateX=-gateTravel, sheetLift=restingLift) {
   const base = model()
   const legs = b.rect(railWidth,railWidth).grid(2,2,supportPitch,railPitch)
     .extrude(railBase).material(steel)
@@ -170,7 +171,7 @@ export function experiment(sheetX:number, gateX=-gateTravel) {
     .extrude(railDepth).material(contactSteel).at(postX+railWidth/2-catchLength/2,0,posts.top)
   const stand = b.assembly({legs,rails,posts,catches})
   const sheet = b.rect(sheetWidth,sheetDepth).extrude(sheetThickness).material(paperboard)
-    .at(sheetX,0,sheetZ)
+    .at(sheetX,0,sheetZ+sheetLift)
   // The slide only guides this plate. Its intersection with the air grid
   // determines which paths remain open, just as for any other solid.
   const handle = b.rect(handleLength,handleWidth).at(-(handleLength+gateWidth)/2,0)
@@ -199,13 +200,18 @@ function withReceiver(closed:boolean) {
 type ValveParts = ReturnType<typeof model>["parts"]
 
 export function mechanism({housing, shuttle, ram}:ValveParts, supplyBarAbs=defaultSupply, playback=defaultPlayback) {
+  const {foot,actuator,exhaust}=housing.parts
+  const {skirt,cover}=exhaust.parts, {base,guide}=actuator.parts
+  const shell={thicknessMM:wall, capMM:foot.depth, capMaterial:foot.mat}
   const pilot = b.joint.slide(housing, shuttle, {
     axis:Axis.Z, limits:[-lift,0], damping:shuttleDamping,
-    chamber:b.chamber({...gas, base:pilotBase, bore:pilotBore, initialLength:pilotLength}),
+    chamber:b.chamber({...gas, base:pilotBase, bore:pilotBore, initialLength:pilotLength,
+      housing:b.housing(skirt.mat!,{...shell,radiusMM:pilotRadius,lengthMM:cover.bottom-skirt.bottom})}),
   })
   const cylinder = b.joint.slide(housing, ram, {
     axis:Axis.Z, limits:[0,stroke], damping:ramDamping,
-    chamber:b.chamber({...gas, base:ramBase, bore:ramBore, initialLength:ramLength}),
+    chamber:b.chamber({...gas, base:ramBase, bore:ramBore, initialLength:ramLength,
+      housing:b.housing(base.mat!,{...shell,radiusMM:ramRadius,lengthMM:guide.bottom-base.bottom})}),
   })
   const spring = b.coil(springSteel, {wireDiameter, meanDiameter, turns, freeLength:springLength})
   const joints = {pilot, cylinder}
@@ -235,6 +241,7 @@ export default function createQev() {
     exhaust: b.choice(exhaustOptions, Exhaust.free),
     gateX: b.mm(-gateTravel).range(-gateTravel,0),
     sheetX: b.mm(0).range(-sideShift,0),
+    sheetLift: b.mm(restingLift).range(restingLift,maxSheetLift),
     airCellSize: b.choice(grids.map(grid=>grid.spacing+spacingSuffix), defaultGrid),
     resolution: b.choice(resolutions, Resolution.uniform),
     supplyBarAbs: b.bar(defaultSupply).range(ambientBar,maxSupplyBar),
@@ -242,8 +249,8 @@ export default function createQev() {
   })
   return createEngine({
     controls,
-    model: ({sheetX, gateX, exhaust}) => exhaust===Exhaust.free
-      ? experiment(sheetX,gateX) : withReceiver(exhaust===Exhaust.closedReceiver),
+    model: ({sheetX, gateX, sheetLift, exhaust}) => exhaust===Exhaust.free
+      ? experiment(sheetX,gateX,sheetLift) : withReceiver(exhaust===Exhaust.closedReceiver),
     mechanism: (parts, {supplyBarAbs, playback, gateX, airCellSize, resolution}) => {
       const valve = mechanism(parts, supplyBarAbs, playback)
       const grid = {...grids[airCellSize],adaptive:resolution===Resolution.adaptive}

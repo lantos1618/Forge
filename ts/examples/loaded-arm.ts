@@ -1,7 +1,19 @@
-import { Analysis, BarLoad, Mate, aluminiumLabel, b, barSections, cantileverSample, cantileverSweep,
-  createEngine, runMode, runModes, sheetAluminium, u, type Infer } from "../src/index.ts"
+import { StudyKind, Analysis, BarLoad, Mate, aluminiumLabel, b, barSections, cantileverSample, cantileverSweep,
+  createEngine, definePlayback, runMode, sheetAluminium, u, type Infer, type StressResult } from "../src/index.ts"
 
 const ARM="arm", MISSING_ARM="Missing arm mesh"
+const staticSolve="Linear static · On demand", staticSweep="Linear static · Load sweep"
+const pascalsToMPa=1e-6
+const readouts=[
+  {field:"loadN",label:"Load",unit:"N",digits:1},
+  {field:"mm",label:"Tip",unit:"mm",digits:3},
+  {field:"peakStress",label:"Peak",unit:"MPa",digits:1,scale:pascalsToMPa},
+  {field:"yieldStress",label:"Yield",unit:"MPa",digits:1,scale:pascalsToMPa},
+] as const
+const count=new Intl.NumberFormat("en-US")
+// Report the native volume mesh, even when the viewport shows a cut surface.
+const meshResolution=({nx,ny,nz,elements,nodes}:StressResult)=>
+  `${nx} × ${ny} × ${nz} cells · ${count.format(elements)} Tet4 · ${count.format(nodes)} nodes`
 const mountLength=26, mountMargin=9, mountCorner=3, mountRise=5
 const holeRadius=2.4, washerRadius=5, washerHeight=1, capRadius=3.8, capHeight=3
 const socketRadius=2, hexSides=6, circle=2*Math.PI
@@ -61,22 +73,29 @@ export const tip=b.stress(model,{
 
 export default function createLoadedArm() {
   const design=createEngine({controls,model,stress:{tip}})
+  let lastSolve:Readonly<Settings>|undefined
   async function equilibrium() {
     const {section,displacementScale}=design.settings
     const part=design.mesh().find(p=>p.path[0]===ARM)
     if (!part) throw new Error(MISSING_ARM)
     const {rotation}=design.resolve().bodies.arm
     const display={part,rotation,yieldStress:aluminium.yieldStrength,section,displacementScale}
-    return {result:await design.stress.tip.solve(),display}
+    const settings=design.settings, cached=lastSolve===settings
+    const start=performance.now()
+    const result=await design.stress.tip.solve()
+    const solveMs=performance.now()-start
+    lastSolve=settings
+    return {result,display,metrics:{resolution:meshResolution(result),cached,solveMs}}
   }
   async function live() {
-    if (design.settings.runMode!==runModes.live) return
-    const {result,display}=await equilibrium()
-    return {frames:[cantileverSample(result,display)].values()}
+    const {result,display,metrics}=await equilibrium()
+    const sample={...cantileverSample(result,display),analysis:staticSolve,...metrics}
+    return {frames:[sample].values()}
   }
-  async function recording() {
-    const {result,display}=await equilibrium()
-    return cantileverSweep(result,display)
+  async function bake() {
+    const {result,display,metrics}=await equilibrium()
+    const {samples}=cantileverSweep(result,display)
+    return {samples:samples.map(frame=>({...frame,analysis:staticSweep,...metrics}))}
   }
-  return Object.assign(design,{live,recording,materialLabel:aluminiumLabel})
+  return Object.assign(definePlayback(design,{live,bake,kind:StudyKind.Equilibrium,readouts}),{materialLabel:aluminiumLabel})
 }

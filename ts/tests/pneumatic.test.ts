@@ -1,7 +1,6 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import createPneumatic, { model } from "../examples/pneumatic.ts"
-import createPowerStroke from "../examples/power-stroke.ts"
 import { Axis, b, createEngine, u, type Chamber, type Vec3 } from "../src/index.ts"
 
 const AMBIENT = u.bar(1), CHARGED = u.bar(2.5), GAMMA = 1.4
@@ -12,14 +11,18 @@ const ORIGIN = [0,0,0] as const, OFFSET = [2,-4,7] as const
 const CHARGE = { bore:24, initialLength:28, pressure:CHARGED, backPressure:AMBIENT,
   gamma:GAMMA, temperature:293.15 } as const
 const LIMITS = [0,30] as const
+const HEATED = {chargeBarAbs:0,heat:3,pulse:1}
 const AXES = [...Object.values(Axis), [2,-3,4]] as const
+const ALTERNATE_DAMPING=0.04
 
 function near(actual:number, expected:number, tolerance = RELATIVE_ERROR * Math.abs(expected)) {
   assert.ok(Math.abs(actual-expected)<=tolerance, actual+" differs from "+expected)
 }
 
 test("chambers share the cutaway plane and provide a unit slide axis without changing the solver input", () => {
-  for (const study of [createPneumatic(), createPowerStroke()]) {
+  for (const setting of [{}, HEATED]) {
+    const study=createPneumatic()
+    study.set(setting)
     const [stroke] = study.mechanism!.description.joints
     assert.deepEqual(stroke.axis, Axis.Z)
     assert.deepEqual(stroke.chamber!.base, ORIGIN)
@@ -48,6 +51,27 @@ test("default chamber cuts are perpendicular to every slide direction", () => {
     assert.deepEqual(base, ORIGIN)
     near(Math.hypot(...sliceNormal), 1)
     near(sliceNormal.reduce((dot,n,i) => dot + n*joint.axis[i], 0), 0, RELATIVE_ERROR)
+  }
+})
+
+test("the acoustic housing follows the CAD barrel and validates custom wall properties", () => {
+  const engine=createPneumatic()
+  engine.set({bore:engine.controls.bore.max,initialLength:engine.controls.initialLength.min})
+  const {barrel,foot}=engine.resolve().parts.cylinder.parts
+  const housing=engine.mechanism!.description.joints[0].chamber!.housing!
+  assert.equal(housing.radiusMM,engine.settings.bore/2)
+  assert.equal(housing.lengthMM,barrel.depth)
+  assert.equal(housing.capMM,foot.depth)
+  assert.equal(housing.densityKgM3,barrel.mat!.density)
+  assert.equal(housing.youngPa,barrel.mat!.youngsModulus)
+  assert.equal(housing.poisson,barrel.mat!.poissonsRatio)
+  const custom=b.housing(barrel.mat!,{...housing,capMaterial:foot.mat,dampingRatio:ALTERNATE_DAMPING})
+  assert.equal(custom.dampingRatio,ALTERNATE_DAMPING)
+  assert.ok(Object.isFrozen(custom) && Object.isFrozen(custom.capMaterial))
+  for (const patch of [{thicknessMM:0},{lengthMM:Infinity},{radiusMM:-1},{capMM:NaN},
+    {dampingRatio:1},{dampingRatio:0},{poisson:-1},{densityKgM3:u.kgPerM3(0)},
+    {capMaterial:{...custom.capMaterial!,youngPa:u.Pa(0)}}]) {
+    assert.throws(()=>b.chamber({...CHARGE,housing:{...custom,...patch}}),RangeError)
   }
 })
 
@@ -97,7 +121,8 @@ test("the sealed charge expands, cools and settles against its physical coil", (
 })
 
 test("at balanced pressure the piston moves only when the heat pulse adds energy", () => {
-  const engine = createPowerStroke()
+  const engine = createPneumatic()
+  engine.set(HEATED)
   const live = engine.mechanism!
   const initial = live.state().joints.stroke
   near(initial.pressure, AMBIENT)

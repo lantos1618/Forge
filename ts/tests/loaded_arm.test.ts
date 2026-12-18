@@ -7,6 +7,10 @@ import {session} from "../viewer.ts"
 const XYZ=3, FULL=0, LONG=1, CROSS=2, ARM="arm", FORMAT="base64"
 const LENGTH_TOLERANCE=1e-8, TEST_RESOLUTION=36, QUAD_VERTICES=6
 const CUSTOM_LOAD=237, LOAD_LEVELS=11
+const STRESS_TO_MPA=1e-6
+const LIVE_ANALYSIS="Linear static · On demand", BAKED_ANALYSIS="Linear static · Load sweep"
+const DEFAULT_MESH="48 × 8 × 6 cells · 13,824 Tet4 · 3,087 nodes"
+const TEST_MESH="36 × 6 × 5 cells · 6,480 Tet4 · 1,554 nodes"
 const close=(actual:number, expected:number, tolerance=LENGTH_TOLERANCE)=>
   assert.ok(Math.abs(actual-expected)<tolerance,`${actual} differs from ${expected}`)
 
@@ -14,6 +18,7 @@ test("the arm uses nodal bending results, and force, dimensions and resolution i
   const arm=createArm()
   const original=await arm.stress.tip.solve()
   const {nx,ny,nz,field,displacements,axialStress,nodes}=original
+  assert.equal((await arm.live())?.frames.next().value?.resolution,DEFAULT_MESH)
   assert.equal(nx,arm.settings.resolution)
   assert.equal(nodes,(nx+1)*(ny+1)*(nz+1))
   assert.equal(field.length,nodes)
@@ -124,9 +129,13 @@ test("the viewer updates live loads, exports physical geometry and records only 
   const scene=await update({autoStudy:true,values:{section:CROSS,resolution:TEST_RESOLUTION}})
   assert.ok("parts" in scene && scene.motion && "playbackScale" in scene.motion)
   assert.ok(scene.motion.live)
+  assert.equal(scene.motion.readouts?.find(r=>r.field==="peakStress")?.scale,STRESS_TO_MPA)
   assert.equal(scene.motion.samples.length,1)
+  await assert.rejects(update({advanceMs:0}),RangeError)
   assert.equal(scene.materialLabel,arm.materialLabel)
   const sample=0, frame=scene.motion.samples[sample]
+  assert.equal(frame.analysis,LIVE_ANALYSIS)
+  assert.equal(frame.resolution,TEST_MESH)
   assert.equal(frame.loadN,arm.settings.loadN)
   assert.ok(!("pressureBar" in frame || "vectors" in frame || "physical" in frame))
   const packed=frame.replacement
@@ -137,6 +146,7 @@ test("the viewer updates live loads, exports physical geometry and records only 
   assert.ok("motion" in edited && edited.motion && "live" in edited.motion && edited.motion.live)
   const current=edited.motion.samples[sample]
   assert.equal(current.loadN,CUSTOM_LOAD)
+  assert.equal(current.resolution,frame.resolution)
   assert.notEqual(current.mm,frame.mm)
   await update({tool:capture.id,part,sample})
   assert.ok(exported)
@@ -147,8 +157,10 @@ test("the viewer updates live loads, exports physical geometry and records only 
   assert.equal(recordings,0)
   const baked=await update({solved:true,values:{runMode:runModes.baked}})
   assert.ok("motion" in baked && baked.motion && "live" in baked.motion && !baked.motion.live)
+  assert.deepEqual(baked.motion.readouts,scene.motion.readouts)
   assert.equal(recordings,1)
   assert.equal(baked.motion.samples.length,LOAD_LEVELS)
+  assert.ok(baked.motion.samples.every(frame=>frame.analysis===BAKED_ANALYSIS && frame.resolution===TEST_MESH))
   assert.equal(baked.motion.samples[0].loadN,0)
   assert.equal(baked.motion.samples.at(-1)!.mm,current.mm)
   assert.deepEqual(baked.motion.samples.at(-1)!.replacement,current.replacement)
@@ -158,5 +170,6 @@ test("the viewer updates live loads, exports physical geometry and records only 
   const back=await update({solved:true,values:{runMode:runModes.live}})
   assert.ok("motion" in back && back.motion && "live" in back.motion && back.motion.live)
   assert.equal(back.motion.samples.length,1)
+  assert.equal(back.motion.samples[0].analysis,LIVE_ANALYSIS)
   assert.equal(recordings,1)
 })

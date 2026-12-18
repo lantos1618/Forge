@@ -4,6 +4,10 @@ Draw in millimetres. Give the part a material. Change one dimension and ask the 
 
 [Builder reference](../DSL.md) · [Streaming jobs](AGENTS_API.md) · [C++ API](../cpp) · [Benchmarks](../cpp/BENCHMARKS.md)
 
+## Give a model playback
+
+Open **File → Playback template** in Forge. Press **⌘E** to inspect the [cart model](templates/playback.ts). Its `definePlayback` call declares live and baked providers, editable inputs and labelled measurements. The viewer supplies the controls and timeline. See [who owns playback](../docs/runtime.md#who-owns-playback) and the [typed contract](src/StudyPlayback.ts).
+
 ## Run it
 
 From this directory, use Node 24, npm, Make and a C++20 compiler. No global TypeScript install is required.
@@ -21,20 +25,19 @@ npm run bench
 
 | Source | Edit | Inspect |
 | --- | --- | --- |
-| [engine.ts](examples/engine.ts) | Run mode, cycles, load, bore, stroke, spark and timing | [Four-stroke cycle](../docs/engine.md) with crank-angle samples and torque |
+| [engine.ts](examples/engine.ts) | Live throttle, load and ignition, cam profiles, exhaust model, bore and stroke | [Four-stroke cycle](../docs/engine.md) with synchronised motion and audio. Set [`bakePlan`](../docs/engine.md#define-a-bake-in-code) or call `recording(overrides)`. |
 | [loaded-arm.ts](examples/loaded-arm.ts) | Load, dimensions, section and magnification | [Internal stress](../docs/loaded-arm.md) and tip displacement |
 | [burst-disk.ts](examples/burst-disk.ts) | Thickness, heat and pulse width | [Deformed cover](../docs/burst-disk.md), pressure, opening, stress and failure counts |
 | [qev.ts](examples/qev.ts) | Supply pressure, grid pitch, adaptive resolution and [exhaust geometry](../docs/exhaust.md) | 3D airflow, receiver back pressure and actuator travel |
 | [lever.ts](examples/lever.ts) | Wire diameter, mean diameter, turns, free length, material and solution method | Current and peak stress on the helix |
 | [flexure.ts](examples/flexure.ts) | Strip length, thickness, width and segment count | Hinge torque and outer-fibre stress |
-| [pneumatic.ts](examples/pneumatic.ts) | Absolute charge pressure, bore and coil | Travel, volume, gas temperature and force balance |
-| [power-stroke.ts](examples/power-stroke.ts) | Heat and pulse duration | Work from a prescribed heat input to the same sealed piston |
+| [pneumatic.ts](examples/pneumatic.ts) | Absolute charge pressure, heat pulse, bore and coil | Travel, volume, gas temperature and force balance |
 
 Use `engine.controls` to inspect bounds and option labels. `b.choice` values are zero-based indices. The viewer's playback selection changes how quickly it advances the model. Calling `step(u.ms(10))` always advances ten simulated milliseconds.
 
 ## Drive the lever
 
-On macOS, run `npm run view` and drag the orange grip to the right. Choose **Code** (⌘E) to edit [lever.ts](examples/lever.ts). Save with ⌘S to rebuild the model. To repeat a drag from TypeScript, use the same engine headlessly.
+On macOS, run `npm run view` and drag the orange grip to the right. Choose **File → Code** (⌘E) to edit [lever.ts](examples/lever.ts). Compatible edits preview beside the model. ⌘S saves and ⌘R rebuilds from disk. See [runtime and state ownership](../docs/runtime.md). To repeat a drag from TypeScript, use the same engine headlessly.
 
 ```ts
 import createLever from "./examples/lever.ts"

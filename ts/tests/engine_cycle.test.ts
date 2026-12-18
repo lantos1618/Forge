@@ -1,15 +1,25 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import createEngineStudy from "../examples/engine.ts"
+import createEngineStudy, { bakePlan, type EngineBake } from "../examples/engine.ts"
 import { CYCLE_DEG, engineCycle, linkage, valveAt, standardValve, exhaustStartDeg } from "../src/EngineCycle.ts"
 import { direction } from "../src/CoilMesh.ts"
-import { runModes, definePlugin, type MeshPart } from "../src/index.ts"
+import { runModes, definePlugin, probeSound, type MeshPart } from "../src/index.ts"
 import { session } from "../viewer.ts"
 
 const ROUND_OFF=1e-10, CAD_TOLERANCE=3e-8, GAMMA=1.4
 const HALF_TURN=180, FULL_TURN=360, XYZ=3, MS=1e-3
 const OFF=0, ON=1, VECTOR_STRIDE=2*XYZ, ENGINE_VECTORS=6, SPEED_TOLERANCE=0.002
 const angularSpeed=Math.PI/30
+const RESTRICTED_PCT=20, FULL_PCT=100, LATE_CLOSE=240, LIFT_MM=2, METRES_PER_MM=1e-3
+const ESTIMATED=1, HEAT_PER_KG=1.2e6, STALL_ERROR="Unexpected stall"
+const INTAKE_LOBE="intakeCam", EXHAUST_LOBE="exhaustCam", LOBE="lobe", ROLLER="roller"
+const INTAKE_ROLLER="intakeFollower", EXHAUST_ROLLER="exhaustFollower"
+const LOW_HEAT=8, LATE_SPARK=0, PRIMARY_ADVANCE=16, MID_BURN=FULL_TURN-PRIMARY_ADVANCE/2
+const REAL_TIME=1, HALF_SPEED=0.5, STRIDE=8, TWO_CYCLES=2, RPM=3000
+const BAKE_CYCLES="cycles", SAMPLE_PART="piston"
+const BORE_KEY="bore", CROWN="crown", GAS_RADIUS=2
+const COMPRESSION_ANGLE=270, GRIP_LIMIT_NM=10, DRAG_DEG=15
+const BLOWDOWN_ANGLE=exhaustStartDeg+DRAG_DEG
 const close=(a:number,b:number,tolerance=ROUND_OFF)=>assert.ok(Math.abs(a-b)<tolerance,`${a} differs from ${b}`)
 
 test("slider crank closes around both pins throughout a cycle and piston travel equals stroke",()=>{
@@ -56,6 +66,106 @@ test("cycle conserves energy across gas exchange and updates speed from work",()
   assert.ok(cycle.some(s=>s.torqueNm<0) && cycle.some(s=>s.torqueNm>0))
 })
 
+test("bore drives the CAD piston, displaced volume and solved power stroke",()=>{
+  const study=createEngineStudy()
+  const {min,max}=study.controls.bore
+  function measure(bore:number) {
+    study.set({bore,crankAngleDeg:0})
+    const crown=study.mesh().find(p=>p.path[0]===SAMPLE_PART && p.path[1]===CROWN)!
+    const x=crown.triangles.filter((_,i)=>i%XYZ===0)
+    const samples=study.cycle()
+    return {
+      diameter:Math.max(...x)-Math.min(...x), mass:study.specification().pistonKg,
+      displacement:samples[HALF_TURN].volumeM3-samples[0].volumeM3,
+      peakPressure:Math.max(...samples.map(s=>s.pressureBar)),
+      peakTorque:Math.max(...samples.map(s=>s.torqueNm)),
+    }
+  }
+  const small=measure(min),large=measure(max)
+  close(large.diameter-small.diameter,(max-min)*METRES_PER_MM,CAD_TOLERANCE)
+  close(large.displacement/small.displacement,(max/min)**2)
+  assert.ok(large.mass>small.mass)
+  // Fixed heat per firing, larger cylinder and a larger piston area.
+  assert.ok(large.peakPressure<small.peakPressure && large.peakTorque>small.peakTorque)
+})
+
+test("a live bore resize retains charge and crank speed and accounts for the imposed work",()=>{
+  const study=createEngineStudy()
+  assert.ok(study.liveGeometryControls.includes(BORE_KEY))
+  study.set({crankAngleDeg:COMPRESSION_ANGLE})
+  const {frames}=study.live()!
+  const before=frames.next()
+  if (before.done) assert.fail(STALL_ERROR)
+  const first=before.value
+  study.set({bore:study.controls.bore.max})
+  const after=frames.next()
+  if (after.done) assert.fail(STALL_ERROR)
+  const second=after.value
+  const spec=study.specification()
+  assert.equal(second.angleDeg,first.angleDeg+1)
+  assert.ok(second.ms>first.ms)
+  close(second.gas[GAS_RADIUS],spec.boreM/2)
+  close(second.volumeM3,linkage(spec,second.angleDeg).volume)
+  assert.equal(second.massKg,first.massKg)
+  close(second.pressureBar,first.pressureBar*(first.volumeM3/second.volumeM3)**GAMMA)
+  close(second.internalJ-first.internalJ,second.resizeGasJ-second.gasWorkJ)
+  close(second.kineticJ-second.shaftWorkJ+second.loadWorkJ,linkage(spec,first.angleDeg).inertia*(first.rpm*angularSpeed)**2/2)
+  close(second.kineticJ-first.kineticJ,second.resizeKineticJ+second.shaftWorkJ-second.loadWorkJ)
+})
+
+test("the exhaust pressure trace continues across a mid-blowdown bore resize",()=>{
+  const study=createEngineStudy()
+  study.set({crankAngleDeg:BLOWDOWN_ANGLE})
+  const {frames}=study.live()!
+  frames.next()
+  const before=frames.next()
+  if (before.done) assert.fail(STALL_ERROR)
+  const previous=before.value.probePa?.at(-1)
+  assert.ok(previous && previous>0)
+  study.set({bore:study.controls.bore.min})
+  const after=frames.next()
+  if (after.done) assert.fail(STALL_ERROR)
+  assert.equal(after.value.probePa?.[0],previous)
+  assert.ok(after.value.resizeGasJ>0)
+})
+
+test("a bounded crank grip brakes, holds while gas evolves and restarts on a forward drag",()=>{
+  const study=createEngineStudy()
+  const {frames}=study.live()!
+  function step() {
+    const next=frames.next()
+    if (next.done) assert.fail(STALL_ERROR)
+    assert.ok(Math.abs(next.value.gripNm)<=GRIP_LIMIT_NM && Number.isFinite(next.value.ms))
+    return next.value
+  }
+  assert.throws(()=>study.grabCrank(NaN),RangeError)
+  const start=step()
+  study.grabCrank(start.angleDeg)
+  let stopped=step()
+  assert.ok(stopped.gripNm<0 && stopped.rpm>0)
+  for (let i=0;i<CYCLE_DEG && stopped.rpm>0;i++) stopped=step()
+  assert.equal(stopped.rpm,0)
+  close(stopped.kineticJ-start.kineticJ,stopped.shaftWorkJ+stopped.gripWorkJ-stopped.loadWorkJ)
+  const held=step()
+  assert.equal(held.angleDeg,stopped.angleDeg)
+  assert.ok(held.ms>stopped.ms && held.exhaustKg>0 && held.pressureBar<stopped.pressureBar)
+  study.grabCrank(start.angleDeg+DRAG_DEG)
+  const pulled=step()
+  assert.ok(pulled.gripNm>0 && pulled.rpm>0)
+  assert.equal(pulled.angleDeg,held.angleDeg+1)
+  study.grabCrank(null)
+  const released=step()
+  assert.equal(released.gripNm,0)
+  assert.equal(released.gripWorkJ,pulled.gripWorkJ)
+  close(released.kineticJ-start.kineticJ,released.shaftWorkJ+released.gripWorkJ-released.loadWorkJ)
+  let resting=released
+  for (let i=0;i<CYCLE_DEG && resting.rpm>0;i++) resting=step()
+  assert.equal(resting.rpm,0)
+  close(resting.kineticJ-start.kineticJ,resting.shaftWorkJ+resting.gripWorkJ-resting.loadWorkJ-resting.detentLossJ)
+  study.grabCrank(resting.angleDeg+DRAG_DEG)
+  assert.ok(step().rpm>0)
+})
+
 test("motoring conserves the closed charge and loses shaft energy through the ports",()=>{
   const study=createEngineStudy()
   study.set({crankAngleDeg:0,heatJ:0,loadMilliNm:0})
@@ -73,6 +183,7 @@ test("motoring conserves the closed charge and loses shaft energy through the po
 
 test("spark fires once per recording at the selected advance, including the first sample",()=>{
   const study=createEngineStudy()
+  study.set({exhaust:ESTIMATED})
   for (const advanceDeg of [0,study.settings.advanceDeg,30]) {
     const firing=FULL_TURN-advanceDeg
     for (const crankAngleDeg of [0,firing,firing+1,CYCLE_DEG]) {
@@ -102,7 +213,15 @@ test("switching the spark off disables heating without clearing the heat setting
   assert.equal(dry.filter(s=>s.spark===ON).length,1)
   assert.deepEqual(motoring,dry.map(s=>({...s,spark:OFF})))
   study.set({heatJ})
-  close(study.cycle().at(-1)!.heatJ,heatJ)
+  const fired=study.cycle()
+  // At no load the second charge can fall short of the requested heat.
+  // Track fresh gas separately as residual gas can leave on intake.
+  let fresh=0
+  for (const s of fired) {
+    fresh=s.intakeKg>=0 ? fresh+s.intakeKg : fresh*s.massKg/(s.massKg-s.intakeKg)
+  }
+  assert.ok(fresh>0)
+  close(fired.at(-1)!.heatJ, Math.min(heatJ,fresh*HEAT_PER_KG))
 })
 
 test("exhaust opens with lift, retains pressure at BDC and responds to port area",()=>{
@@ -123,9 +242,137 @@ test("exhaust opens with lift, retains pressure at BDC and responds to port area
   assert.throws(()=>engineCycle({...spec,valve:{...standardValve,liftM:0}}),RangeError)
 })
 
+test("throttle limits inducted air, available heat and shaft work without prescribing RPM",()=>{
+  const study=createEngineStudy()
+  study.set({crankAngleDeg:0,exhaust:ESTIMATED})
+  const spec=study.specification(), full=engineCycle(spec)
+  study.set({throttlePct:RESTRICTED_PCT})
+  const low=study.cycle()
+  study.set({throttlePct:0})
+  const closed=study.cycle()
+  for (const cycle of [closed,low,full]) close(cycle[0].rpm,spec.initialRpm)
+  close(closed.at(-1)!.heatJ,0)
+  assert.ok(closed.every(sample=>sample.intakeKg===0))
+  assert.ok(full[HALF_TURN].massKg>low[HALF_TURN].massKg && low[HALF_TURN].massKg>closed[HALF_TURN].massKg)
+  for (const field of ["heatJ","shaftWorkJ","rpm"] as const)
+    assert.ok(full.at(-1)![field]>low.at(-1)![field] && low.at(-1)![field]>closed.at(-1)![field])
+  assert.equal(spec.throttle,1)
+  assert.throws(()=>engineCycle({...spec,throttle:-1}),RangeError)
+})
+
+test("live throttle and load take effect without losing the running crank or regenerating the study",()=>{
+  const study=createEngineStudy()
+  study.set({runMode:runModes.live,crankAngleDeg:0,exhaust:ESTIMATED})
+  const {frames}=study.live()!
+  function advance(count:number) {
+    let result=frames.next()
+    for (let i=1;i<count;++i) result=frames.next()
+    if (result.done) assert.fail(STALL_ERROR)
+    return result.value
+  }
+  const first=advance(CYCLE_DEG+1)
+  assert.ok(first.loadTorqueNm>0 && first.heatJ>0)
+  study.set({throttlePct:0,loadMilliNm:0})
+  const next=advance(1)
+  assert.equal(next.angleDeg,first.angleDeg+1)
+  assert.ok(next.ms>first.ms)
+  assert.equal(next.loadTorqueNm,0)
+  const second=advance(CYCLE_DEG-1)
+  close(second.heatJ,first.heatJ)
+  close(second.loadWorkJ,first.loadWorkJ)
+  study.set({throttlePct:FULL_PCT})
+  const third=advance(CYCLE_DEG)
+  assert.ok(third.heatJ>second.heatJ)
+  assert.ok(third.rpm>second.rpm)
+})
+
+test("live ignition edits apply on the next trapped charge, even midway through a burn",()=>{
+  const study=createEngineStudy()
+  study.set({runMode:runModes.live,crankAngleDeg:0,exhaust:ESTIMATED,advanceDeg:PRIMARY_ADVANCE,loadMilliNm:0})
+  const initialHeat=study.settings.heatJ
+  const {frames}=study.live()!
+  const sparks:number[]=[]
+  for (const state of frames) {
+    if (state.spark) sparks.push(state.angleDeg)
+    if (state.angleDeg===MID_BURN) {
+      assert.ok(state.heatJ>0 && state.heatJ<initialHeat)
+      study.set({heatJ:LOW_HEAT,advanceDeg:LATE_SPARK,spark:OFF})
+    }
+    if (state.angleDeg===CYCLE_DEG) close(state.heatJ,initialHeat)
+    if (state.angleDeg===CYCLE_DEG+FULL_TURN) study.set({spark:ON})
+    if (state.angleDeg===TWO_CYCLES*CYCLE_DEG) close(state.heatJ,initialHeat)
+    if (state.angleDeg===(TWO_CYCLES+1)*CYCLE_DEG) {
+      close(state.heatJ,initialHeat+LOW_HEAT)
+      break
+    }
+  }
+  assert.deepEqual(sparks,[FULL_TURN-PRIMARY_ADVANCE,TWO_CYCLES*CYCLE_DEG+FULL_TURN-LATE_SPARK])
+})
+
+test("the engine bake script drives motion and the full-rate 3D pressure recording without editing the design",()=>{
+  const study=createEngineStudy(), original=study.settings
+  assert.equal(original.cycles,bakePlan.cycles)
+  assert.equal(bakePlan.playbackScale,REAL_TIME)
+  const options={cycles:TWO_CYCLES,crankAngleDeg:0,initialRpm:RPM}
+  const steady=study.recording(options)
+  const change=steady.samples[CYCLE_DEG].ms
+  const scripted=study.recording({...options,playbackScale:HALF_SPEED,displayStride:STRIDE,
+    keyframes:[{atMs:change,throttlePct:0},{atMs:change+1,loadMilliNm:0}]})
+  const {samples,audioWav}=scripted
+  assert.equal(scripted.playbackScale,HALF_SPEED)
+  assert.equal(scripted.displayStride,STRIDE)
+  assert.equal(samples.length,TWO_CYCLES*CYCLE_DEG+1)
+  close(samples[0].rpm,RPM)
+  assert.equal(samples[CYCLE_DEG].ms,change)
+  assert.equal(samples[CYCLE_DEG-1].inputs?.throttlePct,original.throttlePct)
+  assert.equal(samples[CYCLE_DEG].inputs?.throttlePct,0)
+  assert.equal(samples.at(-1)?.inputs?.loadMilliNm,0)
+  assert.ok(samples[CYCLE_DEG].loadTorqueNm>0)
+  assert.ok(steady.samples.slice(CYCLE_DEG+1).some(s=>s.intakeKg>0))
+  assert.ok(samples.slice(CYCLE_DEG+1).every(s=>s.intakeKg===0))
+  assert.equal(samples.at(-1)!.loadTorqueNm,0)
+  assert.notEqual(samples.at(-1)!.ms,steady.samples.at(-1)!.ms)
+  assert.notEqual(audioWav,steady.audioWav)
+  assert.equal(audioWav,probeSound(samples))
+  assert.equal(study.settings,original)
+})
+
+test("invalid headless settings and ambiguous bake events are rejected before running",()=>{
+  const study=createEngineStudy()
+  const event={atMs:0,loadMilliNm:0}
+  const invalid:Partial<EngineBake>[]=[
+    {cycles:0},{cycles:study.controls.cycles.max+1},{initialRpm:0},{playbackScale:0},{displayStride:HALF_SPEED},
+    {keyframes:[{atMs:0}]},{keyframes:[{atMs:-1,throttlePct:FULL_PCT}]},
+    {keyframes:[event,event]},{keyframes:[{...event,throttlePct:FULL_PCT+1}]},
+  ]
+  for (const config of invalid) assert.throws(()=>study.recording(config),RangeError)
+})
+
+test("changing cam duration moves both port events and brings each lobe nose to its roller at peak lift",()=>{
+  const study=createEngineStudy()
+  study.set({crankAngleDeg:0,camDurationDeg:LATE_CLOSE,camLift:LIFT_MM})
+  const spec=study.specification(), cycle=engineCycle(spec)
+  const peak=LATE_CLOSE/2, exhaustOpen=CYCLE_DEG-LATE_CLOSE
+  close(valveAt(spec,peak).lift,LIFT_MM*METRES_PER_MM)
+  assert.ok(cycle.slice(HALF_TURN+1,LATE_CLOSE).some(s=>s.intakeKg<0))
+  assert.ok(cycle[LATE_CLOSE].intakeKg!==0 && cycle[LATE_CLOSE+1].intakeKg===0)
+  assert.ok(cycle[exhaustOpen].exhaustKg===0 && cycle[exhaustOpen+1].exhaustKg>0)
+  assert.throws(()=>engineCycle({...spec,camDurationDeg:LATE_CLOSE+1}),RangeError)
+  assert.throws(()=>engineCycle({...spec,advanceDeg:HALF_TURN}),RangeError)
+  for (const [crankAngleDeg,cam,tappet] of [
+    [peak,INTAKE_LOBE,INTAKE_ROLLER], [peak+exhaustOpen,EXHAUST_LOBE,EXHAUST_ROLLER],
+  ] as const) {
+    study.set({crankAngleDeg})
+    const parts=study.mesh()
+    const height=(body:string,part:string)=>parts.find(p=>p.path[0]===body && p.path[1]===part)!
+      .triangles.filter((_,i)=>i%XYZ===2)
+    close(Math.min(...height(cam,LOBE)),Math.max(...height(tappet,ROLLER)),CAD_TOLERANCE)
+  }
+})
+
 test("world velocities match the moving front faces at the recorded shaft speed",()=>{
   const study=createEngineStudy()
-  study.set({crankAngleDeg:0,cycles:1})
+  study.set({crankAngleDeg:0,cycles:1,exhaust:ESTIMATED})
   const {samples}=study.recording()
   assert.deepEqual(samples.filter(s=>s.spark).map(s=>s.angleDeg),[FULL_TURN-study.settings.advanceDeg])
   for (let i=1;i<CYCLE_DEG;i++) {
@@ -147,7 +394,7 @@ test("world velocities match the moving front faces at the recorded shaft speed"
 
 test("saved deltas map the actual cutaway mesh to an independently rebuilt study angle",()=>{
   const study=createEngineStudy()
-  study.set({cycles:1})
+  study.set({cycles:1,exhaust:ESTIMATED})
   const original=study.mesh(), {bodies,samples}=study.recording()
   assert.ok(original.every(p=>p.triangles.length>0 && p.mass>0))
   assert.ok(samples.at(-1)!.ms*MS>0)
@@ -170,7 +417,41 @@ test("saved deltas map the actual cutaway mesh to an independently rebuilt study
   }
 })
 
-test("native study auto-load, scrubbed plugin export, rollback, Design and Motion use the same poses",async()=>{
+test("entering Baked waits for Bake, then motion and exports share a timeline with full-rate audio",async()=>{
+  const study=createEngineStudy()
+  const settings={runMode:runModes.baked,cycles:TWO_CYCLES,exhaust:ESTIMATED}
+  const record=study.recording
+  let calls=0
+  study.recording=()=>{++calls;return record({displayStride:STRIDE})}
+  const snapshot=definePlugin({id:"piston",label:"Piston",scope:"assembly",run:({parts})=>
+    Buffer.from(parts.find(part=>part.path[0]===SAMPLE_PART)!.triangles.buffer).toString("base64")})
+  const update=session(study,[snapshot])
+  const design=await update({values:settings,autoStudy:true})
+  assert.ok("motion" in design && !design.motion && design.hasPhysics)
+  const cycles=design.controls.find(control=>control.key===BAKE_CYCLES)
+  assert.ok(cycles?.bake && cycles.defaultValue===bakePlan.cycles && cycles.value===settings.cycles)
+  assert.equal(calls,0)
+  const scene=await update({timeline:true,solved:true})
+  assert.ok("motion" in scene && scene.motion && "audioWav" in scene.motion)
+  const {samples,audioWav}=scene.motion
+  assert.equal(calls,1)
+  const dense=record()
+  assert.equal(audioWav,dense.audioWav)
+  assert.ok(samples.length<dense.samples.length)
+  assert.equal(samples[0].ms,0)
+  assert.equal(samples.at(-1)!.ms,dense.samples.at(-1)!.ms)
+  assert.equal(Math.max(...samples.map(s=>s.pressureBar!)),Math.max(...dense.samples.map(s=>s.pressureBar)))
+  assert.deepEqual(samples.filter(s=>s.spark).map(s=>s.ms),dense.samples.filter(s=>s.spark).map(s=>s.ms))
+  const displayed=samples.findIndex(s=>s.spark)
+  const original=dense.samples.findIndex(s=>s.ms===samples[displayed].ms)
+  assert.ok(original>displayed)
+  const baseline=session(createEngineStudy(),[snapshot])
+  await baseline({solved:true,values:settings})
+  assert.deepEqual(await update({tool:snapshot.id,sample:displayed}),await baseline({tool:snapshot.id,sample:original}))
+  assert.equal(calls,1)
+})
+
+test("native bake, scrubbed plugin export, rollback, Design and Motion use the same poses",async()=>{
   const study=createEngineStudy()
   let snapshot:readonly MeshPart[]=[]
   const report=definePlugin({id:"snapshot",label:"Snapshot",scope:"assembly",run:({parts})=>{
@@ -178,9 +459,9 @@ test("native study auto-load, scrubbed plugin export, rollback, Design and Motio
     return "done"
   }})
   const update=session(study,[report])
-  const scene=await update({autoStudy:true,solved:false,values:{runMode:runModes.recorded,cycles:1}})
+  const scene=await update({solved:true,values:{runMode:runModes.baked,cycles:1,exhaust:ESTIMATED}})
   assert.ok("parts" in scene && scene.hasPhysics && scene.motion && "bodies" in scene.motion)
-  assert.equal(scene.motion.playbackScale,0.05)
+  assert.equal(scene.motion.playbackScale,REAL_TIME)
   assert.equal(scene.motion.samples.length,CYCLE_DEG+1)
   const sample=HALF_TURN
   await assert.rejects(update({values:{stroke:-1},solved:true}))

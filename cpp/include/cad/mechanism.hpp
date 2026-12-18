@@ -53,6 +53,12 @@ struct JointState {
     double position{}, speed{}, springForce{}, springTorque{}, stress{}, peakStress{};
     double pressure{}, temperature{}, volume{}, gasForce{}, heatAdded{};
 };
+struct GasSample {
+    double seconds{}; // End of substep relative to this step() call
+    std::size_t joint{};
+    double pressure{}; // Absolute Pa at the end of the substep
+    double ventFlow{}; // Mean pilot vent flow in kg/s, zero for all other joints
+};
 struct Contact {
     BodyId a{}, b{};
     std::size_t childA{}, childB{};
@@ -91,9 +97,13 @@ public:
     void setSupply(bool supplying);
     void setSupplyPressure(double pascals);
     const State& step(double seconds);
+    // Replace trace with one sample per chamber in joint order after each
+    // mechanical substep (or completed coupled Metal batch).
+    const State& step(double seconds, std::vector<GasSample>& trace);
     const State& state() const;
     const coil::Result& coilProperties(std::size_t index) const;
 private:
+    const State& advance(double seconds, std::vector<GasSample>* trace);
     struct World;
     std::unique_ptr<World> world_;
 };

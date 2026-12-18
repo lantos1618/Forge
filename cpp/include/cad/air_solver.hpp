@@ -12,14 +12,16 @@ namespace cad::air {
 // the exit. Each interior face has a single flux shared by both cells.
 class Domain {
     friend class Metal;
+    friend class Exhaust;
     static constexpr auto invalidGrid="Invalid air domain, spacing, orientation or bore";
     static constexpr auto invalidGas="Air left the positive density/pressure domain";
     static constexpr auto invalidMask="Air mask does not match grid";
     static constexpr auto invalidStep="Air step outside the acoustic stability range";
     static constexpr unsigned minWidth=7,maxWidth=63,minDepth=5,maxDepth=96;
     static constexpr unsigned dimensions=3, throatLayers=2, channels=5;
-    static constexpr double airR=287.05, cfl=0.76, poleLimit=0.9;
+    static constexpr double airR=gasConstant, cfl=0.76, poleLimit=0.9;
     static constexpr double pressureTolerance=0.25, velocityTolerance=0.001; // Pa, m/s
+    static constexpr double lowMachLimit=0.3;
     static constexpr double minStep=1.e-12, minWallRatio=0.01;
     static constexpr BodyId nozzle=fluid-1;
     struct Gas {
@@ -40,7 +42,18 @@ class Domain {
         Vec3 velocity;
         double pressure, sound;
     };
-    struct Outside { unsigned cell; int sign; };
+    struct Outside { unsigned cell; int sign; unsigned copies=1; };
+    // Only used by a fixed port with mirror symmetry. Momentum and
+    // velocity transform as vectors under the grid's reflections.
+    struct Image {
+        unsigned src,dst;
+        bool swap;
+        int sx,sy;
+        Vec3 reflect(Vec3 v) const {
+            if (swap) std::swap(v.x,v.y);
+            return {sx*v.x,sy*v.y,v.z};
+        }
+    };
 public:
     // Solid interface at one side of a fluid cell. Signed normal is
     // outward from the cell. Wall loads accumulate until the rigid step.
@@ -64,6 +77,15 @@ private:
     std::array<std::vector<unsigned>,dimensions> faces;
     std::array<std::vector<Outside>,dimensions> outside;
     std::vector<unsigned> ports, cells;
+    std::vector<Image> halo;
+    void mirror(const Image& m) {
+        auto& q=gas[m.dst];
+        auto& p=primitive[m.dst];
+        q=gas[m.src];
+        p=primitive[m.src];
+        q.momentum=m.reflect(q.momentum);
+        p.velocity=m.reflect(p.velocity);
+    }
     unsigned portSize{};
     double speedBound{}, wallSpeed{};
     bool initialized{};
@@ -183,28 +205,46 @@ private:
         state.peakSpeed=std::sqrt(speed2);
         state.active=deviation>pressureTolerance || state.peakSpeed>velocityTolerance;
         speedBound=std::max(wave,unpack(atmosphere).sound);
+        for (auto& m:halo) mirror(m);
         state.outletPressure=port().pressure;
         state.peakPressure=std::max(state.peakPressure,state.outletPressure);
+    }
+
+    // On a slowly moving boundary the acoustic viscosity of Rusanov can
+    // dominate the motion. Blend out only its velocity-jump term at low
+    // Mach. Keep the acoustic mass, pressure and wall fluxes. Revert to
+    // full Rusanov as soon as a compressible jet crosses the grid.
+    double velocityCorrection() const {
+        if (wallSpeed<velocityTolerance) return 0;
+        const double limit=lowMachLimit*unpack(atmosphere).sound;
+        return std::max(0.,1.-std::max(state.peakSpeed,wallSpeed)/limit);
     }
 
     // Local Lax-Friedrichs (Rusanov) flux. Subtract the same uniform
     // reference pressure on every face for a well-balanced resting state.
     template<unsigned axis>
-    Gas flux(const Gas& l,const Gas& r,const Primitive& a,const Primitive& b) const {
+    Gas flux(const Gas& l,const Gas& r,const Primitive& a,const Primitive& b,double correction) const {
         const double u=a.velocity[axis], v=b.velocity[axis];
         const double wave=std::max(std::abs(u)+a.sound,std::abs(v)+b.sound);
         const double dl=u+wave,dr=v-wave;
         Gas f{l.density*dl+r.density*dr,l.momentum*dl+r.momentum*dr,
               l.energy*dl+r.energy*dr+a.pressure*u+b.pressure*v};
+        if (correction>0) {
+            // [rho v] = mean(v) [rho] + mean(rho) [v]. The associated
+            // kinetic-energy flux is mean(v) dot the momentum correction.
+            const auto dm=(a.velocity-b.velocity)*(0.5*(l.density+r.density)*wave*correction);
+            f.momentum-=dm;
+            f.energy-=0.5*dot(a.velocity+b.velocity,dm);
+        }
         f.momentum[axis]+=a.pressure+b.pressure-2*state.ambient;
         return f*0.5;
     }
     template<unsigned axis>
-    void transport(double ratio) {
+    void transport(double ratio,double correction) {
         const auto step=stride[axis];
         for (auto i:faces[axis]) {
             const auto j=i+step;
-            const auto f=flux<axis>(gas[i],gas[j],primitive[i],primitive[j])*ratio;
+            const auto f=flux<axis>(gas[i],gas[j],primitive[i],primitive[j],correction)*ratio;
             delta[i]-=f;
             delta[j]+=f;
         }
@@ -212,11 +252,11 @@ private:
         double exchange=0;
         for (const auto& f:outside[axis]) {
             const auto i=f.cell;
-            const auto out=f.sign>0 ? flux<axis>(gas[i],atmosphere,primitive[i],ext)
-                                     : flux<axis>(atmosphere,gas[i],ext,primitive[i]);
+            const auto out=f.sign>0 ? flux<axis>(gas[i],atmosphere,primitive[i],ext,correction)
+                                     : flux<axis>(atmosphere,gas[i],ext,primitive[i],correction);
             const auto amount=out*(ratio*f.sign);
             delta[i]-=amount;
-            exchange+=amount.density;
+            exchange+=amount.density*f.copies;
         }
         state.boundaryMass+=exchange*volume;
     }
@@ -281,6 +321,11 @@ public:
         }
         return {pressure/ports.size(),pressure/(density*airR),volume*ports.size(),double(ports.size())/portSize};
     }
+    // A probe needs only one primitive. Avoid exporting the entire grid at audio rate.
+    double pressureAt(unsigned index) const {
+        if (!initialized || index>=count || previous[index]!=fluid) throw std::invalid_argument(invalidMask);
+        return primitive[index].pressure;
+    }
     void begin() {
         wallSpeed=0;
         for (auto& wall:walls) {
@@ -289,7 +334,10 @@ public:
         }
     }
     double stableStep() const {
-        const double h=cfl*grid.spacing/(dimensions*(speedBound+wallSpeed));
+        // The two linear acoustic modes see the mean of the pressure
+        // and velocity diffusion coefficients. Respect that Euler CFL.
+        const double courant=std::min(cfl,1.-0.5*velocityCorrection());
+        const double h=courant*grid.spacing/(dimensions*(speedBound+wallSpeed));
         if (!(h>=minStep)) throw std::runtime_error(invalidStep);
         return h;
     }
@@ -302,12 +350,17 @@ public:
         if (!needsTransport(source)) return;
         ++state.transportSteps;
         state.cellUpdates+=cells.size();
-        state.uniformUpdates+=cells.size();
+        state.uniformUpdates+=state.leafCells;
         const auto ratio=h/grid.spacing;
-        std::fill(delta.begin(),delta.end(),Gas{});
-        transport<0>(ratio);
-        transport<1>(ratio);
-        transport<2>(ratio);
+        if (halo.empty()) std::fill(delta.begin(),delta.end(),Gas{});
+        else {
+            for (auto i:cells) delta[i]={};
+            for (auto& m:halo) delta[m.dst]={};
+        }
+        const auto correction=velocityCorrection();
+        transport<0>(ratio,correction);
+        transport<1>(ratio,correction);
+        transport<2>(ratio,correction);
         for (auto& w:walls) {
             // Reflect the relative normal velocity. This is the same
             // Rusanov wall flux as an image cell at a stationary slip wall.

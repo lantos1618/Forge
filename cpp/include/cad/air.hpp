@@ -6,6 +6,7 @@
 #include <vector>
 
 namespace cad::air {
+inline constexpr double gasConstant=287.05; // J/(kg K), shared by transport and cell diagnostics
 inline constexpr auto cpuBackend="cpu", metalBackend="metal", cpuDevice="CPU";
 inline constexpr auto coupledBackend="coupled";
 inline constexpr BodyId fluid=std::numeric_limits<BodyId>::max();

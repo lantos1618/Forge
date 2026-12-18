@@ -23,6 +23,9 @@ const MAX_BAR = 300, GAMMA = 1.4
 const CRITICAL_RATIO = (2/(GAMMA+1))**(GAMMA/(GAMMA-1))
 const FP32_MASS_REL = 2e-6, FIELD_REL_RMS = 0.005, PORT_MASS_REL = 0.001
 const SHEET_LIFT = u.mm(1), SHEET_TOL = u.mm(0.5)
+const DROP_HEIGHT_MM = 10, DROP_INTERVAL = u.ms(5), AMBIENT_BAR = 1
+const DROP_TOLERANCE = 0.15, DROP_SPEED = 9.80665 * DROP_INTERVAL
+const DROP_DISTANCE = DROP_SPEED * DROP_INTERVAL / 2
 
 // Backend selection happens when constructing or resetting a world. Don't
 // leak an override to another test or to the caller's default configuration.
@@ -130,6 +133,28 @@ reference("a thin face and a thick solid both seal, including on a finer grid", 
   const open = pulse(fixture(CLEAR,0,FILM,FINE))
   assert.ok(open.late.air!.outletPressure<u.bar(2))
   assert.ok(open.late.air!.boundaryMass>0)
+})
+
+// Lift the same paperboard clear of its rails, still fully inside the air grid.
+// Early motion should be close to free fall. Full acoustic viscosity used to
+// arrest the sheet at ~0.02 m/s even with no air jet and no solid contact.
+for (const backend of [CPU, METAL, COUPLED]) test(`a loose sheet falls through still air on ${backend}`, t => {
+  if (backend!==CPU && withBackend(AUTO,()=>createQev().mechanism!.state().air!.backend)===CPU) {
+    t.skip(NO_DEVICE)
+    return
+  }
+  const engine=createQev()
+  engine.set({supplyBarAbs:AMBIENT_BAR,sheetLift:DROP_HEIGHT_MM})
+  const live=withBackend(backend,()=>engine.mechanism!)
+  live.setSupply(false)
+  const {bodies,air,contacts}=live.step(DROP_INTERVAL)
+  assert.equal(air!.backend,backend)
+  assert.ok(!contacts.some(c=>c.a[0]==="sheet" || c.b[0]==="sheet"))
+  assert.ok(Math.abs(-bodies.sheet.velocity[Z]/DROP_SPEED-1)<DROP_TOLERANCE)
+  assert.ok(Math.abs(-bodies.sheet.translation[Z]/DROP_DISTANCE-1)<DROP_TOLERANCE)
+  assert.ok(air!.peakSpeed>0)
+  const residual=air!.mass-air!.initialMass-air!.portMass+air!.boundaryMass
+  assert.ok(Math.abs(residual)<(backend===CPU ? MASS_TOL : FP32_MASS_REL*air!.initialMass))
 })
 
 reference("dragging a real slide away from a sealed outlet releases gas and lifts a loose sheet", () => {

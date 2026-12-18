@@ -3,6 +3,8 @@ import { b, u, Axis, Mate, Integrator, Analysis, createEngine, runMode, type Inf
 const border = 10
 const slotY = -8
 const releaseAt = u.mm(18)
+const driveControl = "driveN", defaultDrive = 45, maxDrive = 100
+const liveControls = [driveControl] as const
 const minimumSafety = 2.5
 const maximumDeflection = u.mm(0.25)
 const stopLength = 24
@@ -12,6 +14,7 @@ const gramsPerKg = 1000
 
 export const Controls = b.inputs({
   runMode,
+  [driveControl]: b.count(defaultDrive, 0, maxDrive),
   width: b.mm(80).range(40, 200),
   height: b.mm(50).range(42, 150),
   thickness: b.mm(3).range(1, 10),
@@ -72,7 +75,8 @@ export const SlideSim = b.physics(enclosure, {
   integrator: Integrator.XPBD, step: u.ms(1), substeps: 4,
   scenario(sim) {
     const slide = sim.joints.coverSlide
-    slide.drive({ force: u.N(45), until: s => s.position >= releaseAt || s.peakReactionForce > 0 })
+    slide.drive({ force: u.N(defaultDrive), forceControl: driveControl,
+      until: s => s.position >= releaseAt || s.peakReactionForce > 0 })
     sim.then(() => slide.release())
     sim.record({ duration: u.s(1.5), trackPeakReactionForces: true })
   },
@@ -90,9 +94,9 @@ export const Lightweight = b.optimize({
     ctx.stress(StopStress).maxDisplacement <= maximumDeflection,
   ],
 })
-export const createEnclosure = () => createEngine({
+export const createEnclosure = () => Object.assign(createEngine({
   controls: Controls, model: enclosure, physics: SlideSim, stress: { stop: StopStress },
-})
+}), { liveControls })
 export default createEnclosure
 
 if (import.meta.main) {
