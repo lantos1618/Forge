@@ -38,7 +38,7 @@ npm run example
 
 `FORGE_PORTABLE_CPU` disables Metal, Apple Dispatch and the ARM NEON exhaust path. `FORGE_NODE_ADDON` builds the same Node-API interface that Make provides. The MSVC configuration uses the export list in the pinned Node-API headers for its import library. Windows execution is unverified. Use the commands above to test this path, as `npm test` invokes Make and rebuilds the addon with platform defaults.
 
-The desktop still depends on AppKit, MetalKit, AVFAudio and Accelerate FFTs. A Windows desktop would need a windowing and rendering backend, audio output and FFT support. The CPU solvers can run independently of the viewport. GPU solvers use separate Metal compute kernels.
+Run `npm run web` after building the addon to use the [WebGPU browser viewer](../docs/webgpu.md). The browser draws all ten examples. The Node worker can run the uniform V8 compute kernels through Dawn even when the C++ addon was built without Metal. The macOS desktop still depends on AppKit, MetalKit, AVFAudio and Accelerate FFTs.
 
 ## Cut a frame
 

@@ -9,7 +9,7 @@ using Tube=Manifold::Tube;
 using Port=Manifold::Port;
 using Charge=Manifold::Charge;
 constexpr auto failed="Unexpected exhaust manifold measurement";
-constexpr auto passed="Uniform, coarse, adaptive and two-rate manifolds passed wave travel, branch feedback, isolation, conservation and replay";
+constexpr auto passed="Manifolds passed wave travel, branch feedback, isolation, conservation, replay and WebGPU handoff";
 constexpr double mm=1e-3, bar=1e5, spacing=12*mm, runner=1.4*spacing, collector=2.1*spacing;
 constexpr double volume=500e-6, liftArea=250*mm*mm, gammaAir=1.4, inletK=298.15;
 constexpr double high=3*bar, hot=700, ambient=bar;
@@ -134,6 +134,82 @@ void twoRatePulse() {
     check(pressureDifference>1.e-6 && pressureDifference<drive);
 }
 
+void webgpuHandoff() {
+    // The collectors' outermost voxels are adjacent but belong to separate
+    // banks. Each bank fills half of the x-sorted CPU checkpoint.
+    std::vector<Tube> pipes;
+    std::vector<Port> valves,exits;
+    for (int bank=0;bank<2;++bank) {
+        const auto base=lateral*(5*bank*spacing);
+        for (int i=0;i<4;++i) {
+            const auto start=base+longitudinal*(8*i*spacing);
+            pipes.push_back({start,start+elbow,runner});
+            valves.push_back({start,vertical,runner});
+        }
+        const auto a=base+elbow-longitudinal*(3*spacing),b=base+elbow+longitudinal*(27*spacing);
+        pipes.push_back({a,b,collector});
+        exits.push_back({bank ? a : b,bank ? -longitudinal : longitudinal,collector});
+    }
+    Manifold m(spacing,pipes,valves,exits);
+    auto grid=m.webgpuGrid();
+    near(grid.dx,spacing);
+    near(grid.volume,spacing*spacing*spacing);
+    check(grid.links.size()==7*m.cells() && grid.cells.size()==8*m.cells() && grid.ports.size()==60);
+    size_t start=0;
+    for (size_t k=0;k<10;++k) {
+        const auto p=&grid.ports[6*k];
+        const auto r=k<8 ? runner : collector;
+        check(p[0]==0 && p[1]==(k<8 ? 0 : k==8 ? 1 : -1) && p[2]==(k<8 ? 1 : 0));
+        check(p[3]==float(std::numbers::pi*r*r) && p[4]==start && p[5]>0);
+        for (size_t j=0;j<size_t(p[5]);++j) {
+            const auto i=grid.indices.at(start++);
+            check(i<m.cells());
+            if (k<8) check(grid.links[7*i+6]==int(k));
+            else check(grid.links[7*i+(k==8 ? 3 : 2)]==-1);
+        }
+    }
+    check(start==grid.indices.size());
+    for (size_t i=0;i<m.cells();++i) {
+        const auto q=&grid.cells[8*i];
+        check(q[0]==0 && q[1]==0 && q[2]==0 && q[3]==float(grid.density));
+        check(std::abs(q[4])+std::abs(q[5])<1.e-6 && q[6]>300 && q[7]==1.f/q[3]);
+        for (int f=0;f<6;++f) {
+            const auto j=grid.links[7*i+f];
+            check(j>=-2 && j<int(m.cells()));
+            if (j<0) continue;
+            check((i<m.cells()/2)==(size_t(j)<m.cells()/2));
+            check(grid.links[7*j+(f^1)]==int(i));
+        }
+    }
+    const auto rest=m.checkpoint();
+    std::vector<Charge> charges(8,cylinder());
+    charges.front()=cylinder(high,hot,liftArea);
+    m.step(shortStep,charges);
+    const auto pulse=m.webgpuGrid();
+    check(pulse.cells[8*pulse.indices.front()+5]>nearSignal);
+    m.restore(rest);
+    m.loadWebgpu(pulse.cells,1.e-6,0.25);
+    const auto mass=m.accountedMass(),energy=m.accountedEnergy();
+    m.loadWebgpu(pulse.cells,-2.e-6,0.5);
+    near(m.accountedMass(),mass-2.e-6);
+    near(m.accountedEnergy(),energy+0.5);
+    check(m.webgpuGrid().cells==pulse.cells);
+    const auto saved=m.checkpoint();
+    rejects([&]{m.loadWebgpu({},0,0);});
+    rejects([&]{m.loadWebgpu(grid.cells,0,std::numeric_limits<double>::infinity());});
+    grid.cells[grid.cells.size()-4]=-300000;
+    rejects([&]{m.loadWebgpu(grid.cells,1,1);});
+    grid.cells[grid.cells.size()-4]=0;
+    grid.cells.back()=std::numeric_limits<float>::quiet_NaN();
+    rejects([&]{m.loadWebgpu(grid.cells,0,0);});
+    check(m.checkpoint()==saved);
+    const auto continued=m.step(travel,charges);
+    m.restore(saved);
+    check(m.step(travel,charges).probes==continued.probes);
+    rejects([&]{Manifold(spacing,tubes,inlets,outlets).webgpuGrid();});
+    rejects([&]{Manifold(spacing,pipes,valves,exits,Manifold::Backend::cpu,4).webgpuGrid();});
+}
+
 void physics(unsigned width,bool adaptive=false,bool local=false) {
     const auto backend=adaptive ? Manifold::Backend::cpu : Manifold::Backend::automatic;
     Manifold m(spacing,tubes,inlets,outlets,backend,width,0,adaptive,local);
@@ -232,6 +308,7 @@ int main() {
     adjacentPipes(true);
     adaptivePulse();
     twoRatePulse();
+    webgpuHandoff();
     rejects([]{Manifold m(spacing,tubes,inlets,outlets,Manifold::Backend::cpu,0);});
     rejects([]{Manifold m(spacing,tubes,inlets,outlets,Manifold::Backend::metal,4);});
     rejects([]{Manifold m(spacing,tubes,inlets,outlets,Manifold::Backend::cpu,1,0,false,true);});

@@ -75,6 +75,9 @@ if(FORGE_NODE_ADDON)
     if(APPLE)
         target_link_options(forge_node PRIVATE "LINKER:-undefined,dynamic_lookup")
     elseif(MSVC)
+        # The addon exports napi_register_module_v1. Keep its import
+        # library separate from the static cad.lib it links against.
+        set_target_properties(forge_node PROPERTIES ARCHIVE_OUTPUT_NAME forge_node)
         # node-api-headers ships the export list for node.exe. Match the
         # import library to the target compiler, including cross builds.
         set(node_def "${NAPI}/def/node_api.def")

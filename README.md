@@ -2,9 +2,9 @@
 
 **Design a mechanism in TypeScript. Inspect it in 3D. Let an agent test hundreds of variations while you work.**
 
-Forge runs the same TypeScript models and C++20 solvers in the Metal viewer and the headless API. Change a dimension and the next study recalculates geometry, mass, guided motion and linear static stress. The same part names and coordinates carry through to manufacturing exports.
+Forge runs the same TypeScript models and C++20 solvers in a WebGPU browser viewer, the native Metal viewer and the headless API. Change a dimension and the next study recalculates geometry, mass, guided motion and linear static stress. The same part names and coordinates carry through to manufacturing exports.
 
-[Launch](#run-the-example) · [Repository map](#repository-map) · [Agent API](docs/agents.md) · [TypeScript](sdk/README.md) · [Builder reference](docs/DSL.md) · [Runtime and state](docs/runtime.md) · [C++](engine/README.md) · [Benchmarks](benchmarks/README.md)
+[Launch](#run-the-example) · [WebGPU](docs/webgpu.md) · [Repository map](#repository-map) · [Agent API](docs/agents.md) · [TypeScript](sdk/README.md) · [Builder reference](docs/DSL.md) · [Runtime and state](docs/runtime.md) · [C++](engine/README.md) · [Benchmarks](benchmarks/README.md)
 
 ![An 80 by 50 mm aluminium frame with four mounting holes, alongside the stop specimen's mass before and after optimization](docs/media/enclosure.svg)
 
@@ -31,6 +31,18 @@ npm run example
 Run all commands from the repository root. `npm test` builds the native addon, checks TypeScript and runs the SDK tests. The example prints mass, travel, peak force and the optimized dimensions. Run `make -j4 test` for the C++ suite and `make viewer-test` on macOS for desktop checks.
 
 For a headless build without Metal, see the [CPU and Node-API build](engine/README.md#cpu-build-for-the-typescript-sdk). The Windows configuration is experimental.
+
+### Run the WebGPU viewer
+
+From a fresh checkout with Node 24, CMake and a C++20 compiler, run the following commands on Windows, Linux or macOS.
+
+```sh
+npm ci
+npm run build:portable
+npm run web
+```
+
+Open [Forge locally](http://127.0.0.1:4173/) in a WebGPU browser. On a Mac with the addon already built by `npm test`, run just `npm run web`. The browser opens the V8 example. Choose **Exhaust → Cell size → 9.83 mm** for the finest grid. See [platform status, supported features and V8 timings](docs/webgpu.md). Windows and Linux hardware validation is pending.
 
 ### Inspect the model on macOS
 
@@ -64,7 +76,7 @@ Choose **Baked** to scrub a recording. In the engine, choose the cycle count and
 | [Burst disk](docs/burst-disk.md) | Press **Space** in **Baked** to watch the cover deform at 0.001× while **3D mic** plays the housing sound at 1×. Zoom out and replay to hear the change in travel time and level. |
 | [Quick exhaust valve](examples/07-qev.ts) | **S** feeds the pilot. **V** vents it. [Slide the orange plate](docs/motion.md#vent-the-valve) across the outlet to trap air. Pull it clear to lift the loose sheet, or [fit an open or closed chamber](docs/exhaust.md) to compare back pressure. |
 | [Four-stroke engine](docs/engine.md) | Drag the flywheel or adjust **Bore**, **Throttle** or **Load** while running. [Script a bake](docs/engine.md#define-a-bake-in-code), press **Space** to hear it and click the spectrogram to seek. Use **Compare runs…** to [compare with a recording](docs/media/engine-spectrogram.png). |
-| [Cross-plane V8](docs/v8.md) | Run the crank, eight cylinders and 3D exhaust together on Metal or CPU. Change tailpipe diameter, watch backpressure affect shaft speed and hear both outlets from the camera. |
+| [Cross-plane V8](docs/v8.md) | Run the crank, eight cylinders and 3D exhaust together on Metal, WebGPU or CPU. Change tailpipe diameter, watch backpressure affect shaft speed and hear both outlets from the camera. |
 | [Detonation wave](examples/10-detonation-wave.ts) | Press **Space**. Watch the beam bend and the wave travel around it. Compare **Flexible**, **Rigid** and **Off** in the [pressure and gas slices](docs/motion.md#detonation-wave). [Metal timings](benchmarks/README.md#3d-wave-playback) |
 
 The [motion guide](docs/motion.md) explains the assumptions. The coil model estimates elastic stresses. The valve couples uniform chambers to a local 3D air grid. Solid geometry redirects the flow, and pressure at the nozzle changes how quickly the cylinder empties. The four-stroke and burst disk studies use prescribed heat. Sheet failure is an uncalibrated approximation. The dimensionless wave and the beam exchange pressure forces and moving-wall work. The beam uses one bending mode and illustrative material scales.
@@ -128,7 +140,8 @@ Explore [profile geometry](docs/geometry.md), [assembly constraints](engine/incl
 | [examples/](examples) | Numbered models, a [playback template](examples/templates/playback.ts) and the [native enclosure](examples/native/enclosure.hpp). |
 | [sdk/](sdk) | [TypeScript API](sdk/index.ts), study and playback providers, [agent CLI](sdk/agent.ts) and [desktop worker](sdk/viewer.ts). |
 | [plugins/](plugins) | Manufacturing exports and section tools. |
-| [engine/](engine) | [Public C++ headers](engine/include/cad), geometry, mechanics, materials, fluids, acoustics, Metal solvers and runtime bindings. |
+| [engine/](engine) | [Public C++ headers](engine/include/cad), geometry, mechanics, materials, fluids, acoustics, Metal and WebGPU solvers and runtime bindings. |
+| [web/](web) | Browser viewport, WebGPU shaders, local model server and rendering check. |
 | [desktop/](desktop) | macOS app, project browser, editor, timeline and Metal viewport. |
 | [tests/](tests) | Separate [engine](tests/engine), [SDK](tests/sdk) and [desktop](tests/desktop) suites. |
 | [benchmarks/](benchmarks) | Reproducible workloads and [recorded measurements](benchmarks/results). |

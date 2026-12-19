@@ -1,6 +1,7 @@
 #pragma once
 #include "cad/exhaust.hpp"
 #include <chrono>
+#include <cstdint>
 #include <limits>
 #include <map>
 #include <memory>
@@ -35,6 +36,15 @@ public:
         std::vector<double> mass,energy,jetJ,outletPa;
         std::vector<std::vector<double>> probes; // gauge Pa at open faces
         std::vector<std::vector<double>> volumeRates; // signed m³/s through the aperture
+    };
+    struct WebgpuGrid {
+        static constexpr size_t linkWidth=7, cellWidth=8;
+        static constexpr double referenceEnergy=250000.; // J/m³ at 1 bar, as in Metal
+        std::vector<int32_t> links; // -x,+x,-y,+y,-z,+z,valve
+        std::vector<float> ports; // local unit axis, area, start and count in indices
+        std::vector<uint32_t> indices;
+        std::vector<float> cells; // momentum, density, gauge energy and pressure, sound, 1/density
+        double dx,volume,density;
     };
 private:
     using Gas=Domain::Gas;
@@ -306,6 +316,10 @@ private:
         else if (!packs.empty()) downloadPairs();
 #endif
     }
+    void requireWebgpuGrid() const {
+        if (device || groups || mesh || intake.size()!=8 || mouth.size()!=2)
+            throw std::invalid_argument("WebGPU requires a uniform CPU manifold with eight valves and two outlets");
+    }
     Primitive sample(unsigned i) const {
 #if defined(__aarch64__) && defined(__ARM_NEON) && !defined(FORGE_PORTABLE_CPU)
         if (!packs.empty()) return pairedValue(i);
@@ -487,6 +501,68 @@ public:
     Backend backend() const { return device ? Backend::metal : Backend::cpu; }
     Profile profile() const { return stats; }
     size_t cells() const { return stats.activeCells; }
+    // Build once at handoff. Use the rasterizer's sparse faces in checkpoint
+    // order, independent of the optional CPU vector packing.
+    WebgpuGrid webgpuGrid() const {
+        requireWebgpuGrid();
+        readCells();
+        WebgpuGrid grid;
+        grid.dx=spacing;
+        grid.volume=volume;
+        grid.density=atmosphere.density;
+        constexpr auto stride=WebgpuGrid::linkWidth;
+        grid.links.assign(stride*gas.size(),-2); // solid wall
+        for (size_t i=0;i<gas.size();++i) grid.links[stride*i+6]=-1;
+        for (size_t a=0;a<Domain::dimensions;++a) {
+            for (auto [i,j]:interior[a]) {
+                grid.links[stride*i+2*a+1]=j;
+                grid.links[stride*j+2*a]=i;
+            }
+            for (auto [i,sign]:open[a]) grid.links[stride*i+2*a+(sign>0)]=-1; // atmosphere
+        }
+        auto append=[&](const End& end) {
+            const auto a=end.port.axis;
+            const auto r=end.port.radius*spacing;
+            grid.ports.insert(grid.ports.end(),{float(a.x),float(a.y),float(a.z),float(std::numbers::pi*r*r),
+                float(grid.indices.size()),float(end.cells.size())});
+            grid.indices.insert(grid.indices.end(),end.cells.begin(),end.cells.end());
+        };
+        for (size_t k=0;k<intake.size();++k) {
+            for (unsigned i:intake[k].cells) grid.links[stride*i+6]=int32_t(k);
+            append(intake[k]);
+        }
+        for (const auto& outlet:mouth) append(outlet);
+        grid.cells.reserve(WebgpuGrid::cellWidth*gas.size());
+        for (const auto& q:gas) {
+            const float x=q.momentum.x,y=q.momentum.y,z=q.momentum.z,rho=q.density,inv=1.f/rho;
+            const float energy=q.energy-WebgpuGrid::referenceEnergy;
+            const float pressure=0.4f*(energy-0.5f*(x*(x*inv)+y*(y*inv)+z*(z*inv)));
+            const float sound=std::sqrt(1.4f*(float(ambient)+pressure)*inv);
+            if (!(rho>0 && sound>0 && std::isfinite(sound))) throw std::runtime_error(invalidGas);
+            grid.cells.insert(grid.cells.end(),{x,y,z,rho,energy,pressure,sound,inv});
+        }
+        return grid;
+    }
+    // The two signed exports cover only the interval since the last
+    // handoff. Validate every cell before replacing the last good state.
+    void loadWebgpu(std::span<const float> cells,double exportMass,double exportEnergy) {
+        requireWebgpuGrid();
+        if (cells.size()!=gas.size()*WebgpuGrid::cellWidth ||
+            !std::isfinite(boundaryMass+exportMass) || !std::isfinite(boundaryEnergy+exportEnergy) ||
+            !std::all_of(cells.begin(),cells.end(),[](float v){return std::isfinite(v);}))
+            throw std::invalid_argument(badState);
+        std::vector<Gas> saved(gas.size());
+        for (auto& q:saved) {
+            q={cells[3],{cells[0],cells[1],cells[2]},WebgpuGrid::referenceEnergy+cells[4]};
+            Domain::unpack(q,gamma); // Recompute primitives from the conserved fields.
+            cells=cells.subspan(WebgpuGrid::cellWidth);
+        }
+        gas.swap(saved);
+        boundaryMass+=exportMass;
+        boundaryEnergy+=exportEnergy;
+        std::fill(delta.begin(),delta.end(),Gas{});
+        refresh();
+    }
     // Explicit inspection only. Each row identifies a base voxel and the
     // actual volume that owns it. No interpolation across a split or wall.
     std::vector<double> adaptiveField() const {

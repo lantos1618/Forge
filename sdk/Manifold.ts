@@ -4,7 +4,7 @@ import type { Vec3 } from "./Units.ts"
 const chargeWidth=4
 const badChamber="Each cylinder needs one exhaust inlet and a positive port radius"
 const badPair="A twin exhaust needs two outlet microphones"
-export const manifoldBackends=Object.freeze(["auto","metal","cpu"] as const)
+export const manifoldBackends=Object.freeze(["auto","metal","cpu","webgpu"] as const)
 export type ManifoldBackend=typeof manifoldBackends[number]
 export interface AirPort {readonly center:Vec3;readonly axis:Vec3;readonly radius:number}
 export interface PipeNetwork {
@@ -19,7 +19,7 @@ export interface PipeNetwork {
   readonly localTimeStepping?:boolean
   /** Group neighboring base cells into control volumes. One keeps the full grid. */
   readonly groupWidth?:1|4
-  /** Metal threadgroups for the full V8 solver. This leaves the cell grid intact. */
+  /** GPU workgroups for the full V8 solver. This leaves the cell grid intact. */
   readonly v8Groups?:number
 }
 const encodePorts=(ports:readonly AirPort[])=>Float64Array.from(
@@ -30,7 +30,7 @@ function requestedBackend(backend:ManifoldBackend="auto") {
   if (backend!=="auto") return backend
   const value=process.env.FORGE_MANIFOLD_BACKEND?.trim().toLowerCase() || "auto"
   const selected=manifoldBackends.find(option=>option===value)
-  if (!selected) throw new RangeError("FORGE_MANIFOLD_BACKEND must be auto, metal or cpu")
+  if (!selected) throw new RangeError("FORGE_MANIFOLD_BACKEND must be auto, metal, cpu or webgpu")
   return selected
 }
 
@@ -45,6 +45,7 @@ export function manifold(network:PipeNetwork,count:number,saved?:Float64Array,au
   if (typeof localTimeStepping!=="boolean") throw new TypeError("Expected a boolean localTimeStepping option")
   if (localTimeStepping && !adaptive) throw new RangeError("Local time stepping requires an adaptive exhaust mesh")
   const groups=backend!=="cpu" && groupWidth===1 ? network.v8Groups : undefined
+  if (backend==="webgpu" && auto!=="v8-auto") throw new RangeError("WebGPU needs the coupled V8 solver")
   const grid=new native.Manifold(pitchM,
     Float64Array.from(tubes.flatMap(({a,b,radius})=>[...a,...b,radius])),
     encodePorts(inlets),encodePorts(outlets),backend==="auto" ? auto : backend,groupWidth,groups,adaptive,localTimeStepping)

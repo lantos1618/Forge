@@ -16,6 +16,7 @@ const {values}=parseArgs({options:{
   mode:{type:"string",default:"both"},load:{type:"string",default:"both"},
   rpm:{type:"string"},throttle:{type:"string"},brake:{type:"string"},
   backend:{type:"string",default:"auto"},groups:{type:"string"},
+  "webgpu-first":{type:"boolean"},
   mesh:{type:"string",default:"uniform"},
   first:{type:"string"},
   pitch:{type:"string",default:String(pitchesMM[0])},
@@ -24,7 +25,9 @@ const {values}=parseArgs({options:{
 const repeats=Number(values.repeats), warmup=Number(values.warmup), batch=Number(values.batch)
 const modes=["3d","1d","coarse"], loads=["idle","loaded"]
 const compareCoarse=values.mode==="compare",cpuOnly=compareCoarse || values.mode==="coarse"
-const backends=values.backend==="both" ? ["cpu","metal"] as const : manifoldBackends.filter(b=>b===values.backend)
+const compareGpu=values.backend==="gpu", webgpuFirst=values["webgpu-first"]
+const backends=compareGpu ? ["metal","webgpu"] as const :
+  values.backend==="both" ? ["cpu","metal"] as const : manifoldBackends.filter(b=>b===values.backend)
 // Order follows the V8 example's Air Mesh selector. "compare" keeps its
 // original two spatial meshes. "rates" adds local stepping on the same grid.
 const meshOptions=["uniform","adaptive","local"] as const
@@ -40,13 +43,20 @@ const paired=compareCoarse || compareMesh || backends.length===2
 const pitches=pitchesMM.filter(p=>values.pitch==="all" || p===Number(values.pitch))
 if (cpuOnly && !["cpu","auto"].includes(values.backend))
   throw new RangeError("Coarse and compare modes require the CPU backend")
+if (webgpuFirst && !compareGpu) throw new RangeError("--webgpu-first requires --backend gpu")
+if (compareGpu || values.backend==="webgpu") {
+  if (values.mode==="1d" || values.mesh!=="uniform")
+    throw new RangeError("WebGPU requires the uniform 3D exhaust mesh")
+  if (process.env.FORGE_V8_SPLIT==="1")
+    throw new RangeError("WebGPU requires batched V8 stepping. Unset FORGE_V8_SPLIT.")
+}
 if ((cpuOnly || values.mode==="1d") && values.mesh!=="uniform")
   throw new RangeError("Adaptive meshes require --mode 3d or both")
 if (![...modes,"both","compare"].includes(values.mode) || ![...loads,"both"].includes(values.load) ||
     !backends.length || !pitches.length || !meshes.length ||
     !Number.isSafeInteger(repeats) || repeats<1 || !Number.isSafeInteger(warmup) || warmup<0 ||
     !(batch>0 && batch<=1000/30))
-  throw new RangeError(`npm run bench:v8 -- [--mode 3d|1d|both|coarse|compare] [--mesh uniform|adaptive|local|compare|rates] [--first uniform|adaptive|local] [--backend auto|cpu|metal|both] [--groups auto|1..32] [--pitch ${pitchesMM.join("|")}|all] [--load idle|loaded|both] [--rpm n] [--throttle percent] [--brake Nm] [--batch ms] [--repeats n] [--warmup n]`)
+  throw new RangeError(`npm run bench:v8 -- [--mode 3d|1d|both|coarse|compare] [--mesh uniform|adaptive|local|compare|rates] [--first uniform|adaptive|local] [--backend auto|cpu|metal|webgpu|both|gpu] [--webgpu-first] [--groups auto|1..32] [--pitch ${pitchesMM.join("|")}|all] [--load idle|loaded|both] [--rpm n] [--throttle percent] [--brake Nm] [--batch ms] [--repeats n] [--warmup n]`)
 
 const groups=values.groups ?? process.env.FORGE_V8_GROUPS ?? "auto"
 const requestedGroups=groups==="auto" ? groups : Number(groups)
@@ -72,7 +82,7 @@ const brake=override("brake",controls.loadNm)
 // timer to this benchmark process so ordinary playback pays no timer cost.
 const Manifold=native.Manifold
 type PressureTrace={endMs:number,gaugePa:number}[]
-// Match readMetalFrame in V8Cycle. Each crank record ends with eight valve
+// Match readGPUFrame in V8Cycle. Each crank record ends with eight valve
 // pressures, a sample count, an optional active volume count, then pressure
 // and volume flow for each bank.
 const c1Offset=8+16*firingOrder.length, countOffset=c1Offset+firingOrder.length
@@ -211,22 +221,29 @@ async function profile(exhaust:number,load:string,requested:ManifoldBackend="aut
       pairedSteps>=0 && pairedSteps<=substeps,"Invalid mesh work counters. Rebuild the native addon.")
     if (mesh!=="local") assert.ok(!pairedSteps && !skippedCoarseSteps,"Unexpected local stepping")
   }
-  // GPU and wait times overlap. Both are contained in the native step time.
+  // GPU and wait times overlap. WebGPU devices may lack timestamp queries.
+  const gpuMs=before && after ? after.gpuMs-before.gpuMs : 0
   const nativeStep=before && after && {
     submissions,substeps,
     ...(v8Calls && {v8Groups:after.v8Groups,v8Dispatches,dispatchesPerSubmission:round(v8Dispatches/submissions),
       v8ParallelSubmissions:after.v8ParallelSubmissions-before.v8ParallelSubmissions}),
     ...(submissions && {stepsPerSubmission:round(steps/submissions)}),
-    meanMs:{wall:mean(after.wallMs-before.wallMs),gpu:mean(after.gpuMs-before.gpuMs),wait:mean(after.waitMs-before.waitMs)},
+    meanMs:{wall:mean(after.wallMs-before.wallMs),gpu:backend==="webgpu" && !gpuMs ? null : mean(gpuMs),
+      wait:mean(after.waitMs-before.waitMs)},
   }
-  if (nativeStep) assert.ok(Object.values(nativeStep.meanMs).every(time=>Number.isFinite(time) && time>=0))
-  if (backend==="metal" && steps) {
-    assert.ok(submissions>0,"No Metal work submitted")
+  if (nativeStep) assert.ok(Object.values(nativeStep.meanMs).every(time=>time===null || (Number.isFinite(time) && time>=0)))
+  if (backend==="webgpu" || (compareGpu && backend==="metal")) {
+    assert.ok(steps>0 && substeps>0 && v8Calls>0 && !airCalls,`Expected only coupled ${backend} steps`)
+    assert.ok(grid && after && grid.groupWidth===1 && grid.cells()===after.baseCells,
+      `Expected the full uniform ${backend} raster`)
+  }
+  if ((backend==="metal" || backend==="webgpu") && steps) {
+    assert.ok(submissions>0,`No ${backend} work submitted`)
     if (process.env.FORGE_V8_SPLIT==="1") assert.equal(v8Calls,0,"Expected the split Metal solver")
     else {
-      assert.ok(v8Calls>0,"Expected the batched Metal solver")
-      assert.ok(after && after.v8Groups>=1 && v8Dispatches>=v8Calls,"Missing coupled Metal dispatch counters")
-      if (requestedGroups!=="auto") assert.equal(after.v8Groups,requestedGroups,"Requested Metal group count did not run")
+      assert.ok(v8Calls>0,`Expected the batched ${backend} solver`)
+      assert.ok(after && after.v8Groups>=1 && v8Dispatches>=v8Calls,`Missing coupled ${backend} dispatch counters`)
+      if (requestedGroups!=="auto") assert.equal(after.v8Groups,requestedGroups,`Requested ${backend} group count did not run`)
     }
   }
   const rate=simulated/total
@@ -234,6 +251,7 @@ async function profile(exhaust:number,load:string,requested:ManifoldBackend="aut
       ...(grid.groupWidth>1 && {groupWidth:grid.groupWidth})}),nativeStep,
     rpm:[Math.round(Math.min(...rpms)),Math.round(Math.max(...rpms))],lastRpm:rpms.at(-1)!,
     ...(backend==="metal" && {metalPath:v8Calls ? (airCalls ? "mixed" : "batched") : airCalls ? "split" : "idle"}),
+    ...(backend==="webgpu" && {webgpuPath:"batched"}),
     steps,airCalls,v8Calls,simulatedMs:round(simulated),wallMs:round(total),workerRate:round(rate),
     speedupNeededFor1x:rate>0 ? round(Math.max(1,1/rate)) : null,
     meanMs:{manifold:mean(airMs),coupledV8:mean(v8Ms),otherIntegrationAndAudio:mean(solve-airMs-v8Ms),
@@ -267,7 +285,8 @@ function pressureError(reference:PressureTrace,candidate:PressureTrace,mesh?:Mes
   return {ambientPa:engineGas.AMBIENT,windowMs:round(duration),
     referenceMeanGaugePa:aSum/duration,...(compareMesh && mesh==="local" ? {localMeanGaugePa:bSum/duration} :
       compareMesh ? {adaptiveMeanGaugePa:bSum/duration} :
-      compareCoarse ? {coarseMeanGaugePa:bSum/duration} : {metalMeanGaugePa:bSum/duration}),
+      compareCoarse ? {coarseMeanGaugePa:bSum/duration} :
+      compareGpu ? {webgpuMeanGaugePa:bSum/duration} : {metalMeanGaugePa:bSum/duration}),
     meanSignedErrorPa:(bSum-aSum)/duration,meanAbsoluteErrorPa:absolute/duration,
     rmsErrorPa:Math.sqrt(squared/duration),relativeRmsError:energy>0 ? Math.sqrt(squared/energy) : null}
 }
@@ -295,6 +314,13 @@ function compare(reference:Run,candidate:Run,adaptive?:Run) {
     assert.equal(ref.mesh,"uniform")
     assert.ok(other.mesh==="adaptive" || other.mesh==="local")
     assert.equal(ref.cells,other.baseCells,"The adaptive mesh must start from the same raster")
+  } else if (compareGpu) {
+    assert.equal(ref.backend,"metal")
+    assert.equal(other.backend,"webgpu")
+    assert.equal(other.mode,"3d")
+    assert.equal(ref.mesh,"uniform")
+    assert.equal(other.mesh,"uniform")
+    assert.equal(ref.cells,other.cells,"GPU backends used different exhaust grids")
   } else {
     assert.equal(ref.backend,"cpu")
     assert.equal(other.backend,compareCoarse ? "cpu" : "metal")
@@ -311,7 +337,10 @@ function compare(reference:Run,candidate:Run,adaptive?:Run) {
       uniformWorkerRate:ref.workerRate,...(other.mesh==="local"
         ? {localWorkerRate:other.workerRate,localSpeedup:speedup}
         : {adaptiveWorkerRate:other.workerRate,adaptiveSpeedup:speedup})}
-      : compareCoarse ? {coarseSpeedup:speedup} : {mesh:ref.mesh,metalSpeedup:speedup}),
+      : compareCoarse ? {coarseSpeedup:speedup}
+      : compareGpu ? {mesh:ref.mesh,cells:ref.cells,metalWorkerRate:ref.workerRate,webgpuWorkerRate:other.workerRate,
+        webgpuSpeedup:speedup,webgpuRateChangePct:round(100*(candidate.rate/reference.rate-1))}
+      : {mesh:ref.mesh,metalSpeedup:speedup}),
     ...metrics,
     // Compare against single-rate Adaptive too, to isolate time stepping.
     ...(adaptive && {vsAdaptive:difference(adaptive,candidate)})}
@@ -334,6 +363,7 @@ function difference(reference:Run,candidate:Run) {
     }
   }
   assert.ok(Number.isFinite(energy+error))
+  if (compareGpu) assert.ok(samples>0,"No overlapping exhaust audio to compare")
   const speedup=reference.rate>0 ? round(candidate.rate/reference.rate) : null
   return {speedup,
     c1Backpressure:pressureError(reference.trace,candidate.trace,other.mesh),
@@ -351,6 +381,7 @@ try {
   if (values.mode!=="1d") {
     const variants=cpuOnly ? (compareCoarse ? ["3d","coarse"] : ["coarse"]).map(mode=>({mode,backend:"cpu" as const}))
       : backends.map(backend=>({mode:"3d",backend}))
+    if (webgpuFirst) variants.reverse()
     for (const load of selectedLoads) for (const pitch of pitches) {
       const runs:Run[]=[]
       for (const {mode,backend} of variants) {
@@ -368,7 +399,8 @@ try {
           runs.length=0
         }
       }
-      if (runs.length===2) comparisons.push(compare(runs[0],runs[1]))
+      // Trial order changes, but Metal stays the reference for --backend gpu.
+      if (runs.length===2) comparisons.push(webgpuFirst ? compare(runs[1],runs[0]) : compare(runs[0],runs[1]))
     }
   }
   if (values.mode==="both" || values.mode==="1d")

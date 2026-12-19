@@ -116,9 +116,9 @@ std::vector<double> vectorOf(Value v) {
     const auto values=doubles(v);
     return {values.begin(),values.end()};
 }
-template<typename Container>
-Float64Array numbers(Env env, const Container& values) {
-    auto array = Float64Array::New(env,std::size(values));
+template<typename ArrayType=Float64Array,typename Container>
+ArrayType numbers(Env env, const Container& values) {
+    auto array = ArrayType::New(env,std::size(values));
     std::copy(std::begin(values),std::end(values),array.Data());
     return array;
 }
@@ -256,6 +256,25 @@ public:
         return out;
     }
     Napi::Value cells(const CallbackInfo& info) { return Number::New(info.Env(),gas.cells()); }
+    Napi::Value webgpuGrid(const CallbackInfo& info) {
+        const auto grid=gas.webgpuGrid();
+        const auto env=info.Env();
+        auto out=Object::New(env);
+        out.Set("links",numbers<Int32Array>(env,grid.links));
+        out.Set("ports",numbers<Float32Array>(env,grid.ports));
+        out.Set("indices",numbers<Uint32Array>(env,grid.indices));
+        out.Set(key::cells,numbers<Float32Array>(env,grid.cells));
+        out.Set("dx",grid.dx);
+        out.Set(key::volume,grid.volume);
+        out.Set("density",grid.density);
+        return out;
+    }
+    void loadWebgpu(const CallbackInfo& info) {
+        if (!info[0].IsTypedArray() || info[0].As<TypedArray>().TypedArrayType()!=napi_float32_array)
+            throw std::invalid_argument("Expected a Float32Array of WebGPU manifold cells");
+        const auto cells=info[0].As<Float32Array>();
+        gas.loadWebgpu({cells.Data(),cells.ElementLength()},scalar(info[1]),scalar(info[2]));
+    }
     Napi::Value adaptiveField(const CallbackInfo& info) { return numbers(info.Env(),gas.adaptiveField()); }
     Napi::Value stepV8(const CallbackInfo& info) {
         return numbers(info.Env(),gas.stepV8(doubles(info[0]),doubles(info[1]),scalar(info[2]),indexOf(info[3])));
@@ -264,6 +283,7 @@ public:
     void restore(const CallbackInfo& info) { gas.restore(vectorOf(info[0])); }
     static Function create(Napi::Env env) {
         return DefineClass(env,key::manifold,{InstanceMethod("stepPacked",&Manifold::stepPacked),
+            InstanceMethod("webgpuGrid",&Manifold::webgpuGrid),InstanceMethod("loadWebgpu",&Manifold::loadWebgpu),
             InstanceMethod("adaptiveField",&Manifold::adaptiveField),
             InstanceMethod("stepV8",&Manifold::stepV8),
             InstanceMethod("backend",&Manifold::backend),InstanceMethod("profile",&Manifold::profile),
@@ -720,6 +740,11 @@ Value waveBenchmark(const CallbackInfo& info) {
     return result;
 }
 Object init(Env env, Object exports) {
+#if defined(__APPLE__) && !defined(FORGE_PORTABLE_CPU)
+    exports.Set("builtWithMetal",true);
+#else
+    exports.Set("builtWithMetal",false);
+#endif
     exports.Set(key::exhaust,Exhaust::create(env));
     exports.Set(key::manifold,Manifold::create(env));
     exports.Set(key::scene,Scene::create(env));

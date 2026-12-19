@@ -1,0 +1,44 @@
+name: Portable engine and SDK
+
+on:
+  push:
+    branches: [main, cpp]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  headless:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            configure: -DCMAKE_CXX_COMPILER=g++
+          - os: windows-2022
+            configure: -A x64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Configure the CPU engine and Node-API addon
+        run: >-
+          cmake -S . -B build -DFORGE_PORTABLE_CPU=ON -DFORGE_NODE_ADDON=ON
+          -DCMAKE_BUILD_TYPE=Release ${{ matrix.configure }}
+      - run: cmake --build build --config Release --parallel 4
+      - run: ctest --test-dir build -C Release --output-on-failure
+      - run: npm run check
+      - run: npm run example
+      - name: Load the native WebGPU binding without requiring a GPU
+        run: node --input-type=module -e "import 'webgpu'"
+      # npm test would rebuild the addon with Make and platform defaults.
+      - run: node --test tests/sdk/v8_solver.test.ts tests/sdk/v8_adaptive.test.ts tests/sdk/v8_webgpu.test.ts

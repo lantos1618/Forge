@@ -238,7 +238,7 @@ test("an explicit Metal group count overrides the environment and survives V8 re
 test(cases.switch,async()=>{
   const model=create(), update=session(model)
   assert.deepEqual(model.controls.exhaust.options,["3D coupled","1D preview","3D coarse · CPU"])
-  assert.deepEqual(model.controls.manifoldBackend.options,["Auto","Metal","CPU"])
+  assert.deepEqual(model.controls.manifoldBackend.options,["Auto","Metal","CPU","WebGPU"])
   assert.equal(model.settings.manifoldBackend,manifoldBackends.indexOf("auto"))
   assert.ok(model.pinnedControls.includes("manifoldBackend"))
   const first=await update(live,false)

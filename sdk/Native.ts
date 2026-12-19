@@ -1,3 +1,4 @@
+import {withWebGPU,type GridData} from "./WebGPUManifold.ts"
 import { createRequire } from "node:module"
 import type { Kilograms, Newtons, Seconds, Vec3, Acceleration, Pascals } from "./Units.ts"
 import type { BarLoadCase, Motion, StressResult } from "./Studies.ts"
@@ -49,6 +50,7 @@ export interface WaveHistory {
   readonly frames:readonly WaveFrame[]
 }
 interface Bindings {
+  readonly builtWithMetal:boolean
   Manifold: new (pitchM:number,tubes:Float64Array,inlets:Float64Array,outlets:Float64Array,
                  backend?:ManifoldBackend|"v8-auto",groupWidth?:number,v8Groups?:number,adaptive?:boolean,
                  localTimeStepping?:boolean) => {
@@ -56,7 +58,9 @@ interface Bindings {
     checkpoint():Float64Array
     restore(state:Float64Array):void
     cells():number
-    backend():"cpu"|"metal"
+    backend():"cpu"|"metal"|"webgpu"
+    webgpuGrid():GridData
+    loadWebgpu(cells:Float32Array,mass:number,energy:number):void
     /** Cell counts describe the current mesh. Work counters accumulate over the grid's lifetime. */
     profile():{submissions:number;substeps:number;gpuMs:number;waitMs:number;wallMs:number;
       baseCells:number;fineCells:number;maxVolumeCells:number;meshChanges:number;
@@ -65,7 +69,7 @@ interface Bindings {
       coarseCellSteps:number;skippedCoarseSteps:number;pairedSteps:number;
       v8Groups:number;v8Dispatches:number;v8ParallelSubmissions:number}
     stepPacked(dt:number,charges:Float64Array):Float64Array
-    /** Coupled Metal solve through the first step reaching the duration or step limit. */
+    /** Coupled GPU solve through the first step reaching the duration or step limit. */
     stepV8(params:Float64Array,state:Float64Array,durationMs:number,maxSteps:number):Float64Array
   }
   Exhaust: new (radiusM:number,stemM:number,headM:number) => {
@@ -108,4 +112,5 @@ interface Bindings {
   optimize(lower: Float64Array, upper: Float64Array, initial: Float64Array, budget: number,
            objective: (point: Float64Array) => number): Float64Array
 }
-export const native: Bindings = createRequire(import.meta.url)(ADDON)
+const binding: Bindings = createRequire(import.meta.url)(ADDON)
+export const native: Bindings = {...binding,Manifold:withWebGPU(binding.Manifold)}

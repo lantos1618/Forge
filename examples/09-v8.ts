@@ -22,7 +22,7 @@ const exhaustModes=[
   {label:"3D coarse · CPU",analysis:"8 cylinders · 3D coarse",audioLabel:"V8 · 3D coarse outlet pressure"},
 ] as const
 const coupled=0, preview=1, coarse=2, coarseGroupWidth=4
-const backendLabels={auto:"Auto",metal:"Metal",cpu:"CPU"}
+const backendLabels={auto:"Auto",metal:"Metal",cpu:"CPU",webgpu:"WebGPU"}
 const groupOptions=[0,1,8,16,19,32]
 const meshOptions=[
   {label:"Uniform",settings:{}},
@@ -33,8 +33,9 @@ export const pitchesMM=Object.freeze([14.75,11.8,9.83])
 const pitchOptions=pitchesMM.map(p=>`${p} mm`)
 const defaultPitch=0, initialAirBatchMs=2, coarseAirBatchMs=1000/60
 const previewResolution=`${v8StepDeg}° crank · 48 kHz pipes`
-const airResolution=(cells:number,pitch:number,backend:"metal"|"cpu",grouped:boolean,batched=false)=>grouped ?
+const airResolution=(cells:number,pitch:number,backend:"metal"|"cpu"|"webgpu",grouped:boolean,batched=false)=>grouped ?
   `${cells} volumes · ${pitch} mm base · ${backendLabels[backend]}` :
+  backend==="webgpu" ? `${v8StepDeg}° · ${cells} cells · ${pitch} mm · ${batched ? "batched · WebGPU" : "split · CPU"}` :
   backend==="metal" ? `${v8StepDeg}° · ${cells} cells · ${pitch} mm · ${batched ? "batched" : "split"} · Metal` :
   `${v8StepDeg}° crank · ${cells} cells · ${pitch} mm · ${backendLabels[backend]}`
 const phasePrefix="C1 · ", sparkSuffix=" · Spark "
@@ -155,7 +156,7 @@ export default function createV8Study() {
     const volumeLabel=spec.manifold?.localTimeStepping ? "volumes · 2 rates" : "adaptive volumes"
     const regular=solver.cells && solver.backend ?
       airResolution(solver.cells,pitch,solver.backend,initial.exhaust===coarse) : previewResolution
-    const batched=solver.cells && solver.backend==="metal" ?
+    const batched=solver.cells && (solver.backend==="metal" || solver.backend==="webgpu") ?
       airResolution(solver.cells,pitch,solver.backend,false,true) : regular
     const deck=deckHeightM(spec)
     function* frames() {

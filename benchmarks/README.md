@@ -4,7 +4,7 @@ A 1,500-step guided slide took **85.2 µs** in C++ and **94.3 µs** through Type
 
 Measured on an Apple M2 Pro running macOS 26.6.2, with Apple Clang 21.0.0 and Node 24.24.0. All timings are observations on this machine. Re-run the commands below from the repository root to compare a change.
 
-For the V8, see [Live playback](../docs/v8.md#profile-live-playback) and the [comparison of uniform, adaptive and two-rate solving](../docs/v8.md#two-rate-benchmark). The [worker benchmark](bench-v8.ts) reports simulation throughput separately from viewport frame rate.
+For the V8, see [WebGPU versus Metal at 5,218 cells](../docs/webgpu.md#full-resolution-v8-comparison), [Live playback](../docs/v8.md#profile-live-playback) and the [comparison of uniform, adaptive and two-rate solving](../docs/v8.md#two-rate-benchmark). The [worker benchmark](bench-v8.ts) reports simulation throughput separately from viewport frame rate.
 
 ## 3D wave playback
 

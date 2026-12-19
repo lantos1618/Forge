@@ -9,6 +9,7 @@
   },
   "scripts": {
     "build": "make addon",
+    "build:portable": "cmake -S . -B build -DFORGE_PORTABLE_CPU=ON -DFORGE_NODE_ADDON=ON -DCMAKE_BUILD_TYPE=Release && cmake --build build --config Release --parallel 4",
     "check": "tsc --noEmit",
     "test": "npm run build && npm run check && node --test tests/sdk/*.test.ts",
     "example": "node examples/02-enclosure.ts",
@@ -18,6 +19,8 @@
     "bench:lod": "node benchmarks/bench-lod.ts",
     "bench:wave": "node benchmarks/bench-wave.ts",
     "bench:v8": "node benchmarks/bench-v8.ts",
+    "web": "node web/server.mjs",
+    "test:web": "node web/smoke.mjs",
     "view": "make viewer && ./Forge.app/Contents/MacOS/Forge",
     "bench": "node benchmarks/bench.ts"
   },
@@ -28,6 +31,8 @@
     "typescript": "5.9.3"
   },
   "dependencies": {
-    "fflate": "0.8.2"
+    "@webgpu/types": "0.1.74",
+    "fflate": "0.8.2",
+    "webgpu": "0.6.2"
   }
 }

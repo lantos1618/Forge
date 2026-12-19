@@ -344,12 +344,12 @@ function advance(s:V8State,spec:V8Spec,g:Geometry,grip?:Grip,grid?:Grid) {
 const MAX_BATCH_STEPS=512, MAX_BATCH_MS=1000, MIN_FAST_OMEGA=2
 const SHAFT_FIELDS=4, CYLINDER_FIELDS=16, BANK_FIELDS=4
 const CHARGE_END=SHAFT_FIELDS+CYLINDERS*CYLINDER_FIELDS
-const BAD_BATCH="Invalid Metal V8 frame"
+const BAD_BATCH="Invalid GPU V8 frame"
 const FREE=0, DRIVEN=1, COAST=2, HANDLE=3, SLOW=4
 type Motion={mode:typeof FREE|typeof COAST|typeof SLOW} |
   {mode:typeof DRIVEN;targetDeg:number;driveRpm:number} |
   {mode:typeof HANDLE;targetDeg:number;slipDeg:number;sliding:boolean}
-function metalMotion(s:V8State,grip?:Grip):Motion {
+function gpuMotion(s:V8State,grip?:Grip):Motion {
   if (grip?.targetDeg!=null) {
     const {targetDeg,driveRpm}=grip
     if (!Number.isFinite(targetDeg)) throw new RangeError(BAD_CONTROL)
@@ -365,7 +365,7 @@ function metalMotion(s:V8State,grip?:Grip):Motion {
   if (s.omega>=MIN_FAST_OMEGA && Number.isInteger(s.deg)) return {mode:FREE}
   return {mode:SLOW}
 }
-function metalBatch(grid:Grid,s:V8State,spec:V8Spec,motion:Motion,remainingMs:number,remainingSteps:number) {
+function gpuBatch(grid:Grid,s:V8State,spec:V8Spec,motion:Motion,remainingMs:number,remainingSteps:number) {
   const cam=spec.camDurationDeg ?? standardCamDeg
   const {ignitionDeg,sparkEnabled,heatJ}=ignition(spec,cam)
   const {portRadiusM,stemRadiusM,liftM,discharge}=spec.valve
@@ -396,7 +396,7 @@ function metalBatch(grid:Grid,s:V8State,spec:V8Spec,motion:Motion,remainingMs:nu
 
 // Unpack per-degree observations and accumulate reporting totals in double
 // precision. No value computed here feeds a later degree within this batch.
-function readMetalFrame(s:V8State,g:Geometry,load:number,motion:Motion,data:Float64Array,start:number,adaptive:boolean) {
+function readGPUFrame(s:V8State,g:Geometry,load:number,motion:Motion,data:Float64Array,start:number,adaptive:boolean) {
   let p=start
   s.intervalMs=data[p++]*MS_PER_S
   s.ms+=s.intervalMs
@@ -484,7 +484,7 @@ export function v8Steps(spec:V8Spec,startDeg=0,cycles=Infinity,grip?:Grip,saved?
   const grid=network && manifold(saved?.backend ? {...network,backend:saved.backend} : network,
     CYLINDERS,saved?.air,useBatches && (network.groupWidth ?? 1)===1 ? "v8-auto" : "auto")
   const state=saved ? structuredClone(saved.state) : initial(spec,g,startDeg)
-  const coupled=grid?.backend==="metal" && useBatches
+  const coupled=(grid?.backend==="metal" || grid?.backend==="webgpu") && useBatches
   let usedBatch=coupled
   const batched=()=>usedBatch
   let targetMs=0, pending=false
@@ -513,10 +513,10 @@ export function v8Steps(spec:V8Spec,startDeg=0,cycles=Infinity,grip?:Grip,saved?
     yield current
     while (state.deg<endDeg) {
       if (spec.boreM!==state.bore) g=resize(state,spec,g)
-      const motion=coupled ? metalMotion(state,grip) : undefined
+      const motion=coupled ? gpuMotion(state,grip) : undefined
       if (grid && motion) {
         const load=spec.loadNm ?? 0
-        const data=metalBatch(grid,state,spec,motion,targetMs-state.ms,endDeg-state.deg)
+        const data=gpuBatch(grid,state,spec,motion,targetMs-state.ms,endDeg-state.deg)
         usedBatch=data.length>0
         for (let at=0;at<data.length;) {
           // A zero interval marks an attempted step that stalled. The gas has
@@ -525,7 +525,7 @@ export function v8Steps(spec:V8Spec,startDeg=0,cycles=Infinity,grip?:Grip,saved?
             current=undefined
             return
           }
-          const next=readMetalFrame(state,g,load,motion,data,at,adaptive)
+          const next=readGPUFrame(state,g,load,motion,data,at,adaptive)
           at=next.end
           pending=at<data.length
           pendingCells=pending ? next.cells : undefined
