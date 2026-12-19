@@ -6,6 +6,8 @@
 @interface PlaybackRuler : NSView
 // A static load sweep uses the same scrubber in newtons, including seek callbacks.
 @property(nonatomic) BOOL loadAxis;
+// Benchmarks may use a dimensionless time coordinate rather than SI units.
+@property(nonatomic) BOOL dimensionlessAxis;
 @property(nonatomic,copy) void (^seek)(double targetMs);
 // Optional discrete navigation. A fixed percentage can land between
 // neighbouring samples and round back to the same value indefinitely.

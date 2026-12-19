@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import createQev, { stroke } from "../examples/qev.ts"
+import createQev, { stroke } from "../examples/07-qev.ts"
 import { u, type AirDiagnostics, type MechanismState } from "../src/index.ts"
 
 const BACKEND = "FORGE_AIR_BACKEND", CPU = "cpu", METAL = "metal", COUPLED = "coupled"

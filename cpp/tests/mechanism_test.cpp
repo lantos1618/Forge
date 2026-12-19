@@ -29,6 +29,9 @@ constexpr double firstVolume=pistonArea*air.initialLength;
 constexpr double pulseEnergy=2, pulseTime=0.125;
 constexpr double gasTolerance=1e-11, derivativeStep=1e-7, derivativeTolerance=1e-6;
 constexpr double traceInterval=0.002, ramStroke=0.030, pilotLift=0.002;
+constexpr cad::air::Outlet monitorGrid{{0,0,0.1},{0,0,1},0.003,7,9,true};
+constexpr double snapshotTolerancePa=0.01;
+enum AirChannel : unsigned { pressurePa, vx, vy, vz, density, channelCount };
 constexpr qev::Spec ports{
     .pilot=1,.cylinder=0,.supply=air.pressure,.inletBore=0.003,.ventBore=0.003,.exhaustBore=0.010,
     .maxLipGap=0.0005,.lipStiffness=20000,.discharge=0.7
@@ -168,6 +171,7 @@ void gasTrace() {
     double previous=0;
     for (const auto& sample:trace) {
         check(sample.joint==0 && sample.seconds>previous && sample.ventFlow==0);
+        check(std::isnan(sample.exteriorPa));
         check(sample.pressure>0 && sample.pressure<=air.pressure);
         previous=sample.seconds;
     }
@@ -186,12 +190,49 @@ void gasTrace() {
         const auto& a=trace[i];
         const auto& b=trace[i+1];
         check(a.joint==ports.cylinder && a.ventFlow==0 && b.joint==ports.pilot);
+        check(std::isnan(a.exteriorPa) && std::isnan(b.exteriorPa));
         check(a.seconds==b.seconds && b.seconds>previous);
         mass+=b.ventFlow*(b.seconds-previous);
         previous=b.seconds;
     }
     check(mass>0 && trace.back().pressure==vented.joints[ports.pilot].pressure);
     near(mass/traceInterval,vented.quickExhaust->ventFlow,derivativeTolerance);
+
+    // Put the outlet away from the moving parts and start with a charged
+    // cylinder and a vented pilot. The wave must reach the open boundary
+    // between snapshots. Observing it must leave the full field unchanged.
+    auto unloaded=pilot;
+    unloaded.chamber->pressure=air.backPressure;
+    const Config discharge{.joints={ram,unloaded},.quickExhaust=ports,.outlet=monitorGrid};
+    System dry(builder.build(),discharge), mic(builder.build(),discharge);
+    dry.setSupply(false);
+    mic.setSupply(false);
+    const auto& unobserved=*dry.step(traceInterval).air;
+    const auto& observed=*mic.step(traceInterval,trace).air;
+    check(unobserved.field==observed.field && unobserved.transportSteps==observed.transportSteps);
+    bool heard=false;
+    for (const auto& sample:trace) {
+        if (sample.joint!=ports.pilot) check(std::isnan(sample.exteriorPa));
+        else {
+            check(std::isfinite(sample.exteriorPa));
+            if (sample.seconds<traceInterval && sample.exteriorPa>snapshotTolerancePa) heard=true;
+        }
+    }
+    check(heard && trace.back().joint==ports.pilot);
+    // Independent check against the published x-fastest field. A corner
+    // exposes multiple faces. The back plane does not count towards the mic.
+    unsigned count=0;
+    double sum=0;
+    const auto width=observed.grid.width,depth=observed.grid.depth;
+    for (unsigned z=0;z<depth;++z) for (unsigned y=0;y<width;++y) for (unsigned x=0;x<width;++x) {
+        const auto index=channelCount*(x+width*(y+width*z));
+        if (observed.field[index+density]<=0) continue;
+        const auto faces=(x==0 || x+1==width)+(y==0 || y+1==width)+(z+1==depth);
+        count+=faces;
+        sum+=faces*(observed.field[index+pressurePa]-observed.ambient);
+    }
+    check(count>0);
+    near(trace.back().exteriorPa,sum/count,snapshotTolerancePa);
 }
 
 void cutout() {

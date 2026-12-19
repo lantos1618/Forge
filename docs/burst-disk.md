@@ -11,15 +11,27 @@ The fixed chamber overlay shows one absolute pressure. Hide the liner in the ass
 
 Open **ⓘ → State** and the waveform panel together. The thermometer shows the uniform chamber gas temperature in kelvin through the housing. The cover colours still represent stress. This study does not calculate the temperature of the aluminium.
 
-The speaker starts on. Use **Camera** at the default **0.001×** and press **Space**. If you missed the event, press **R** in Live to restart or rewind and play the saved interval. With the default setup the main release occurs around **0.24–0.52 ms**. At 0.0001× that begins about 2.4 seconds into playback if the solver keeps up. Pause to inspect the whole retained spectrogram, then click near the release to replay it.
+### Listen at normal speed
 
-**Camera** combines [housing vibration](motion.md#how-housing-sound-is-calculated) with the release. Select **Original monitor** to isolate **Disk · flow estimate**. The signal follows the change in simulated mass flow with a repeatable broadband noise estimate driven by the kinetic energy of the escaping gas. It omits metal tearing, impact sounds and external sound propagation. Frequencies and levels describe the generated waveform. The bake renders 1.6 ms of simulated time into 1.6 seconds of audio at the default 0.001×.
+Press **Space** with **ear 1×** and **3D mic** selected. Both start on for this study. Switch the ear off to hear the slower **Mix** with the picture. Click the circular **Reset** arrow immediately left of **Play** or press **R** to pause at the beginning. Live discards the run and keeps the current settings. Baked keeps the recording.
+
+- **Live** waits for a short stretch of quiet before playing the collected sound. At 0.001× each millisecond of simulation takes at least a second to collect. **Buffering…** shows this wait. Pause, zoom or orbit and choose **3D mic → Replay sound at 1×** to hear the retained take from the new position.
+- **Baked** plays immediately. The 1.6 ms run supplies 76 complete samples at 48 kHz. The audio filter settles for another 12 ms. Sound can arrive after the last pose. The ruler still ends at 1.6 ms.
+- **Spectrum** and **Spectrogram** analyse the selected audio. While Live collects samples the panel shows the source. During 1× playback its cursor follows the sound. Hover over **3D mic** for the cell count, spacing and nominal travel time.
+
+### What generates the sound
+
+**3D camera mic** isolates the normalized [housing vibration](motion.md#how-housing-sound-is-calculated) and treats it as a virtual speaker at the deck centre. The [linear wave solver](runtime.md#camera-microphone) computes propagation through uniform air to the camera. The outlet flow estimate is excluded from this channel. The speaker approximates the vibrating structure. The propagation grid contains no CAD obstacles.
+
+**Original monitor** follows the filtered change in simulated mass flow. **Chamber mic** uses the uniform pressure history. **Mix** combines the exterior estimate with housing vibration. **Room** adds a 300 ms reflection tail to that mix in a fixed listening space using the [image-source method](https://pubs.aip.org/asa/jasa/article/65/4/943/765693/Image-method-for-efficiently-simulating-small-room). Compare [Room](media/burst-room.wav), [Mix](media/burst-camera-1x.wav) and [Mix at 0.001×](media/burst-camera.wav) at a 200 mm listening distance.
+
+The study prescribes heat in one uniform volume. It has no spatial combustion front, external shock field, tearing sound or impact audio. The room models the listening environment independently of the CAD geometry. Reflections add audible decay without adding data about the source. A frequency peak in the room mix can come from the room itself. Levels describe generated audio in dBFS and cannot establish physical sound pressure.
 
 ## Try a change
 
 In **Live**, run past the first tear, then scrub back to **0.10 ms** and turn **Spark** off. Press **Space** to see how far the existing pressure and sheet motion carry the deformation. The edit [restores a checkpoint](runtime.md#branch-from-a-live-checkpoint) with the gas mass and energy, pulse phase, vertex velocities, plastic strain and cracks at that time. Once accepted it replaces later frames. To review the original motion, press **Play** without editing.
 
-**Spark**, **Heat** and **Stress** are live inputs. Mesh, duration and thickness define the setup and require a fresh run. See [the model controls](../ts/examples/burst-disk.ts).
+**Spark**, **Heat** and **Stress** are live inputs. Mesh, duration and thickness define the setup and require a fresh run. See [the model controls](../ts/examples/06-burst-disk.ts).
 
 | Control | Default | What it changes |
 | --- | ---: | --- |

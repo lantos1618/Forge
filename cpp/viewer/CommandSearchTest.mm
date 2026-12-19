@@ -5,8 +5,8 @@
 namespace {
 using namespace viewer::commands;
 using enum Kind;
-NSString *const file=@"engine.ts", *const folder=@"examples", *const path=@"examples/engine.ts";
-NSString *const stem=@"engine", *const longer=@"engine-cycle.ts", *const middle=@"test-engine.ts";
+NSString *const file=@"08-engine.ts", *const folder=@"examples", *const path=@"examples/08-engine.ts";
+NSString *const stem=@"08-engine", *const longer=@"08-engine-cycle.ts", *const middle=@"test-08-engine.ts";
 NSString *const action=@"Open Project Folder", *const group=@"Workspace";
 NSString *const empty=@"", *const white=@" \t \n", *const actionFilter=@" > ", *const fileFilter=@"@";
 NSString *const actionQuery=@"  >OpF", *const lower=@"opf", *const reversed=@"fpo";

@@ -28,6 +28,8 @@ const STEP_RAD=STEP_DEG*RAD
 // Torque-limited virtual handle. Stiffness in N·m/rad, damping in N·m·s/rad.
 const GRIP_LIMIT_NM=10, GRIP_STIFFNESS=20, GRIP_DAMPING=0.35
 const HOLD_INTERVAL_S=1/240, BREAKAWAY_NM=0.01
+const DRIVE_INTERVAL_S=0.002, ANGLE_EPS_DEG=1e-9
+const BAD_DRIVE="Expected a finite crank position and signed drive speed"
 const BAD_SETUP = "Expected positive engine dimensions, inertia and speed, and finite nonnegative heat"
 const BAD_ANGLE = "Choose a whole crank angle between 0 and 720 degrees"
 const STALL = "Crank stalled before completing a cycle"
@@ -133,13 +135,112 @@ function ignition(spec:EngineSpec,camDurationDeg:number) {
       !(advanceDeg>=0 && advanceDeg<=HALF_TURN)) throw new RangeError(BAD_SETUP)
   const ignitionDeg=TURN-advanceDeg
   if (ignitionDeg<camDurationDeg) throw new RangeError(EARLY_SPARK)
-  return {heatJ,sparkEnabled,ignitionDeg,firstSample:Math.ceil(ignitionDeg/STEP_DEG)*STEP_DEG}
+  return {heatJ,sparkEnabled,ignitionDeg,armed:true,sparked:false,burnDeg:0}
+}
+
+/** A prescribed hand motion. Follow an unwrapped target at the measured rate
+ * without passing it, even while the gas solver is taking small substeps. */
+export function crankDrive(targetDeg:number,driveRpm:number,previousDeg:number) {
+  if (![targetDeg,driveRpm,previousDeg].every(Number.isFinite)) throw new RangeError(BAD_DRIVE)
+  const omega=driveRpm*RAD_PER_RPM
+  const distance=targetDeg-previousDeg
+  if (distance*omega<=0 || Math.abs(distance)<ANGLE_EPS_DEG)
+    return {deg:previousDeg,dt:DRIVE_INTERVAL_S,omega:0}
+  const travel=Math.min(STEP_DEG,Math.abs(omega)*DRIVE_INTERVAL_S/RAD)
+  const deg=Math.abs(distance)<=travel ? targetDeg : previousDeg+Math.sign(omega)*travel
+  const dt=(deg-previousDeg)*RAD/omega
+  return dt>0 ? {deg,dt,omega} : {deg:previousDeg,dt:DRIVE_INTERVAL_S,omega:0}
+}
+
+function cyclePhase(deg:number) {
+  const phase=deg%CYCLE_DEG
+  return phase<0 ? phase+CYCLE_DEG : phase
 }
 
 function stroke(deg:number) {
   if (deg<HALF_TURN) return INTAKE
   if (deg<TURN) return COMPRESSION
   return deg<POWER_END ? POWER : EXHAUST
+}
+
+// Shared slider-crank physics for individual chambers on any shaft.
+export const engineGas=Object.freeze({AMBIENT,INLET_K,GAS_R,GAMMA,PA_PER_BAR,MM_PER_M,MS_PER_S,
+  STEP_DEG,STEP_RAD,HOLD_INTERVAL_S,DRIVE_INTERVAL_S,BREAKAWAY_NM,ignition,stroke})
+
+export function validateEngine(spec:EngineSpec,startDeg:number) {
+  const {boreM,strokeM,rodM,clearanceM,inertiaKgM2,pistonKg,rodKg,initialRpm} = spec
+  if (![boreM,strokeM,rodM,clearanceM,inertiaKgM2,pistonKg,rodKg,initialRpm].every(v=>Number.isFinite(v)&&v>0)
+      || rodM<=strokeM/2) throw new RangeError(BAD_SETUP)
+  if (!Number.isInteger(startDeg) || startDeg<0 || startDeg>CYCLE_DEG) throw new RangeError(BAD_ANGLE)
+  const {portRadiusM,stemRadiusM,liftM,discharge}=spec.valve ?? standardValve
+  if (!(Number.isFinite(portRadiusM+stemRadiusM+liftM+discharge) && portRadiusM>stemRadiusM &&
+      stemRadiusM>=0 && liftM>0 && discharge>0 && discharge<=1)) throw new RangeError(BAD_PORT)
+
+  const {camDurationDeg=standardCamDeg}=spec
+  if (!Number.isInteger(camDurationDeg) || camDurationDeg<standardCamDeg || camDurationDeg>longestCamDeg)
+    throw new RangeError(BAD_CAM)
+}
+
+export function exhaustArea(spec:EngineSpec,phase:number,holding:boolean,signedStepDeg=holding ? 0 : STEP_DEG) {
+  const open=CYCLE_DEG-(spec.camDurationDeg ?? standardCamDeg)
+  const angle=cyclePhase(phase-signedStepDeg/2)
+  return angle>open ? valveAt(spec,angle-open).area : 0
+}
+
+// Symmetric compression and expansion around this constant-volume step
+// keep the energy accounting identical for one cylinder and a bank.
+export function chargeStep(spec:EngineSpec,firing:ReturnType<typeof ignition>,mass:number,freshKg:number,
+                           compressed:number,mid:number,phase:number,dt:number,holding:boolean,
+                           outlet?:InstanceType<typeof native.Exhaust>,
+                           coupled?:{mass:number;energy:number;jetJ:number},
+                           signedStepDeg=holding ? 0 : STEP_DEG) {
+  const camDurationDeg=spec.camDurationDeg ?? standardCamDeg
+  const exhaustOpen=CYCLE_DEG-camDurationDeg
+  const middle=cyclePhase(phase-signedStepDeg/2)
+  const exhausting=middle>exhaustOpen
+  const angle=middle-(exhausting ? exhaustOpen : 0)
+  // The elapsed time is positive in both directions. A reversed crank still
+  // pumps through the ports, but cannot undo a burn or fire a charge again.
+  const forward=signedStepDeg>0, previous=phase-signedStepDeg
+  if (forward && phase>0 && previous<=0) {
+    freshKg=0
+    firing={...firing,armed:true,sparked:false,burnDeg:0}
+  }
+  if (signedStepDeg<0 && firing.armed && (exhausting || (middle<camDurationDeg && firing.sparked)))
+    firing={...firing,armed:false}
+  if (forward && phase>=camDurationDeg && previous<camDurationDeg && firing.armed)
+    firing=ignition(spec,camDurationDeg)
+  const spark=forward && firing.sparkEnabled && firing.armed && !firing.sparked &&
+    phase>=firing.ignitionDeg && previous<firing.ignitionDeg
+  if (spark) firing={...firing,sparked:true}
+  // Let waves leave the domain even when the valve is shut.
+  const exhaust=outlet?.step(dt,mass,compressed,mid,exhaustArea(spec,phase,holding,signedStepDeg))
+  let halfway=compressed, heat=0, enthalpy=0, exhaustKg=0, exhaustJetJ=0, intakeKg=0
+  if (middle>=camDurationDeg && middle<=exhaustOpen) {
+    const sinceSpark=phase-firing.ignitionDeg
+    const chargeHeat=Math.min(firing.heatJ,HEAT_PER_KG_AIR*freshKg)
+    if (forward && firing.armed && firing.sparked && sinceSpark>firing.burnDeg && firing.burnDeg<BURN_DURATION_DEG) {
+      heat=released(chargeHeat,sinceSpark)-released(chargeHeat,firing.burnDeg)
+      firing={...firing,burnDeg:Math.min(BURN_DURATION_DEG,sinceSpark)}
+    }
+    halfway+=heat
+  } else {
+    const transfer=coupled ?? exhaust
+    const port=exhausting && transfer ? transfer :
+      portExchange(mass,compressed,mid,valveAt(spec,angle,exhausting ? 1 : spec.throttle).area,dt)
+    if (exhausting) {
+      exhaustKg=mass-port.mass
+      exhaustJetJ=port.jetJ
+    } else {
+      // Backflow during late closing removes a well-mixed fraction.
+      intakeKg=port.mass-mass
+      freshKg=intakeKg>=0 ? freshKg+intakeKg : freshKg*port.mass/mass
+    }
+    mass=port.mass
+    halfway=port.energy
+    enthalpy=halfway-compressed
+  }
+  return {mass,freshKg,halfway,heat,enthalpy,intakeKg,exhaustKg,exhaustJetJ,exhaust,firing,spark}
 }
 
 function speed(inertia:number, energy:number) {
@@ -171,12 +272,12 @@ function initialState(spec:EngineSpec,camDurationDeg:number) {
     mass:AMBIENT*geometry.volume/(GAS_R*INLET_K), internal:AMBIENT*geometry.volume/(GAMMA-1),
     firing:ignition(spec,camDurationDeg), freshKg:0, ms:0, heat:0, enthalpy:0, gasWork:0, shaftWork:0,
     loadWork:0, resizeGasJ:0, resizeKineticJ:0, gripWorkJ:0, detentLossJ:0,
-    grabbed:false, sliding:false, slipDeg:0, handStarted:false,
+    grabbed:false, sliding:false, slipDeg:0, handStarted:false, manual:false,
   }
 }
 
 type EngineState=ReturnType<typeof initialState> & { readonly exhaust?:Float64Array }
-type Grip={readonly targetDeg:number|null}
+type Grip={readonly targetDeg:number|null;readonly driveRpm?:number}
 interface EngineHistory {
   readonly resume?:EngineState
   capture?:()=>EngineState
@@ -214,18 +315,9 @@ export function engineSteps(spec:EngineSpec,startDeg=0,cycles=Infinity,grip?:Gri
 }
 
 function* integrate(spec:EngineSpec,startDeg:number,cycles:number,grip:Grip|undefined,history:EngineHistory) {
-  const {boreM,strokeM,rodM,clearanceM,inertiaKgM2,pistonKg,rodKg,initialRpm} = spec
-  if (![boreM,strokeM,rodM,clearanceM,inertiaKgM2,pistonKg,rodKg,initialRpm].every(v=>Number.isFinite(v)&&v>0)
-      || rodM<=strokeM/2) throw new RangeError(BAD_SETUP)
-  if (!Number.isInteger(startDeg) || startDeg<0 || startDeg>CYCLE_DEG) throw new RangeError(BAD_ANGLE)
-  const {portRadiusM,stemRadiusM,liftM,discharge}=spec.valve ?? standardValve
-  if (!(Number.isFinite(portRadiusM+stemRadiusM+liftM+discharge) && portRadiusM>stemRadiusM &&
-      stemRadiusM>=0 && liftM>0 && discharge>0 && discharge<=1)) throw new RangeError(BAD_PORT)
-
-  const {camDurationDeg=standardCamDeg}=spec
-  if (!Number.isInteger(camDurationDeg) || camDurationDeg<standardCamDeg || camDurationDeg>longestCamDeg)
-    throw new RangeError(BAD_CAM)
-  const exhaustOpen=CYCLE_DEG-camDurationDeg
+  const {camDurationDeg=standardCamDeg,valve=standardValve}=spec
+  const {portRadiusM,stemRadiusM}=valve
+  validateEngine(spec,startDeg)
   const outlet=spec.exhaustHeadM===undefined ? undefined : new native.Exhaust(portRadiusM,stemRadiusM,spec.exhaustHeadM)
   // A quadratic dynamometer load. For a fixed angular interval and
   // inertia, dE/dθ = -kω² = -2kE/I has an exact exponential decay.
@@ -233,30 +325,30 @@ function* integrate(spec:EngineSpec,startDeg:number,cycles:number,grip:Grip|unde
   const endDeg=startDeg+cycles*CYCLE_DEG
   const saved=history.resume
   let {deg,geometry,bore,omega,kinetic,mass,internal,firing,freshKg,ms,heat,enthalpy,gasWork,shaftWork,
-    loadWork,resizeGasJ,resizeKineticJ,gripWorkJ,detentLossJ,grabbed,sliding,slipDeg,handStarted}
+    loadWork,resizeGasJ,resizeKineticJ,gripWorkJ,detentLossJ,grabbed,sliding,slipDeg,handStarted,manual}
     =saved ?? initialState(spec,camDurationDeg)
   if (saved) {
     if (!!saved.exhaust!==!!outlet) throw new RangeError(BAD_SETUP)
     if (saved.exhaust) outlet!.restore(saved.exhaust)
-    // The saved frame has already been integrated, including any burn or
-    // valve exchange. Start with the following interval, even during a hold.
-    deg+=STEP_DEG
   }
+  // Returning through the start angle must not repeat the warm-up, zero
+  // the clock or drop samples while the crank is being driven backwards.
+  let initial=!saved, started=!!saved
   // The viewer asks once per delivered frame, not once per crank degree.
   // Geometry and firing are replaced as a whole at each reconfiguration.
   history.capture=()=>({
     deg,geometry,bore,omega,kinetic,mass,internal,firing,freshKg,ms,heat,enthalpy,gasWork,shaftWork,
-    loadWork,resizeGasJ,resizeKineticJ,gripWorkJ,detentLossJ,grabbed,sliding,slipDeg,handStarted,
+    loadWork,resizeGasJ,resizeKineticJ,gripWorkJ,detentLossJ,grabbed,sliding,slipDeg,handStarted,manual,
     exhaust:outlet?.checkpoint(),
   })
-  for (; deg<=endDeg; deg+=STEP_DEG) {
+  while (!started || deg<endDeg) {
     // Resize at fixed angle and speed. Keep the trapped charge and entropy,
     // and account for work on the charge and replacing the moving piston
     // separately from shaft work. The exhaust grid and burn stay intact.
     if (spec.boreM!==bore) {
       if (!(spec.boreM>0 && spec.pistonKg>0 && Number.isFinite(spec.boreM+spec.pistonKg)))
         throw new RangeError(BAD_SETUP)
-      const resized=linkage(spec,deg-STEP_DEG)
+      const resized=linkage(spec,deg)
       const gas=internal*(geometry.volume/resized.volume)**(GAMMA-1)
       const rotating=resized.inertia*omega*omega/2
       resizeGasJ+=gas-internal
@@ -269,88 +361,81 @@ function* integrate(spec:EngineSpec,startDeg:number,cycles:number,grip:Grip|unde
     const loadNm=spec.loadNm ?? 0
     if (!Number.isFinite(loadNm) || loadNm<0) throw new RangeError(BAD_SETUP)
     const drag=loadNm/referenceSpeed2
-    // A grab applies torque to the flywheel. The forward-only crank can
-    // come to rest. While held, continue gas exchange at a fixed angle.
-    const target=deg>startDeg ? grip?.targetDeg ?? null : null
-    if (target!==null && !grabbed) {
-      sliding=omega*GRIP_DAMPING>GRIP_LIMIT_NM
+    // A measured drag prescribes the shaft motion. Angle-only programs
+    // still apply their torque-limited grip and let the flywheel slip.
+    const target=started ? grip?.targetDeg ?? null : null
+    const drive=target!==null && grip?.driveRpm!==undefined ? crankDrive(target,grip.driveRpm,deg) : undefined
+    if (target!==null && (!grabbed || manual!==!!drive)) {
+      manual=!!drive
+      if (!manual && omega<0) {
+        // An angle-only grip arrests a reverse coast before engaging.
+        detentLossJ+=kinetic
+        omega=kinetic=0
+      }
+      sliding=!drive && omega*GRIP_DAMPING>GRIP_LIMIT_NM
       slipDeg=0
       handStarted=true
     }
     grabbed=target!==null
     // At rest, use the work required to traverse the next degree rather
     // than a point torque, which can underestimate compression near TDC.
+    const sign=omega<0 ? -1 : 1
+    const stepRad=manual ? Math.min(STEP_RAD,Math.abs(omega)*DRIVE_INTERVAL_S) : STEP_RAD
     let gasNm=0
-    if (omega===0 || (handStarted && !grabbed && kinetic<GRIP_LIMIT_NM*STEP_RAD)) {
-      const v=linkage(spec,deg).volume
-      gasNm=(internal*(1-(geometry.volume/v)**(GAMMA-1))-AMBIENT*(v-geometry.volume))/STEP_RAD
+    if (!drive && (omega===0 || (handStarted && !grabbed && kinetic<GRIP_LIMIT_NM*STEP_RAD))) {
+      const workTo=(rad:number)=>{
+        const v=linkage(spec,deg+sign*rad/RAD).volume
+        return internal*(1-(geometry.volume/v)**(GAMMA-1))-AMBIENT*(v-geometry.volume)
+      }
+      gasNm=workTo(STEP_RAD)/STEP_RAD
       // After hand cranking, leave the shaft available for another pull.
       // If the remaining energy cannot carry it through a full degree,
-      // the forward-only stop dissipates that sub-degree remainder.
-      if (omega>0 && kinetic+gasNm*STEP_RAD<=0) {
+      // the stop dissipates that sub-degree remainder in either direction.
+      if (omega!==0 && (kinetic+gasNm*STEP_RAD<=0 || (stepRad<STEP_RAD && kinetic+workTo(stepRad)<=0))) {
         detentLossJ+=kinetic
         omega=kinetic=0
       }
     }
-    let gripNm=target===null ? 0 : gripTorque(target+slipDeg,deg-STEP_DEG,omega,gasNm)
+    let gripNm=target===null || drive ? 0 : gripTorque(target+slipDeg,deg,omega,gasNm)
     const startingTorque=gasNm+gripNm
-    const holding=omega===0 && startingTorque<=BREAKAWAY_NM
-    if (holding) deg-=STEP_DEG
-    const phase = deg % CYCLE_DEG
-    // Latch one ignition schedule per trapped charge. A live edit during
-    // combustion can neither cut off a burn nor fire the same charge twice.
-    if (!holding && phase===camDurationDeg) firing=ignition(spec,camDurationDeg)
-    const {ignitionDeg,sparkEnabled,heatJ,firstSample}=firing
+    const holding=drive ? drive.omega===0 : omega===0 && (manual || startingTorque<=BREAKAWAY_NM)
+    const stepDeg=initial || holding ? 0 : drive ? drive.deg-deg : sign*stepRad/RAD
+    deg+=stepDeg
+    const phase=cyclePhase(deg)
+    let spark=false
     let exhaustKg=0,intakeKg=0,exhaustJetJ=0
     let intervalMs=0, outletPa=AMBIENT, probePa:Float64Array|undefined
-    if (deg>0) {
+    if (!initial) {
       const next = holding ? geometry : linkage(spec,deg)
       const dV = next.volume-geometry.volume
-      const halfStep=holding ? 0 : STEP_DEG/2
-      const mid = holding ? geometry.volume : linkage(spec,deg-halfStep).volume
+      const mid = holding ? geometry.volume : linkage(spec,deg-stepDeg/2).volume
       const compressed = internal*(geometry.volume/mid)**(GAMMA-1)
       let dt:number
-      if (holding) dt=HOLD_INTERVAL_S
-      else if (omega===0) dt=Math.sqrt(2*STEP_RAD*geometry.inertia/startingTorque)
+      if (drive) dt=drive.dt
+      else if (holding) dt=manual ? DRIVE_INTERVAL_S : HOLD_INTERVAL_S
+      else if (omega===0) dt=Math.sqrt(2*stepRad*geometry.inertia/startingTorque)
       else if (grabbed) {
         // Predict the transit time with adiabatic gas work. At the last
         // braking degree the mean speed can be half the entering speed.
-        const drive=internal-compressed*(mid/next.volume)**(GAMMA-1)-AMBIENT*dV
-        const energy=Math.max(0,kinetic+drive+gripNm*STEP_RAD)
+        const gas=internal-compressed*(mid/next.volume)**(GAMMA-1)-AMBIENT*dV
+        const energy=Math.max(0,kinetic+gas+gripNm*STEP_RAD)
         dt=2*STEP_RAD/(omega+Math.sqrt(2*energy/next.inertia))
-      } else dt=STEP_RAD/omega
-      const exhausting=phase>exhaustOpen || phase===0
-      const angle=(phase || CYCLE_DEG)-halfStep-(exhausting ? exhaustOpen : 0)
-      // Let waves leave the domain even when the valve is shut.
-      const exhaust=outlet?.step(dt,mass,compressed,mid,exhausting ? valveAt(spec,angle).area : 0)
+      } else dt=stepRad/Math.abs(omega)
+      const exchange=chargeStep(spec,firing,mass,freshKg,compressed,mid,phase,dt,holding,outlet,undefined,stepDeg)
+      const {halfway,exhaust}=exchange
+      firing=exchange.firing
+      spark=exchange.spark
       if (exhaust) {
         outletPa=exhaust.outletPa
         probePa=exhaust.probePa
       }
-      let halfway=compressed
-      if (phase>camDurationDeg && phase<=exhaustOpen) {
-        const sinceSpark = phase-ignitionDeg
-        const chargeHeat=Math.min(heatJ,HEAT_PER_KG_AIR*freshKg)
-        const dQ = sparkEnabled && !holding ? released(chargeHeat,sinceSpark)-released(chargeHeat,sinceSpark-STEP_DEG) : 0
-        halfway+=dQ
-        heat+=dQ
-      } else {
-        const port=exhausting && exhaust ? exhaust :
-          portExchange(mass,compressed,mid,valveAt(spec,angle,exhausting ? 1 : spec.throttle).area,dt)
-        if (exhausting) {
-          exhaustKg=mass-port.mass
-          exhaustJetJ=port.jetJ
-        } else {
-          // Track this intake's fresh charge separately from residual gas.
-          // Backflow during late closing removes a well-mixed fraction.
-          if (!holding && phase===STEP_DEG) freshKg=0
-          intakeKg=port.mass-mass
-          freshKg=intakeKg>=0 ? freshKg+intakeKg : freshKg*port.mass/mass
-        }
-        mass=port.mass
-        halfway=port.energy
-        enthalpy+=halfway-compressed
-      }
+      mass=exchange.mass
+      freshKg=exchange.freshKg
+      heat+=exchange.heat
+      enthalpy+=exchange.enthalpy
+      intakeKg=exchange.intakeKg
+      exhaustKg=exchange.exhaustKg
+      exhaustJetJ=exchange.exhaustJetJ
       const end=halfway*(mid/next.volume)**(GAMMA-1)
       const work=(internal-compressed)+(halfway-end)
       internal=end
@@ -358,44 +443,68 @@ function* integrate(spec:EngineSpec,startDeg:number,cycles:number,grip:Grip|unde
       const transfer=work-AMBIENT*dV
       shaftWork+=transfer
       let available=kinetic+transfer
-      if (target!==null && !holding) {
-        // Limit braking work in the last degree to the available energy.
-        const stop=available+gripNm*STEP_RAD<BREAKAWAY_NM*STEP_RAD && available<=GRIP_LIMIT_NM*STEP_RAD
-        const manualWork=stop ? -available : gripNm*STEP_RAD
-        if (manualWork>GRIP_LIMIT_NM*STEP_RAD) return
-        gripNm=manualWork/STEP_RAD
-        gripWorkJ+=manualWork
-        available+=manualWork
-      } else if (!holding && available<=0 && deg>startDeg) return
-      const absorbed=-available*Math.expm1(-4*drag*STEP_RAD/(geometry.inertia+next.inertia))
-      loadWork+=absorbed
-      kinetic=available-absorbed
-      const nextOmega=kinetic===0 ? 0 : speed(next.inertia,kinetic)
-      // A spinning wheel slips through the handle until it stops. Pick up
-      // at the new contact angle so the first small drag can move it.
-      if (target!==null && sliding && nextOmega===0) {
-        slipDeg=deg-target
-        sliding=false
+      if (drive) {
+        // Account separately for the impulse that arrests the flywheel
+        // at a stationary grab. While moving, solve the work the hand
+        // supplies against the compressed gas and quadratic brake.
+        const moving=stepDeg*RAD
+        const absorbed=drag*drive.omega**2*Math.abs(moving)
+        const desired=next.inertia*drive.omega**2/2
+        if (holding) {
+          detentLossJ+=kinetic
+          gripNm=-((GAMMA-1)*internal/next.volume-AMBIENT)*next.sweptSlope
+        } else {
+          const manualWork=desired-available+absorbed
+          gripNm=manualWork/moving
+          gripWorkJ+=manualWork
+        }
+        loadWork+=absorbed
+        kinetic=desired
+        omega=drive.omega
+        intervalMs=MS_PER_S*dt
+      } else {
+        if (target!==null && !holding) {
+          // Limit braking work in the last degree to the available energy.
+          const stop=available+gripNm*STEP_RAD<BREAKAWAY_NM*STEP_RAD && available<=GRIP_LIMIT_NM*STEP_RAD
+          const manualWork=stop ? -available : gripNm*STEP_RAD
+          if (manualWork>GRIP_LIMIT_NM*STEP_RAD) return
+          gripNm=manualWork/STEP_RAD
+          gripWorkJ+=manualWork
+          available+=manualWork
+        } else if (!holding && available<=0 && started) return
+        const absorbed=-available*Math.expm1(-4*drag*stepRad/(geometry.inertia+next.inertia))
+        loadWork+=absorbed
+        kinetic=available-absorbed
+        const nextOmega=kinetic===0 ? 0 : sign*speed(next.inertia,kinetic)
+        // A spinning wheel slips through the handle until it stops. Pick up
+        // at the new contact angle so the first small drag can move it.
+        if (target!==null && sliding && nextOmega===0) {
+          slipDeg=deg-target
+          sliding=false
+        }
+        intervalMs=grabbed || omega===0 || manual ? MS_PER_S*dt
+          : MS_PER_S*stepRad*(1/omega+1/nextOmega)/2
+        omega=nextOmega
       }
-      intervalMs=grabbed || omega===0 ? MS_PER_S*dt
-        : MS_PER_S*STEP_RAD*(1/omega+1/nextOmega)/2
       ms+=intervalMs
-      omega=nextOmega
       geometry=next
     }
     // Integrate up to the scrubbed state first. Do not restart the engine
     // at the configured RPM partway through a stroke.
-    if (deg<startDeg) continue
-    if (deg===startDeg) ms=heat=enthalpy=gasWork=shaftWork=loadWork=0
+    initial=false
+    if (!started && deg<startDeg) continue
+    const first=!started
+    if (first) ms=heat=enthalpy=gasWork=shaftWork=loadWork=0
+    started=true
     const pressure=(GAMMA-1)*internal/geometry.volume
     yield {
       ms, angleDeg:deg, stroke:stroke(phase), rpm:omega/RAD_PER_RPM,
-      ...(outlet && {outletPa,intervalMs:deg===startDeg ? 0 : intervalMs,probePa:deg===startDeg ? undefined : probePa}),
-      spark:Number(!holding && sparkEnabled && deg<endDeg && phase===firstSample), exhaustKg:deg===startDeg ? 0 : exhaustKg,
-      intakeKg:deg===startDeg ? 0 : intakeKg,
-      exhaustJetJ:deg===startDeg ? 0 : exhaustJetJ,
+      ...(outlet && {outletPa,intervalMs:first ? 0 : intervalMs,probePa:first ? undefined : probePa}),
+      spark:Number(spark && deg<endDeg), exhaustKg:first ? 0 : exhaustKg,
+      intakeKg:first ? 0 : intakeKg,
+      exhaustJetJ:first ? 0 : exhaustJetJ,
       pressureBar:pressure/PA_PER_BAR, temperatureK:pressure*geometry.volume/(mass*GAS_R),
-      loadWorkJ:loadWork, loadTorqueNm:drag*omega*omega, grabbed, gripNm, gripWorkJ, detentLossJ, resizeGasJ, resizeKineticJ,
+      loadWorkJ:loadWork, loadTorqueNm:drag*omega*Math.abs(omega), grabbed, gripNm, gripWorkJ, detentLossJ, resizeGasJ, resizeKineticJ,
       torqueNm:(pressure-AMBIENT)*geometry.sweptSlope, mm:geometry.descent*MM_PER_M,
       velocity:geometry.slope*omega, massKg:mass, volumeM3:geometry.volume, internalJ:internal,
       kineticJ:kinetic, heatJ:heat, enthalpyJ:enthalpy, gasWorkJ:gasWork, shaftWorkJ:shaftWork,

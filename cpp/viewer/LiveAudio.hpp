@@ -16,6 +16,14 @@ constexpr size_t prefillMs=50, capacityMs=200;
 constexpr size_t prefill=sampleRate*prefillMs/msPerSecond;
 constexpr size_t capacity=sampleRate*capacityMs/msPerSecond;
 constexpr double framesPerMs=double(sampleRate)/msPerSecond;
+constexpr double frameTolerance=1.e-8;
+
+// Some live steps advance less than one physical sample. Batch them
+// without forcing a short transient to wait for a full streaming prefill.
+inline constexpr double minPacketMs=1, maxWaitMs=250;
+inline size_t physicalBatch(double scale) {
+    return size_t(std::clamp(scale*maxWaitMs,minPacketMs,double(prefillMs))*framesPerMs);
+}
 
 // Intervals are in simulation time. A timed live request can produce PCM
 // without advancing a single solver step, and speed can change between blocks.
@@ -66,6 +74,28 @@ class History {
     }
 public:
     bool empty() const { return !count; }
+    std::span<const float> lastBlock() const {
+        if (blocks.empty()) return {};
+        return blocks.back().samples;
+    }
+    // Read just enough contiguous input for the current FIR convolution.
+    // A jump in worker time breaks the acoustic history. Restores already
+    // truncate this tape, so an abandoned future cannot bleed into a run.
+    std::vector<float> lastWithPrefix(size_t prefix) const {
+        if (blocks.empty()) return {};
+        const size_t last=blocks.back().samples.size();
+        std::vector<float> window(std::min(count,last+prefix));
+        auto cursor=window.size();
+        double end=blocks.back().end;
+        for (auto it=blocks.rbegin();it!=blocks.rend() && cursor;++it) {
+            if (std::abs(end-it->end)>frameTolerance/framesPerMs) break;
+            const auto n=std::min(cursor,it->samples.size());
+            cursor-=n;
+            std::copy_n(it->samples.end()-n,n,window.begin()+cursor);
+            end=it->start;
+        }
+        return window;
+    }
     void discardBefore(double ms) {
         while (!blocks.empty() && blocks.front().end<=ms) popFront();
     }
@@ -78,6 +108,10 @@ public:
         }
     }
     bool append(double start,double end,std::span<const float> pcm) {
+        // Adjacent blocks may express the same endpoint as elapsed time
+        // or accumulated frames. Roundoff must not truncate a whole block.
+        if (!blocks.empty() && std::abs(start-blocks.back().end)<frameTolerance/framesPerMs)
+            start=blocks.back().end;
         if (!(start>=0 && end>start && std::isfinite(end)) || pcm.size()>maxSamples) return false;
         for (auto v:pcm) if (!std::isfinite(v) || std::abs(v)>1) return false;
         truncate(start);
@@ -136,9 +170,16 @@ public:
 class Queue {
     static_assert(std::atomic<size_t>::is_always_lock_free);
     std::array<float,capacity> samples{};
-    std::atomic<size_t> written{}, read{};
+    std::atomic<size_t> written{}, read{}, flushThrough{};
+    const size_t threshold;
+    size_t pendingFrames=0; // Producer only
     bool ready=false;
 public:
+    explicit Queue(size_t startFrames=prefill):threshold(std::clamp<size_t>(startFrames,1,capacity)) {}
+    // Producer-side snapshot. The device may consume more after this read.
+    size_t buffered() const noexcept {
+        return written.load(std::memory_order_relaxed)-read.load(std::memory_order_acquire);
+    }
     bool push(std::span<const float> block) {
         if (block.empty()) return true;
         const auto end=written.load(std::memory_order_relaxed);
@@ -152,13 +193,27 @@ public:
         return true;
     }
 
+    // A complete physical-time burst can be much shorter than the normal
+    // streaming prefill. A watermark avoids latching the next batch open.
+    void flush() noexcept {
+        flushThrough.store(written.load(std::memory_order_relaxed),std::memory_order_release);
+        pendingFrames=0;
+    }
+    // The solver can advance less than the requested interval. Use the
+    // delivered rate to release short 1× batches before a full prefill.
+    bool pushPhysical(std::span<const float> block,double scale) {
+        if (!push(block)) return false;
+        pendingFrames+=block.size();
+        if (pendingFrames>=physicalBatch(scale)) flush();
+        return true;
+    }
     // A late solver frame must never block the output device or repeat the
     // last pulse. Drain any available samples and re-prime after an underrun.
     size_t pull(float *output,size_t count) noexcept {
         if (!count) return 0;
         const auto begin=read.load(std::memory_order_relaxed);
         const auto buffered=written.load(std::memory_order_acquire)-begin;
-        if (buffered>=prefill) ready=true;
+        if (buffered>=threshold || begin<flushThrough.load(std::memory_order_acquire)) ready=true;
         const auto n=ready ? std::min(buffered,count) : 0;
         const auto offset=begin%capacity, first=std::min(capacity-offset,n);
         std::copy_n(samples.data()+offset,first,output);

@@ -4,7 +4,7 @@ import { createInterface } from "node:readline"
 import { fileURLToPath, pathToFileURL } from "node:url"
 import { isDeepStrictEqual as equal } from "node:util"
 import { importPreview } from "./src/SourcePreview.ts"
-import { LiveHistory } from "./src/LiveHistory.ts"
+import { LiveHistory, type PhysicalAudio } from "./src/LiveHistory.ts"
 import { validatedHousing } from "./src/Housing.ts"
 import type { MotionFrames } from "./src/Simulation.ts"
 import { coilMesh, direction } from "./src/CoilMesh.ts"
@@ -12,10 +12,13 @@ import { registry, type Plugin } from "./src/Plugins.ts"
 import { builtins } from "./plugins/index.ts"
 import type { Body, Controls, JointMap, Mechanism, RigidPose, MeshPart, MotionSample, Node3D, Parts, SampledTrace, Trace } from "./src/index.ts"
 
-import { StudyKind, maximumSpeed, runMode, runModes, type FieldMesh, type Study, type StudySample,
+import { StudyKind, maximumSpeed, runMode, runModes, validatedModalSpectrum, validatedPlaybackUI,
+  type PlaybackUI, type FieldMesh, type Study, type StudySample,
   type StudyReadout, type LiveStudy } from "./src/StudyPlayback.ts"
 export type { Study } from "./src/StudyPlayback.ts"
 const BAD_FIELD="Stress values must match the mesh vertices"
+const BAD_VOLUME="Expected positive XYZ cell counts, ordered bounds, a positive pressure scale and a pressure/fraction pair per cell"
+const VOLUME_CHANNELS=2
 const BAD_LIVE="Advance an active live study by a finite, nonnegative duration"
 const BAD_CRANK="Drag a live crank with a finite target angle"
 const BAD_RESUME="Choose a live checkpoint and change only inputs supported during the run."
@@ -24,12 +27,16 @@ const BAD_MODE="Select Live or Baked for the slide"
 const RUN_MODE="runMode"
 const MAX_DISPLAY_MS=1000/30
 const MAX_DISPLAY_FRAMES=7200
+const PHYSICAL_RATE=1
 const MISSING_MODEL = "Export a default function returning createEngine(...)"
 const MISSING_SLIDE = "Cannot locate the slide in the resolved assembly"
 const BAD_PARAMETERS = "Expected an object of dimensions in millimetres"
 const BAD_SAMPLE = "Select a sample in the current motion study"
 const BAD_POSE = "Expected a finite rigid transform for each body"
 const BAD_RECORDING = "Expected a motion recording with increasing finite times and a positive playback speed"
+const BAD_PROBE = "Expected three finite world coordinates in metres for audioProbeM"
+const BAD_SOURCES="Expected a position and a matching signal for each exhaust microphone"
+const BAD_CHAMBER = "Expected a primary gas trace and finite chambers with unit axes and positive dimensions"
 const BAD_PART = "A recording may only replace a matching top-level solid"
 const BAD_MOTION = "A live mechanism cannot also be a recorded motion study"
 const QUATERNION = 4, UNIT_TOLERANCE = 1e-5
@@ -42,17 +49,24 @@ const TO_G = 1_000
 const TO_MS = 1_000
 const GAS_COMPONENTS=4
 const MODEL_ARGUMENT = 2
+// Desktop sessions negotiate a length-prefixed response so a float field
+// can contain any byte, including newlines. Other clients retain JSON lines.
+const BINARY_FLAG="--binary-volumes"
+const binaryDesktop=import.meta.main && process.argv[MODEL_ARGUMENT+1]===BINARY_FLAG
+const payload=Symbol("live volume")
+const wordBytes=Uint32Array.BYTES_PER_ELEMENT, headerBytes=2*wordBytes
 const XYZ = 3
-const DEFAULT_MODEL = new URL("./examples/enclosure.ts", import.meta.url)
+const DEFAULT_MODEL = new URL("./examples/02-enclosure.ts", import.meta.url)
 
 type Dimensions = Readonly<Record<string, number>>
 interface ModelEngine {
   readonly studyKind?:StudyKind
+  readonly playbackUI?:PlaybackUI
   readonly readouts?:readonly StudyReadout[]
   readonly liveControls?:readonly string[]
   readonly liveGeometryControls?:readonly string[]
   readonly crankHandle?:{readonly bodies:readonly string[], readonly axis:readonly number[], readonly center:readonly number[]}
-  grabCrank?(targetDeg:number|null):void
+  grabCrank?(targetDeg:number|null,driveRpm?:number):void
   specification?():unknown
   readonly bakeControls?:readonly string[]
   readonly pinnedControls?:readonly string[]
@@ -72,6 +86,7 @@ interface ModelEngine {
 type Request = {
   resumeFrom?:number
   crankDeg?:number|null
+  crankRpm?:number
   advanceMs?:number; audioRate?:number; autoStudy?: boolean; values?: Dimensions; solved?: boolean; reset?: boolean; timeline?: boolean
   tool?: string; part?: number; sample?: number
   pose?: readonly RigidPose[]
@@ -151,25 +166,55 @@ function displayStudy(study: Study): Study {
     (s.inputs && !equal(s.inputs,samples[i-1]?.inputs)))}
 }
 
-function packStudy(study: Study, parts: MeshPart[], geometry: boolean, model:ModelEngine) {
+// Validate user-supplied engines too. Keep the footer and panels distinct on
+// the wire, but check their numeric fields together for every solver frame.
+function playbackFor(model:ModelEngine) {
+  const ui=validatedPlaybackUI(model.controls,model.playbackUI===undefined ? {} : model.playbackUI)
+  const metrics=[...(model.readouts ?? []),...(ui.panels ?? []).flatMap(panel=>panel.readouts ?? [])]
+  return {ui,metrics}
+}
+
+function packStudy(study:Study,parts:MeshPart[],geometry:boolean,model:ModelEngine,metrics:readonly StudyReadout[]) {
   const {studyKind:kind=StudyKind.Dynamic,readouts}=model
-  const { bodies, playbackScale = 1 } = study
+  const { bodies, playbackScale = 1, volume, dimensionless, outputIntervalMs } = study
+  if (volume!==undefined) {
+    const {shape,lowerMM,upperMM,pressureMax}=volume
+    if (![shape,lowerMM,upperMM].every(v=>Array.isArray(v) && v.length===XYZ && [...v].every(Number.isFinite)) ||
+        !shape.every(n=>Number.isSafeInteger(n) && n>0) || !lowerMM.every((x,i)=>x<upperMM[i]) ||
+        !Number.isFinite(pressureMax) || pressureMax<=0) throw new RangeError(BAD_VOLUME)
+  }
   if (!study.samples.length || !Number.isFinite(playbackScale) || playbackScale<=0) throw new Error(BAD_RECORDING)
   if (bodies && (new Set(bodies).size!==bodies.length ||
       parts.some(part => !bodies.includes(part.path[0])))) throw new Error(BAD_POSE)
   const samples = study.samples.map((frame,i) => {
     if (i===0 ? frame.ms!==0 : frame.ms<=study.samples[i-1].ms) throw new Error(BAD_RECORDING)
-    return packFrame(frame,bodies,parts,geometry,readouts)
+    return packFrame(frame,bodies,parts,geometry,metrics,volume)
   })
-  const {live,stalled,pressureScale,speedScale,audioWav,audioHz,audioScale,audioLabel}=study
+  const {live,stalled,pressureScale,speedScale,audioWav,audioPhysicalWav,audioHz,audioPhysicalHz,audioScale,audioLabel}=study
+  const {audioTransient,audioTailWav,audioProbeM,audioSourcesM,audioSourcesWav}=study
+  if (audioSourcesM && (!audioSourcesM.length || !audioSourcesM.every(p=>p.length===XYZ && p.every(Number.isFinite))
+      || (!live && audioSourcesWav?.length!==audioSourcesM.length))) throw new RangeError(BAD_SOURCES)
+  if (audioProbeM!==undefined && (!Array.isArray(audioProbeM) || audioProbeM.length!==XYZ ||
+      ![...audioProbeM].every(Number.isFinite))) throw new RangeError(BAD_PROBE)
   if (audioScale!==undefined && !(Number.isFinite(audioScale) && audioScale>0)) throw new Error(BAD_RECORDING)
   return {kind,samples,bodies,playbackScale,live:!!live,stalled,pressureScale,speedScale,names:study.slide?.names ?? [],
+    ...(live && outputIntervalMs!==undefined && {outputIntervalMs}),
+    ...(live && study.initialBatchMs!==undefined && {initialBatchMs:study.initialBatchMs}),
+    ...(volume && {volume}),...(dimensionless===true && {dimensionless}),
     ...(readouts?.length && {readouts}),
     ...(study.housing!==undefined && {housing:validatedHousing(study.housing)}),
+    ...(study.modalSpectrum!==undefined && {modalSpectrum:validatedModalSpectrum(study.modalSpectrum)}),
     ...(study.slide && {axis:study.slide.axis}),
     ...(live && audioHz && {audioHz}),
+    ...(live && audioPhysicalHz && {audioPhysicalHz}),
     ...(audioLabel && {audioLabel}),
-    ...(geometry && audioWav && {audioWav,audioScale})}
+    ...(audioProbeM && {audioProbeM}),
+    ...(audioSourcesM && {audioSourcesM}),
+    ...(geometry && audioSourcesWav && {audioSourcesWav}),
+    ...(audioTransient===true && {audioTransient}),
+    ...(geometry && audioWav && {audioWav,audioScale}),
+    ...(geometry && !live && audioTailWav && {audioTailWav}),
+    ...(geometry && audioPhysicalWav && {audioPhysicalWav})}
 }
 
 function validateMetrics(sample:StudySample,readouts:readonly StudyReadout[]=[]) {
@@ -186,25 +231,52 @@ function validateMetrics(sample:StudySample,readouts:readonly StudyReadout[]=[])
   if (!measured) throw new Error(BAD_RECORDING)
 }
 
-function packFrame({probePa,replacement,physical,...sample}:StudySample,bodies:Study["bodies"],parts:MeshPart[],
-                   geometry:boolean,readouts?:readonly StudyReadout[]) {
+function packFrame({probePa,tailPa,tailM3s,replacement,physical,volumeData,...sample}:StudySample,bodies:Study["bodies"],parts:MeshPart[],
+                   geometry:boolean,readouts?:readonly StudyReadout[],volume?:Study["volume"],binary=false) {
   validateMetrics(sample,readouts)
+  if (volume || volumeData!==undefined) {
+    if (!volume || !(volumeData instanceof Float32Array) ||
+        volumeData.length!==volume.shape.reduce((n,extent)=>n*extent,VOLUME_CHANNELS)) throw new RangeError(BAD_VOLUME)
+    for (let i=0;i<volumeData.length;i+=VOLUME_CHANNELS)
+      if (!Number.isFinite(volumeData[i]) || volumeData[i]<0 || (volumeData[i]===0 && volumeData[i+1]!==0) ||
+          !(volumeData[i+1]>=0 && volumeData[i+1]<=1))
+        throw new RangeError(BAD_VOLUME)
+  }
+  if (sample.chambers!==undefined) {
+    if (!Array.isArray(sample.chambers) || !sample.chambers.length || sample.gas?.length!==GAS_COMPONENTS)
+      throw new RangeError(BAD_CHAMBER)
+    for (const {baseM,axis,lengthM,radiusM,pressurePa,temperatureK} of sample.chambers) {
+      if (baseM.length!==XYZ || axis.length!==XYZ ||
+          ![...baseM,...axis,lengthM,radiusM,pressurePa,temperatureK].every(Number.isFinite) ||
+          Math.abs(Math.hypot(...axis)-1)>UNIT_TOLERANCE || lengthM<=0 || radiusM<=0 || pressurePa<0 || temperatureK<=0)
+        throw new RangeError(BAD_CHAMBER)
+    }
+  }
   if (bodies || sample.poses) validatePose(bodies ?? [],sample.poses ?? [])
   if (replacement) replacementIndex(parts,replacement)
   return {...sample, mm:sample.mm ?? (sample.maxZ ?? sample.centerZ ?? 0)*TO_MM,
+    ...(geometry && volumeData && !binary && {volumeData:packed(volumeData)}),
     ...(sample.vectors && {maxSpeed:maximumSpeed(sample.vectors)}),
     ...(replacement && {replacement:packPart(replacement,geometry)})}
 }
 
-function beginLive(live:LiveStudy,parts:MeshPart[],initialMs=0,initialTarget=initialMs) {
-  const {frames,audio,checkpoint,maxAdvanceMs=MAX_DISPLAY_MS,...options}=live
+function beginLive(live:LiveStudy,parts:MeshPart[],initialMs=0,initialTarget=initialMs,saved?:PhysicalAudio) {
+  const {frames,audio,checkpoint,setTargetMs,maxAdvanceMs=MAX_DISPLAY_MS,...options}=live
   if (!(maxAdvanceMs>0 && Number.isFinite(maxAdvanceMs))) throw new RangeError(BAD_LIVE)
+  const interval=options.outputIntervalMs
+  if (interval!==undefined && !(interval>0 && interval<=maxAdvanceMs)) throw new RangeError(BAD_LIVE)
+  const batch=options.initialBatchMs
+  if (batch!==undefined && (interval!==undefined || !(batch>0 && batch<=maxAdvanceMs))) throw new RangeError(BAD_LIVE)
   const first=frames.next()
   if (first.done || first.value.ms!==initialMs) throw new Error(BAD_RECORDING)
   const samples=[first.value]
-  const study={...options,samples,live:true,audioHz:audio?.hz}
+  // Monitors share solver steps, never fractional samples, filter memory
+  // or the random stream. A branch leaves the saved monitor untouched.
+  const physical=(saved?.monitor ?? audio)?.fork?.()
+  let originMs=saved?.originMs ?? initialTarget, frameCount=saved?.frames ?? 0
+  const study={...options,samples,live:true,audioHz:audio?.hz,audioPhysicalHz:physical?.hz}
   let targetMs=initialTarget,done=false
-  function advance(ms:number,audioRate=0,readouts?:readonly StudyReadout[]) {
+  function advance(ms:number,audioRate=0,readouts?:readonly StudyReadout[],includeGeometry=true) {
     if (!(ms>=0 && Number.isFinite(ms) && audioRate>=0 && Number.isFinite(audioRate))) throw new RangeError(BAD_LIVE)
     // Bound work for costly deformable solves. Retain fractional steps,
     // never skip physics or invent time when the worker falls behind.
@@ -213,15 +285,24 @@ function beginLive(live:LiveStudy,parts:MeshPart[],initialMs=0,initialTarget=ini
     // the solved interval over that time so the device receives a full block.
     const rate=ms>duration ? audioRate*(duration/ms) : audioRate
     const block=ms && audioRate && !done ? audio?.begin(targetMs,duration,rate) : undefined
+    const direct=block && physical?.begin(targetMs,duration,PHYSICAL_RATE)
     const chamberTrace=block && samples[0].gas ? pressurePoint(samples[0]) : undefined
     if (!block) audio?.reset()
     // The last solver step can lie just beyond the previous time target.
     // At slow speeds it can span several display frames. Emit it only once.
     const start=targetMs
     targetMs+=duration
-    if (block && samples[0].ms>start && samples[0].ms<=targetMs) block.push(samples[0])
+    function emit(sample:StudySample) {
+      block?.push(sample)
+      direct?.push(sample)
+    }
+    if (block && samples[0].ms>start && samples[0].ms<=targetMs) emit(samples[0])
     const started=performance.now()
+    const previousMs=samples[0].ms
     let steps=0
+    // A batch solver may keep coupled state on its device until this request
+    // ends. The iterator still emits every step to both microphone clocks.
+    if (!done && (!ms || previousMs<targetMs)) setTargetMs?.call(live,ms ? targetMs : 0)
     while (!done && (!ms || samples[0].ms<targetMs)) {
       const next=frames.next()
       if (next.done) {done=true; break}
@@ -229,22 +310,49 @@ function beginLive(live:LiveStudy,parts:MeshPart[],initialMs=0,initialTarget=ini
       samples[0]=next.value
       chamberTrace?.push(...pressurePoint(next.value))
       ++steps
-      if (block && samples[0].ms<=targetMs) block.push(samples[0])
+      if (block && samples[0].ms<=targetMs) emit(samples[0])
       if (!ms) {targetMs=samples[0].ms; break}
     }
     const solveMs=performance.now()-started
     // Pressure traces span a crank interval, including the fraction that
     // belongs to this block when the next crank point lies past its end.
-    if (samples[0].ms>targetMs) block?.cover?.(samples[0])
-    const sample=packFrame(samples[0],study.bodies,parts,true,readouts)
+    if (samples[0].ms>targetMs) {
+      block?.cover?.(samples[0])
+      direct?.cover?.(samples[0])
+    }
+    // At slow playback multiple ticks can share a frame. The desktop
+    // already owns that exact volume until the next accepted step.
+    const binary=binaryDesktop && includeGeometry && !!study.volume
+    const sample=packFrame(samples[0],study.bodies,parts,includeGeometry,readouts,study.volume,binary)
     // PCM covers the requested interval even when several audio blocks share
     // one solver pose. Store the actual bounded interval for timed replay.
     const sound=block && {audioPCM:packed(block.finish()),audioStartMs:start,audioEndMs:targetMs,chamberTrace}
-    return {sample:{...sample,...sound},done,steps,solveMs}
+    // Many slow frames can fit inside one physical PCM sample. Tag that
+    // sample on its own time grid even when the current tick yields no PCM.
+    let original
+    if (direct && physical) {
+      const pcm=direct.finish()
+      const sources=direct.sources?.()
+      if (sources && (sources.length!==options.audioSourcesM?.length || sources.some(p=>p.length!==pcm.length)))
+        throw new RangeError(BAD_SOURCES)
+      original={audioPhysicalPCM:packed(pcm),audioPhysicalStartMs:originMs+frameCount*TO_MS/physical.hz,
+        ...(sources && {audioSourcesPCM:sources.map(signal=>packed(signal))})}
+      frameCount+=pcm.length
+    } else {
+      physical?.reset()
+      originMs=targetMs
+      frameCount=0
+    }
+    return {sample:{...sample,...sound,...original},done,steps,solveMs,advancedMs:samples[0].ms-previousMs,
+      ...(binary && steps>0 && {[payload]:samples[0].volumeData})}
   }
   // A display request may end between solver steps. Save both clocks so
   // repeating the same input intervals produces the same subsequent samples.
-  const save=checkpoint && (()=>({state:checkpoint.call(live),ms:samples[0].ms,targetMs}))
+  const save=checkpoint && (()=>{
+    const monitor=physical?.fork?.()
+    return {state:checkpoint.call(live),ms:samples[0].ms,targetMs,
+      physical:monitor && {monitor,originMs,frames:frameCount}}
+  })
   return {study,advance,save}
 }
 
@@ -301,6 +409,7 @@ async function solution(engine: ModelEngine, timeline = false) {
 
 export function session(engine: ModelEngine, plugins: readonly Plugin[] = []) {
   let defaults = engine.settings
+  let playback=playbackFor(engine)
   // A custom slide can omit the playback control. Keep its mode local to
   // this viewport so the model never receives an unknown dimension.
   const implicitMode = engine.hasPhysics && !engine.live && !engine.recording && !Object.hasOwn(engine.controls, RUN_MODE)
@@ -341,7 +450,7 @@ export function session(engine: ModelEngine, plugins: readonly Plugin[] = []) {
     const saved=history.get(id), previous=owner.settings
     try {
       owner.set(saved.inputs)
-      const restored=beginLive(saved.state.restore(),parts,saved.ms,saved.targetMs)
+      const restored=beginLive(saved.state.restore(),parts,saved.ms,saved.targetMs,saved.physical)
       if (!restored.save) throw new Error(BAD_RESUME)
       owner.set(livePatch(next))
       owner.grabCrank?.(null)
@@ -375,6 +484,7 @@ export function session(engine: ModelEngine, plugins: readonly Plugin[] = []) {
   async function preview(candidate:ModelEngine, extensions:readonly Plugin[] = [], resumeFrom?:number) {
     const prior=engine.settings, nextDefaults=candidate.settings
     if (candidate===engine || candidate===owner) throw new Error(REBUILD)
+    const nextPlayback=playbackFor(candidate)
     const nextTools=registry([...builtins,...extensions])
     // Typing a comment or reformatting source must not discard a trajectory.
     const restored=resumeFrom!==undefined && [...liveKeys].some(key=>defaults[key]!==nextDefaults[key])
@@ -423,13 +533,15 @@ export function session(engine: ModelEngine, plugins: readonly Plugin[] = []) {
     const newStudy=equilibrium ? await candidate.live?.() : undefined
     if (equilibrium && !newStudy) throw new Error(REBUILD)
     const replacement=newStudy && beginLive(newStudy,parts)
-    const motion=replacement && packStudy(replacement.study,parts,true,candidate)
-    // A footer edit must not replace an active iterator or its timeline.
+    const motion=replacement && packStudy(replacement.study,parts,true,candidate,nextPlayback.metrics)
+    // Panel and footer edits preserve the active iterator and its timeline.
     const readouts=!motion && !equal(candidate.readouts,engine.readouts) ? candidate.readouts ?? [] : undefined
-    if (readouts && study) for (const sample of study.samples) validateMetrics(sample,readouts)
+    if (!motion && !equal(nextPlayback.metrics,playback.metrics))
+      for (const sample of study?.samples ?? pose?.samples ?? []) validateMetrics(sample,nextPlayback.metrics)
     if (restored!==undefined) restore(restored,next,parts)
     else if (stream && liveKeys.size) owner.set(livePatch(next))
     engine=candidate
+    playback=nextPlayback
     if (replacement) {
       stream=replacement
       study=replacement.study
@@ -438,20 +550,22 @@ export function session(engine: ModelEngine, plugins: readonly Plugin[] = []) {
     defaults=nextDefaults
     inputs=nextInputs
     tools=nextTools
-    return {liveEdit:true,restored, geometry:mesh, controls:controlsFor(settings), tools:tools.describe, materialLabel,motion,readouts}
+    return {liveEdit:true,restored, geometry:mesh, controls:controlsFor(settings), tools:tools.describe,
+      materialLabel,motion,readouts,playbackUI:playback.ui}
   }
-  const update=async ({ resumeFrom, advanceMs, audioRate, crankDeg, values = {}, reset, solved, tool, part, timeline, sample, autoStudy, pose: live }: Request, includeGeometry = true) => {
+  const update=async ({ resumeFrom, advanceMs, audioRate, crankDeg, crankRpm, values = {}, reset, solved, tool, part, timeline, sample, autoStudy, pose: live }: Request, includeGeometry = true) => {
     if (resumeFrom!==undefined) {
       if (reset || advanceMs!==undefined || tool!==undefined) throw new RangeError(BAD_RESUME)
       return branch(resumeFrom,values,includeGeometry)
     }
     if (advanceMs!==undefined) {
       if (!stream || engine.studyKind===StudyKind.Equilibrium) throw new RangeError(BAD_LIVE)
+      if (crankRpm!==undefined && (crankDeg==null || !Number.isFinite(crankRpm))) throw new RangeError(BAD_CRANK)
       if (crankDeg!==undefined) {
         if (crankDeg!==null && (!owner.grabCrank || !Number.isFinite(crankDeg))) throw new RangeError(BAD_CRANK)
-        owner.grabCrank?.(crankDeg)
+        owner.grabCrank?.(crankDeg,crankRpm)
       }
-      const result=stream.advance(advanceMs,audioRate,engine.readouts)
+      const result=stream.advance(advanceMs,audioRate,playback.metrics,includeGeometry)
       return {...result,checkpoint:result.steps && !result.done ? saveFrame(stream) : undefined}
     }
     if (tool !== undefined) {
@@ -535,9 +649,11 @@ export function session(engine: ModelEngine, plugins: readonly Plugin[] = []) {
       const bake = !active && engine.recording && requestStudy ? await engine.recording() : undefined
       const recording = active?.study ?? (bake && displayStudy(bake))
       const slide = !recording && engine.hasPhysics && requestStudy ? await solution(engine, slideTimeline) : undefined
+      if (slide?.samples && playback.metrics.length)
+        for (const sample of slide.samples) validateMetrics(sample,playback.metrics)
       const controls = controlsFor(settings)
       const motion = recording ? {
-        ...packStudy(recording,mesh,includeGeometry,engine),
+        ...packStudy(recording,mesh,includeGeometry,engine,playback.metrics),
         ...(includeGeometry && bake?.audioWav && bake.samples[0].gas && {
           chamberTrace:bake.samples.flatMap(pressurePoint),
         }),
@@ -550,7 +666,7 @@ export function session(engine: ModelEngine, plugins: readonly Plugin[] = []) {
       pose = slide
       study = recording
       const checkpoint=saveFrame(active)
-      return { controls, parts, materialLabel:engine.materialLabel, grams: mass * TO_G, hasPhysics: engine.hasPhysics || (includeGeometry && !!engine.recording), motion,
+      return { controls, parts, playbackUI:playback.ui, materialLabel:engine.materialLabel, grams: mass * TO_G, hasPhysics: engine.hasPhysics || (includeGeometry && !!engine.recording), motion,
         checkpoint,
         crankHandle:active && engine.crankHandle, mechanism: engine.mechanism?.description, tools: tools.describe }
     } catch (error) {
@@ -562,7 +678,19 @@ export function session(engine: ModelEngine, plugins: readonly Plugin[] = []) {
 }
 
 function send(result: unknown) {
-  process.stdout.write(JSON.stringify(result) + NEWLINE)
+  const text=JSON.stringify(result)
+  if (!binaryDesktop) {
+    process.stdout.write(text + NEWLINE)
+    return
+  }
+  const field=(result as {[payload]?:Float32Array})[payload]
+  const bytes=Buffer.byteLength(text)
+  const packet=Buffer.allocUnsafe(headerBytes+bytes)
+  packet.writeUInt32LE(bytes,0)
+  packet.writeUInt32LE(field?.byteLength ?? 0,wordBytes)
+  packet.write(text,headerBytes)
+  process.stdout.write(packet)
+  if (field) process.stdout.write(Buffer.from(field.buffer,field.byteOffset,field.byteLength))
 }
 function failure(error: unknown) {
   send({ error: error instanceof Error ? error.message : String(error) })

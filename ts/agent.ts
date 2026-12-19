@@ -5,7 +5,7 @@ import { parseArgs } from "node:util"
 import { Worker } from "node:worker_threads"
 
 const WORKER = new URL("./AgentWorker.ts", import.meta.url)
-const EXAMPLE = new URL("./examples/enclosure.ts", import.meta.url)
+const EXAMPLE = new URL("./examples/02-enclosure.ts", import.meta.url)
 const DEFAULT_JOBS = Math.min(4, availableParallelism())
 const MAX_JOBS = 64
 const LOG_STREAMS = 2 // Worker stdout and stderr both feed the diagnostic stream.

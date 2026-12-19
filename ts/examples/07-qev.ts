@@ -1,4 +1,16 @@
-import { Axis, Mate, b, createEngine, u, type Shape2D } from "../src/index.ts"
+import { Axis, Mate, b, createEngine, PanelPlacement as Place, PlaybackControl as Tool,
+  PlaybackWidget as Widget, u, type Shape2D } from "../src/index.ts"
+
+const supplyInput="supplyBarAbs"
+const playbackUI={
+  controls:[Tool.Details,Tool.Capture,Tool.Stress,Tool.Pressure,Tool.Thermal,Tool.Audio,Tool.Spectrum],
+  panels:[
+    {title:"Gas & pilot",placement:Place.Left,widget:Widget.Gas},
+    {title:"Actuator",placement:Place.Right,widget:Widget.Motion},
+    {title:"Spring",placement:Place.Right,widget:Widget.Stress},
+    {title:"Regulator",placement:Place.Right,inputs:[supplyInput]},
+  ],
+} as const
 
 // All sections share the front cut at Y=0. Heights are in world mm.
 export const pilotBase = [0,0,0] as const
@@ -244,11 +256,11 @@ export default function createQev() {
     sheetLift: b.mm(restingLift).range(restingLift,maxSheetLift),
     airCellSize: b.choice(grids.map(grid=>grid.spacing+spacingSuffix), defaultGrid),
     resolution: b.choice(resolutions, Resolution.uniform),
-    supplyBarAbs: b.bar(defaultSupply).range(ambientBar,maxSupplyBar),
+    [supplyInput]: b.bar(defaultSupply).range(ambientBar,maxSupplyBar),
     playback: b.choice(rates.map(rate => rate + speedSuffix), defaultPlayback),
   })
   return createEngine({
-    controls,
+    controls, playbackUI,
     model: ({sheetX, gateX, sheetLift, exhaust}) => exhaust===Exhaust.free
       ? experiment(sheetX,gateX,sheetLift) : withReceiver(exhaust===Exhaust.closedReceiver),
     mechanism: (parts, {supplyBarAbs, playback, gateX, airCellSize, resolution}) => {

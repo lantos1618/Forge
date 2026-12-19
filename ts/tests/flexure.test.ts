@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import createFlexure, { blade } from "../examples/flexure.ts"
+import createFlexure, { blade } from "../examples/03-flexure.ts"
 import { u, type MechanismState } from "../src/index.ts"
 
 const TIP = "tip"

@@ -21,26 +21,33 @@ npm run bench
 
 `npm test` builds the native addon, type-checks the public API and runs both builder and integration tests. Use `npm run build` to rebuild just the addon after C++ changes.
 
+Use `npm run bench:v8` to [profile the live V8 worker](../docs/v8.md#profile-live-playback) with 3D exhaust and 1D preview.
+
 ## Studies
+
+The numbered examples progress from a single loaded part to coupled mechanisms and engines. The **File** menu follows the same order.
 
 | Source | Edit | Inspect |
 | --- | --- | --- |
-| [engine.ts](examples/engine.ts) | Live throttle, load and ignition, cam profiles, exhaust model, bore and stroke | [Four-stroke cycle](../docs/engine.md) with synchronised motion and audio. Set [`bakePlan`](../docs/engine.md#define-a-bake-in-code) or call `recording(overrides)`. |
-| [loaded-arm.ts](examples/loaded-arm.ts) | Load, dimensions, section and magnification | [Internal stress](../docs/loaded-arm.md) and tip displacement |
-| [burst-disk.ts](examples/burst-disk.ts) | Thickness, heat and pulse width | [Deformed cover](../docs/burst-disk.md), pressure, opening, stress and failure counts |
-| [qev.ts](examples/qev.ts) | Supply pressure, grid pitch, adaptive resolution and [exhaust geometry](../docs/exhaust.md) | 3D airflow, receiver back pressure and actuator travel |
-| [lever.ts](examples/lever.ts) | Wire diameter, mean diameter, turns, free length, material and solution method | Current and peak stress on the helix |
-| [flexure.ts](examples/flexure.ts) | Strip length, thickness, width and segment count | Hinge torque and outer-fibre stress |
-| [pneumatic.ts](examples/pneumatic.ts) | Absolute charge pressure, heat pulse, bore and coil | Travel, volume, gas temperature and force balance |
+| [01-loaded-arm.ts](examples/01-loaded-arm.ts) | Load, dimensions, section and magnification | [Internal stress](../docs/loaded-arm.md) and tip displacement |
+| [02-enclosure.ts](examples/02-enclosure.ts) | Cover dimensions, travel and drive force | [Guided slide](../docs/motion.md#guided-slide) and peak stop force |
+| [03-flexure.ts](examples/03-flexure.ts) | Strip length, thickness, width and segment count | Hinge torque and outer-fibre stress |
+| [04-lever.ts](examples/04-lever.ts) | Wire diameter, mean diameter, turns, free length, material and solution method | Current and peak stress on the helix |
+| [05-pneumatic.ts](examples/05-pneumatic.ts) | Absolute charge pressure, heat pulse, bore and coil | Travel, volume, gas temperature and force balance |
+| [06-burst-disk.ts](examples/06-burst-disk.ts) | Thickness, heat and pulse width | [Deformed cover](../docs/burst-disk.md), pressure, opening, stress and failure counts |
+| [07-qev.ts](examples/07-qev.ts) | Supply pressure, grid pitch, adaptive resolution and [exhaust geometry](../docs/exhaust.md) | 3D airflow, receiver back pressure and actuator travel |
+| [08-engine.ts](examples/08-engine.ts) | Live throttle, load and ignition, cam profiles, exhaust model, bore and stroke | [Four-stroke cycle](../docs/engine.md) with synchronised motion and audio. Set [`bakePlan`](../docs/engine.md#define-a-bake-in-code) or call `recording(overrides)`. |
+| [09-v8.ts](examples/09-v8.ts) | Throttle and brake schedule, ignition, cams, bore and pipe diameter | [Cross-plane V8](../docs/v8.md) with eight charges, a shared crank and coupled 3D exhausts. Includes a fast 1D preview. |
+| [10-detonation-wave.ts](examples/10-detonation-wave.ts) | Backend, grid resolution, front, reaction and pressure probe | [3D wave study](../docs/motion.md#detonation-wave) with Metal or CPU integration, pressure and mixture slices and an optional [coupled beam](../DSL.md#composing-systems). |
 
 Use `engine.controls` to inspect bounds and option labels. `b.choice` values are zero-based indices. The viewer's playback selection changes how quickly it advances the model. Calling `step(u.ms(10))` always advances ten simulated milliseconds.
 
 ## Drive the lever
 
-On macOS, run `npm run view` and drag the orange grip to the right. Choose **File → Code** (⌘E) to edit [lever.ts](examples/lever.ts). Compatible edits preview beside the model. ⌘S saves and ⌘R rebuilds from disk. See [runtime and state ownership](../docs/runtime.md). To repeat a drag from TypeScript, use the same engine headlessly.
+On macOS, run `npm run view` and drag the orange grip to the right. Choose **File → Code** (⌘E) to edit [04-lever.ts](examples/04-lever.ts). Compatible edits preview beside the model. ⌘S saves and ⌘R rebuilds from disk. See [runtime and state ownership](../docs/runtime.md). To repeat a drag from TypeScript, use the same engine headlessly.
 
 ```ts
-import createLever from "./examples/lever.ts"
+import createLever from "./examples/04-lever.ts"
 import { u } from "./src/index.ts"
 
 const engine = createLever()
@@ -118,10 +125,10 @@ export const plugins = [
 
 ## From a sketch to a mechanism
 
-The [enclosure](examples/enclosure.ts) builds a frame with four mounting holes, two brackets, a sliding plate and a rubber handle. It loads a separate rectangular specimen with the slide's peak reaction and varies the specimen thickness.
+The [enclosure](examples/02-enclosure.ts) builds a frame with four mounting holes, two brackets, a sliding plate and a rubber handle. It loads a separate rectangular specimen with the slide's peak reaction and varies the specimen thickness.
 
 ```ts
-import { createEnclosure, Lightweight } from "./examples/enclosure.ts"
+import { createEnclosure, Lightweight } from "./examples/02-enclosure.ts"
 
 const engine = createEnclosure()
 engine.set({ width: 120, travel: 30 })

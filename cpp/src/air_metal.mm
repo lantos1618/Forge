@@ -285,6 +285,13 @@ public:
         }
     }
 
+    double exteriorPressurePa(const Domain& d) const override {
+        // The last accepted dispatch already completed. Read only the
+        // open faces from its shared buffer, including adaptive leaf copies.
+        const auto* field=frames.front().gas.ptr;
+        return d.exteriorPressurePa([&](unsigned i) { return field[i].p; });
+    }
+
 private:
     Step parameters(const Domain& d,const Pass& pass) const {
         auto s=params;

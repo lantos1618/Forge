@@ -17,8 +17,22 @@ std::vector<float> tone(double hz) {
 void checkAudioNavigation() {
     using namespace viewer::audio;
     constexpr double peakThreshold=-4, epsilon=1.e-9, timeAnchor=0.77, pan=0.1, magnification=4;
+    constexpr double first=0.25, last=0.75, middle=0.5, tiny=1/(2*maxTimeZoom);
     AudioNavigation nav;
     const auto target=nav.frequency.coordinate(toneHz);
+    // Reverse drag, then select a subregion that extends past the plot edges.
+    nav.select(last,nav.frequency.coordinate(highToneHz),first,target);
+    assert(nav.time.left==first && nav.time.at(1)==last);
+    assert(std::abs(nav.frequency.hz(0)-toneHz)<epsilon && std::abs(nav.frequency.hz(1)-highToneHz)<epsilon);
+    nav.select(-first,middle,middle,1+first);
+    assert(nav.time.left==first && nav.time.at(1)==middle);
+    assert(std::abs(nav.frequency.hz(0)-std::sqrt(toneHz*highToneHz))<epsilon);
+    assert(std::abs(nav.frequency.hz(1)-highToneHz)<epsilon);
+    nav.reset();
+    nav.select(0,0,tiny,tiny);
+    assert(nav.time.span==1/maxTimeZoom && nav.frequency.span==1/maxFrequencyZoom);
+    assert(nav.time.left==0 && nav.frequency.left==0);
+    nav.reset();
     nav.zoom(target,magnification,false);
     nav.zoom(timeAnchor,magnification,true);
     assert(std::abs(nav.frequency.hz(target)-toneHz)<epsilon);

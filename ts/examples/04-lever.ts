@@ -1,4 +1,6 @@
-import { Axis, Mate, b, createEngine, u, type Infer } from "../src/index.ts"
+import { Axis, Mate, b, createEngine, PlaybackControl as Tool, u, type Infer } from "../src/index.ts"
+
+const playbackUI={controls:[Tool.Details,Tool.Capture,Tool.Stress,Tool.Spectrum]} as const
 
 // Edit the dimensions here, or use Forge's live dimensions in millimetres.
 // The guided coil acts between two seats. The slide only guides the carriage.
@@ -82,7 +84,7 @@ export function model({ gripReach, pinReach, pinRadius, clearance, leverLift }: 
 
 export default function createLever() {
   return createEngine({
-    controls, model,
+    controls, playbackUI, model,
     mechanism: ({ frame, lever, carriage }, { stroke, pinRadius, clearance, springModel, wireDiameter, meanDiameter, turns, freeLength }) => {
       const start = pinRadius + clearance + sliderWidth
       const z = sliderBase + sliderDepth/2

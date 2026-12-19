@@ -13,6 +13,7 @@
 - (void)restartRun;
 @property(nonatomic,copy) void (^resumeHere)(NSNumber *checkpoint);
 @property(nonatomic,copy) void (^paused)(void);
+@property(nonatomic,copy) void (^panelsChanged)(void);
 @property(nonatomic,copy) void (^edit)(NSInteger controlIndex, double value);
 @property(nonatomic,readonly) NSInteger sampleIndex;
 @property(nonatomic,readonly) NSDictionary *sample;
@@ -30,6 +31,7 @@
 // The workspace hosts the mode switch even before the first bake.
 @property(nonatomic,readonly) NSSegmentedControl *runMode;
 - (instancetype)initInCanvas:(NSView *)canvas;
+- (void)setPlaybackControls:(NSArray<NSString *> *)controls;
 - (void)load:(NSArray<NSDictionary *> *)samples;
 - (void)loadMotion:(NSDictionary *)motion;
 - (void)loadMotion:(NSDictionary *)motion controls:(NSArray<NSDictionary *> *)controls;

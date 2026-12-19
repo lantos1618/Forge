@@ -117,6 +117,7 @@ void sealedDuct() {
     near(sealed.portMass,pulse.mass);
     near(energy(sealed),initial+pulse.energy,floatTolerance);
     check(!sealed.boundaryMass && sealed.outletPressure>bar);
+    check(air.exteriorPressurePa()==0);
     const auto cap=sealed.field.begin()+stride*cell(depth-1);
     check(std::all_of(cap,cap+stride,[](float value){return value==0;}));
     check(sealed.field[downstream+pressure]==bar && sealed.field[downstream+rho]>0);
@@ -147,6 +148,7 @@ void atmosphericExchange() {
         const auto& s=air.snapshot();
         near(s.portMass,source.mass);
         check(s.boundaryMass*source.mass>0);
+        check(air.exteriorPressurePa()*source.mass>0);
         near(s.mass,s.initialMass+s.portMass-s.boundaryMass);
     }
 }

@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { test } from "node:test"
 import createQev, { cavityTop, exhaustDiameter, lift, lipTop, model, padDiameter,
   pilotBore, pilotDiameter, pilotLength, portSize, ramBase, ramBore, ramLength,
-  seatZ, springLength, stroke } from "../examples/qev.ts"
+  seatZ, springLength, stroke } from "../examples/07-qev.ts"
 import { Axis, b, createEngine, u, type Mechanism, type QuickExhaustSpec,
   type Seconds, type ValvePassage } from "../src/index.ts"
 

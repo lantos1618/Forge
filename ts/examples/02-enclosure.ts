@@ -1,4 +1,4 @@
-import { b, u, Axis, Mate, Integrator, Analysis, createEngine, runMode, type Infer } from "../src/index.ts"
+import { b, u, Axis, Mate, Integrator, Analysis, createEngine, PlaybackControl as Tool, runMode, type Infer } from "../src/index.ts"
 
 const border = 10
 const slotY = -8
@@ -11,6 +11,11 @@ const stopLength = 24
 const stopWidth = 8
 const mmPerMeter = 1000
 const gramsPerKg = 1000
+
+const playbackUI={
+  controls:[Tool.Details,Tool.Peak,Tool.Spectrum],
+  panels:[{title:"Slide drive",inputs:[driveControl],readouts:[{field:"mm",label:"Travel",unit:"mm",digits:2}]}],
+} as const
 
 export const Controls = b.inputs({
   runMode,
@@ -95,7 +100,7 @@ export const Lightweight = b.optimize({
   ],
 })
 export const createEnclosure = () => Object.assign(createEngine({
-  controls: Controls, model: enclosure, physics: SlideSim, stress: { stop: StopStress },
+  controls: Controls, playbackUI, model: enclosure, physics: SlideSim, stress: { stop: StopStress },
 }), { liveControls })
 export default createEnclosure
 

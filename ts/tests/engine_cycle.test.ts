@@ -1,9 +1,9 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import createEngineStudy, { bakePlan, type EngineBake } from "../examples/engine.ts"
+import createEngineStudy, { bakePlan, type EngineBake } from "../examples/08-engine.ts"
 import { CYCLE_DEG, engineCycle, linkage, valveAt, standardValve, exhaustStartDeg } from "../src/EngineCycle.ts"
 import { direction } from "../src/CoilMesh.ts"
-import { runModes, definePlugin, probeSound, type MeshPart } from "../src/index.ts"
+import { runModes, definePlugin, probeSound, type MeshPart, type Vec3 } from "../src/index.ts"
 import { session } from "../viewer.ts"
 
 const ROUND_OFF=1e-10, CAD_TOLERANCE=3e-8, GAMMA=1.4
@@ -20,6 +20,9 @@ const BAKE_CYCLES="cycles", SAMPLE_PART="piston"
 const BORE_KEY="bore", CROWN="crown", GAS_RADIUS=2
 const COMPRESSION_ANGLE=270, GRIP_LIMIT_NM=10, DRAG_DEG=15
 const BLOWDOWN_ANGLE=exhaustStartDeg+DRAG_DEG
+const PULSE=0, AIR_3D=2, PROBE_X_MM=13, PROBE_ABOVE_HEAD_MM=6.25, SHORT_STROKE=24
+const BAD_PROBES=[null, [], [0,0], [0,0,0,0], [0,NaN,0], [0,0,Infinity], [0,0,"0"], new Array(XYZ)]
+const PROBE_FIELD="audioProbeM"
 const close=(a:number,b:number,tolerance=ROUND_OFF)=>assert.ok(Math.abs(a-b)<tolerance,`${a} differs from ${b}`)
 
 test("slider crank closes around both pins throughout a cycle and piston travel equals stroke",()=>{
@@ -113,6 +116,33 @@ test("a live bore resize retains charge and crank speed and accounts for the imp
   close(second.kineticJ-first.kineticJ,second.resizeKineticJ+second.shaftWorkJ-second.loadWorkJ)
 })
 
+test("only resolved air advertises the world position of the pressure probe in Live and Baked",async()=>{
+  for (const exhaust of [AIR_3D,ESTIMATED,PULSE]) {
+    const engine=createEngineStudy()
+    engine.set({cycles:1,exhaust,stroke:SHORT_STROKE})
+    const {head}=engine.resolve().parts.frame.parts
+    const expected=[PROBE_X_MM*METRES_PER_MM,0,(head.top+PROBE_ABOVE_HEAD_MM)*METRES_PER_MM]
+    const update=session(engine)
+    for (const runMode of [runModes.live,runModes.baked]) {
+      const scene=await update({solved:true,values:{runMode}})
+      assert.ok("motion" in scene && scene.motion)
+      if (exhaust===AIR_3D) {
+        assert.ok(PROBE_FIELD in scene.motion)
+        assert.deepEqual(scene.motion.audioProbeM,expected)
+      } else assert.ok(!(PROBE_FIELD in scene.motion))
+    }
+  }
+})
+
+test("the worker rejects malformed pressure probe positions",async()=>{
+  const engine=createEngineStudy()
+  const live=engine.live
+  for (const malformed of BAD_PROBES) {
+    engine.live=()=>({...live()!,audioProbeM:malformed as unknown as Vec3})
+    await assert.rejects(session(engine)({autoStudy:true}),RangeError)
+  }
+})
+
 test("the exhaust pressure trace continues across a mid-blowdown bore resize",()=>{
   const study=createEngineStudy()
   study.set({crankAngleDeg:BLOWDOWN_ANGLE})
@@ -164,6 +194,97 @@ test("a bounded crank grip brakes, holds while gas evolves and restarts on a for
   close(resting.kineticJ-start.kineticJ,resting.shaftWorkJ+resting.gripWorkJ-resting.loadWorkJ-resting.detentLossJ)
   study.grabCrank(resting.angleDeg+DRAG_DEG)
   assert.ok(step().rpm>0)
+})
+
+test("hand speed constrains the crank through zero with signed RPM, forward time and live 3D exhaust",()=>{
+  const study=createEngineStudy()
+  study.set({crankAngleDeg:0,exhaust:AIR_3D})
+  const live=study.live()!
+  function step(stream=live.frames) {
+    const next=stream.next()
+    if (next.done) assert.fail(STALL_ERROR)
+    return next.value
+  }
+  const start=step()
+  study.grabCrank(0,0)
+  const held=step()
+  assert.equal(held.rpm,0)
+  assert.equal(held.angleDeg,0)
+  close(held.detentLossJ,start.kineticJ)
+  const target=-1.25, speed=-30
+  study.grabCrank(target,speed)
+  let last=held
+  for (let i=0;i<10 && last.angleDeg>target;i++) {
+    const next=step()
+    assert.ok(next.ms>last.ms && next.angleDeg<last.angleDeg && next.angleDeg>=target)
+    close(next.rpm,speed)
+    close(next.angleDeg-last.angleDeg,(next.ms-last.ms)*MS*speed*FULL_TURN/60)
+    assert.equal(next.stroke,"Exhaust")
+    assert.ok(next.probePa?.length && next.pressureBar>0)
+    close(next.internalJ-start.internalJ,next.enthalpyJ-next.gasWorkJ)
+    close(next.kineticJ-start.kineticJ,next.shaftWorkJ+next.gripWorkJ-next.loadWorkJ-next.detentLossJ)
+    last=next
+  }
+  assert.equal(last.angleDeg,target)
+  const stopped=step()
+  assert.equal(stopped.rpm,0)
+  assert.equal(stopped.angleDeg,target)
+  const branch=live.checkpoint().restore()
+  assert.deepEqual(branch.frames.next().value,stopped)
+  study.grabCrank(0,-speed)
+  const forward=step()
+  assert.ok(forward.angleDeg>target && forward.ms>stopped.ms)
+  close(forward.rpm,-speed)
+  assert.deepEqual(branch.frames.next().value,forward)
+})
+
+test("rocking a trapped charge across ignition cannot replay the spark or the heat release",()=>{
+  const study=createEngineStudy()
+  const ignition=FULL_TURN-PRIMARY_ADVANCE, start=ignition-1
+  study.set({crankAngleDeg:start,advanceDeg:PRIMARY_ADVANCE,exhaust:ESTIMATED})
+  const live=study.live()!
+  let sparks=0
+  function step() {
+    const next=live.frames.next()
+    if (next.done) assert.fail(STALL_ERROR)
+    sparks+=next.value.spark
+    return next.value
+  }
+  const first=step(), speed=120
+  study.grabCrank(MID_BURN,speed)
+  let hot=first
+  for (let i=start;i<MID_BURN;++i) hot=step()
+  assert.ok(hot.heatJ>0 && sparks===1)
+  study.grabCrank(start,-speed)
+  let back=hot
+  for (let i=MID_BURN;i>start;--i) back=step()
+  assert.equal(back.angleDeg,start)
+  assert.ok(back.ms>hot.ms)
+  close(back.heatJ,hot.heatJ)
+  study.grabCrank(MID_BURN+1,speed)
+  let again=back
+  for (let i=start;i<MID_BURN;++i) again=step()
+  assert.equal(sparks,1)
+  close(again.heatJ,hot.heatJ)
+  close(again.pressureBar,hot.pressureBar)
+  assert.ok(step().heatJ>hot.heatJ)
+})
+
+test("releasing a reverse drag retains signed momentum without running the gas clock backwards",()=>{
+  const study=createEngineStudy()
+  study.set({crankAngleDeg:0,exhaust:ESTIMATED})
+  const {frames}=study.live()!
+  frames.next()
+  study.grabCrank(-DRAG_DEG,-120)
+  const hand=frames.next()
+  assert.ok(!hand.done && hand.value.rpm<0)
+  study.grabCrank(null)
+  const free=frames.next()
+  assert.ok(!free.done && !free.value.grabbed && free.value.rpm<0)
+  assert.ok(free.value.angleDeg<hand.value.angleDeg && free.value.ms>hand.value.ms)
+  close(free.value.gripWorkJ,hand.value.gripWorkJ)
+  close(free.value.kineticJ-hand.value.kineticJ,
+    free.value.shaftWorkJ-hand.value.shaftWorkJ-(free.value.loadWorkJ-hand.value.loadWorkJ))
 })
 
 test("motoring conserves the closed charge and loses shaft energy through the ports",()=>{

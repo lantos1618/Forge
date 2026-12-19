@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import createQev, { Exhaust, exhaustTop, Resolution } from "../examples/qev.ts"
+import createQev, { Exhaust, exhaustTop, Resolution } from "../examples/07-qev.ts"
 import { airCell, Solid3D, u, type AirState } from "../src/index.ts"
 
 const GRIDS = [3,2] as const

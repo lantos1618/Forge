@@ -1,16 +1,27 @@
-import type {LiveCheckpoint} from "./StudyPlayback.ts"
+import type {LiveAudio,LiveCheckpoint} from "./StudyPlayback.ts"
 
 // Keep one extra frame beyond the viewer window for a tick already in flight.
 const MAX_FRAMES=601, MAX_BYTES=96*1024*1024
+const MONITOR_OVERHEAD=1024
 const INVALID="Invalid live solver checkpoint size"
 const EXPIRED="This solver checkpoint is no longer available. Select a more recent frame."
 
 type Inputs=Readonly<Record<string,number>>
+export interface PhysicalAudio {
+  readonly monitor:LiveAudio
+  readonly originMs:number
+  readonly frames:number
+}
 interface SavedFrame {
   readonly ms:number
   readonly targetMs:number
   readonly state:LiveCheckpoint
+  readonly physical?:PhysicalAudio
   readonly inputs:Inputs
+}
+
+function size(frame:SavedFrame) {
+  return frame.state.bytes+(frame.physical ? frame.physical.monitor.bytes ?? MONITOR_OVERHEAD : 0)
 }
 
 /** Private to one worker session. IDs never repeat across branches or resets.
@@ -26,10 +37,12 @@ export class LiveHistory {
   }
 
   save(frame:SavedFrame) {
-    if (!Number.isSafeInteger(frame.state.bytes) || frame.state.bytes<0) throw new RangeError(INVALID)
+    const physicalBytes=frame.physical?.monitor.bytes ?? MONITOR_OVERHEAD
+    if (!Number.isSafeInteger(frame.state.bytes) || frame.state.bytes<0 ||
+        !Number.isSafeInteger(physicalBytes) || physicalBytes<0) throw new RangeError(INVALID)
     const id=++this.sequence
     this.frames.set(id,frame)
-    this.bytes+=frame.state.bytes
+    this.bytes+=size(frame)
     let oldest=this.frames.keys().next().value!
     while (oldest!==id && (this.frames.size>MAX_FRAMES || this.bytes>MAX_BYTES)) {
       this.remove(oldest)
@@ -50,7 +63,7 @@ export class LiveHistory {
   }
 
   private remove(id:number) {
-    this.bytes-=this.get(id).state.bytes
+    this.bytes-=size(this.get(id))
     this.frames.delete(id)
   }
 }

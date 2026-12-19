@@ -1,14 +1,18 @@
 import type { FieldMesh } from "./StudyPlayback.ts"
 import type { MeshPart } from "./Engine.ts"
 import type { StressResult } from "./Studies.ts"
-import type { Pascals } from "./Units.ts"
+import type { Newtons, Pascals, Vec3 } from "./Units.ts"
 import { direction } from "./CoilMesh.ts"
+import { samplePressure, type PressureField, type StudySystem } from "./Systems.ts"
 
 export const barSections = Object.freeze(["Full", "Longitudinal", "Cross-section"])
 const FULL=0, LONG=1, CROSS=2, XYZ=3, MM_PER_M=1000, LOAD_STEPS=10
 const IDENTITY=[1,0,0,0] as const
 const BAD_INPUT="Expected a solved rectangular cantilever, section, positive displacement scale and yield stress"
 const BAD_CUT="Increase resolution to expose an interior grid plane"
+const PROBE="Pressure probe", PROBE_NOTE="One-way static beam", BAD_REFERENCE="A pressure probe needs a positive reference load"
+const BAD_LOAD="Expected a finite tip load in newtons"
+const MISSING_PRESSURE="Add a pressure field before the cantilever"
 
 type TipDisplay = {
   part: MeshPart
@@ -55,7 +59,7 @@ function skin(nx:number,ny:number,nz:number,section:number) {
 
 // The CAD mesh is in world metres. Sections and magnification apply only
 // to the display. Both live and recorded studies use these same nodes.
-function cantileverSurface(result:StressResult, display:TipDisplay) {
+export function cantileverSurface(result:StressResult, display:TipDisplay) {
   const {nx,ny,nz,field,displacements}=result
   const {part,rotation=IDENTITY,yieldStress,section=FULL,displacementScale=1}=display
   const count=(nx+1)*(ny+1)*(nz+1)
@@ -104,12 +108,34 @@ function cantileverSurface(result:StressResult, display:TipDisplay) {
   return function sample(ms:number,fraction:number) {
     const replacement:FieldMesh={
       ...shape(visible,fraction*displacementScale),
-      stressRatios:Float32Array.from(visible.triangles,id=>field[id]*fraction/yieldStress),
+      stressRatios:Float32Array.from(visible.triangles,id=>field[id]*Math.abs(fraction)/yieldStress),
     }
     return {ms, loadN:result.force*fraction, mm:tipMM*fraction,
-      peakStress:result.maxVonMises*fraction, yieldStress, replacement,
+      peakStress:result.maxVonMises*Math.abs(fraction), yieldStress, replacement,
       physical:()=>shape(full,fraction)}
   }
+}
+
+/** A one-way, quasi-static pressure probe. Supply the pressure-to-force
+ * mapping explicitly. The linear Tet4 reference solution sets compliance. */
+export function cantileverSystem(result:StressResult,display:TipDisplay,source:{
+  position:Vec3
+  load(pressure:number,units:PressureField["units"]):Newtons
+}):StudySystem {
+  if (!(result.force>0 && Number.isFinite(result.force))) throw new RangeError(BAD_REFERENCE)
+  const deform=cantileverSurface(result,display)
+  const resolution=`${result.elements} Tet4 · ${display.displacementScale ?? 1}× display`
+  return {name:PROBE,note:PROBE_NOTE,start:()=>({
+    resolution,
+    sample(frame) {
+      const field=frame.pressureField
+      if (!field) throw new Error(MISSING_PRESSURE)
+      const load=source.load(samplePressure(field,source.position),field.units)
+      if (!Number.isFinite(load)) throw new RangeError(BAD_LOAD)
+      const {ms,...outputs}=deform(frame.ms,load/result.force)
+      return outputs
+    },
+  })}
 }
 
 /** One equilibrium at the applied load. Supply the resolved rotation for a rotated bar. */

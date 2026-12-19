@@ -4,6 +4,7 @@
 #include "cad/chamber.hpp"
 #include "cad/qev.hpp"
 #include "cad/air.hpp"
+#include <limits>
 #include <optional>
 #include <memory>
 
@@ -58,6 +59,9 @@ struct GasSample {
     std::size_t joint{};
     double pressure{}; // Absolute Pa at the end of the substep
     double ventFlow{}; // Mean pilot vent flow in kg/s, zero for all other joints
+    // Mean gauge pressure on open sides and top of the exterior air grid.
+    // Only the pilot carries the reading. Missing samples differ from silence.
+    double exteriorPa=std::numeric_limits<double>::quiet_NaN();
 };
 struct Contact {
     BodyId a{}, b{};

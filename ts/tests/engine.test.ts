@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { test } from "node:test"
 import { b, u, Mate, Axis, Analysis, Integrator, createEngine, type Infer } from "../src/index.ts"
 import { Aluminium6061, Controls, createEnclosure, enclosure, Lightweight,
-         SlideSim, StopStress } from "../examples/enclosure.ts"
+         SlideSim, StopStress } from "../examples/02-enclosure.ts"
 
 const close = (actual: number, expected: number, tolerance: number) =>
   assert.ok(Math.abs(actual - expected) < tolerance, `${actual} vs ${expected}`)

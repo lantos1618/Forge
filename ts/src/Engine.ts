@@ -3,6 +3,7 @@ import { coilMesh } from "./CoilMesh.ts"
 import { createMechanism, type MechanismSpec } from "./Mechanism.ts"
 import { native, type Body, type SolidMesh } from "./Native.ts"
 import { motionFrames, sampleMotion, simulate, type Trace } from "./Simulation.ts"
+import { validatedPlaybackUI, type PlaybackUIFor } from "./StudyPlayback.ts"
 import { u, type Controls, type Infer, type Scalar, type Parts } from "./ModelBuilders.ts"
 import type { Model, PhysicsStudy, StressStudy, StressResult, Search, Candidate } from "./Studies.ts"
 
@@ -29,6 +30,7 @@ export interface MeshPart extends SolidMesh {
 type Studies<M extends Model, C extends Controls> = Record<string, StressStudy<M, Infer<C>>>
 interface Config<C extends Controls, M extends Model, S extends Studies<M, C>> {
   controls: C
+  playbackUI?: PlaybackUIFor<NoInfer<C>>
   model: (settings: Infer<C>) => M
   physics?: PhysicsStudy<M>
   mechanism?: (parts: M["parts"], settings: Infer<C>) => MechanismSpec
@@ -191,6 +193,7 @@ export function createEngine<C extends Controls, M extends Model, S extends Stud
   }])) as Solvers<S>
   return {
     set, optimize,
+    ...(config.playbackUI!==undefined && {playbackUI:validatedPlaybackUI(controls,config.playbackUI)}),
     get controls(): C { return controls },
     get joints(): M["jointsMap"] { return active().model.jointsMap },
     get hasPhysics() { return !!physics },

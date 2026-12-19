@@ -5,7 +5,15 @@ Choose **File → Loaded arm** in Forge. The left end of the arm is clamped. The
 - **Live** opens by default. Drag the ruler or change **Load N** to solve at a specific force. The arrow keys change the load by 1 N. **Space** plays or pauses a sweep. At 1× a complete sweep targets four seconds of viewing time. The axis is force in newtons. Each result is a static equilibrium. Changing dimensions or resolution rebuilds the finite-element mesh.
 - **Baked** prepares eleven load levels from zero to **Load N**. Drag the ruler or use **←** and **→** to compare them. The chart button jumps to the first sample with peak stress. Switching back to Live solves the force selected in **Load N**.
 
-The floating readout reports the actual volume mesh. At resolution 48 it uses **48 × 8 × 6 cells**, **13,824 four-node tetrahedra** and **3,087 nodes**. Render FPS counts presented frames. Simulation FPS counts new results in the last second and drops to zero between edits. The last solve time stays visible. Baked playback uses one linear solution scaled to eleven forces.
+The circular **Reset** arrow immediately left of **Play** or **R** pauses the sweep at its lowest load. In Live this solves at 0 N. In Baked it returns to the first saved result and keeps the selected maximum.
+
+The floating readout reports the actual volume mesh. At resolution 48 it uses **48 × 8 × 6 cells**, **13,824 four-node tetrahedra** and **3,087 nodes**. Render FPS counts presented frames. Solver updates/s counts new results in the last second and drops to zero between edits. The last solve time stays visible. Baked playback uses one linear solution scaled to eleven forces.
+
+## Frequency view
+
+Click the **waveform** button in Live or Baked for the first three unloaded bending frequencies in the load plane. The default model gives approximately **1.06, 6.66 and 18.7 kHz**. Lengthening the arm lowers these frequencies. The load sweep consists of independent equilibria, so changing its playback speed or the applied load leaves the estimates unchanged.
+
+The [model](../ts/examples/01-loaded-arm.ts) uses an [Euler–Bernoulli cantilever approximation](https://emweb.unl.edu/Mechanics-Pages/Scott-Whitney/325hweb/Beams.htm) based on the span, cross section, density and Young’s modulus. It assumes a rigid clamp and neglects preload, shear and rotary inertia. Expect larger errors for short, thick arms and higher modes. The panel reports natural frequencies only. The static stress solve supplies no vibration amplitudes or microphone recording.
 
 ## Controls
 
@@ -25,7 +33,7 @@ The aluminium uses an illustrative elastic modulus of 69 GPa, Poisson ratio of 0
 
 ## Build a study
 
-The [design](../ts/examples/loaded-arm.ts) registers a linear static study on one uncut rectangular extrusion. Positive force acts along local −Z. The native [Tet4 solver](../cpp/src/fea_tet4.cpp) fixes all degrees of freedom on the minimum-X face and integrates uniform traction over the maximum-X face. For a different design, replace `parts.arm` with the solid you want to study.
+The [design](../ts/examples/01-loaded-arm.ts) registers a linear static study on one uncut rectangular extrusion. Positive force acts along local −Z. The native [Tet4 solver](../cpp/src/fea_tet4.cpp) fixes all degrees of freedom on the minimum-X face and integrates uniform traction over the maximum-X face. For a different design, replace `parts.arm` with the solid you want to study.
 
 ```ts
 const tip = b.stress(model, {
@@ -47,7 +55,7 @@ From `ts/`, run the following with the native addon built. At one quarter of the
 
 ```sh
 node --input-type=module <<'JS'
-import createArm from "./examples/loaded-arm.ts"
+import createArm from "./examples/01-loaded-arm.ts"
 const design = createArm()
 const { nx, ny, nz, field, axialStress, displacements } = await design.stress.tip.solve()
 const x = Math.floor(nx / 4), y = Math.floor(ny / 2)

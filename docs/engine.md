@@ -21,13 +21,13 @@ Changing the cams, stroke, clearance, exhaust model, initial RPM or starting ang
 
 ## Turn the crank
 
-Choose **Front** or **Iso** in **Live**. Drag the blue flywheel or crank around the shaft. A spring and damper apply up to 10 N·m of torque. Holding the pointer brakes the shaft. Pull forward to turn it again and release to coast. A drag starts a paused simulation. Edge-on views orbit instead. Backward motion applies a brake because the integrator advances only in the forward direction.
+Choose **Front** or **Iso** in **Live**. Drag the blue flywheel or crank around the shaft. A drag starts a paused simulation. Edge-on views orbit instead. The pointer's angular travel over wall time sets the signed shaft speed. Turning backwards pumps the gas without triggering spark. Holding still stops the crank. Release while turning to coast, or press **R** to return to the configured starting speed.
 
-The model API accepts an unwrapped crank target in degrees through `study.grabCrank(targetDeg)`. Call `study.grabCrank(null)` to release. Port flow and the simulation clock continue while held at rest. `gripWorkJ` and `detentLossJ` report hand work and energy lost in stopping at a discrete crank position.
+Both engine examples accept an unwrapped angle and signed speed through `study.grabCrank(targetDeg, driveRpm)`. For example, from 405° use `study.grabCrank(360, -30)` to turn back 45° at 30 rpm. Manual steps span at most one degree or 2 ms, whichever comes first. The crank stops at its target. A speed of zero holds the current position. Call `study.grabCrank(null)` to release. Angle-only calls retain the torque-limited spring and damper. Port flow and the simulation clock continue while held. `gripWorkJ` and `detentLossJ` track hand work and stopping losses.
 
 ## Run and inspect
 
-- **Live** starts paused. **Space** toggles playback and **→** solves one degree. Drag the ruler to inspect recent poses. The end button returns to the latest solved time. The worker integrates up to the starting crank angle, then advances on demand until paused or stalled. To recover from a stall, reopen the throttle and click restart.
+- **Live** starts paused. **Space** toggles playback and **→** solves one degree. Drag the ruler to inspect recent poses. The end button returns to the latest solved time. The worker integrates up to the starting crank angle, then advances on demand until paused or stalled. To recover from a stall, reopen the throttle, click **Reset** immediately left of **Play** and press **Space**.
 - **Try a different load.** Scrub back, change **Load** and press **Space**. The edit restores the selected crank position, shaft energy, cylinder charge, ignition state, work totals and any active 3D exhaust field. The next step uses the new brake torque. The restored engine starts with the hand grip released. **Run here** starts solving directly from the selected frame. Either action replaces the later history once accepted. **Play** alone reviews the recorded poses and sound. [Checkpoint details](runtime.md#branch-from-a-live-checkpoint)
 - **Baked** opens **Bake settings**. Set **Cycles** (1–108) and press **Bake** to calculate the recording. Press **Space** to play motion and sound together. Drag the timeline or step between saved poses with **←** and **→**. The bolt seeks the next spark and wraps around. The chart icon finds peak cylinder pressure. **Tools** exports the current pose.
 - Edit settings while replaying a recording. **Showing previous bake** means the new values are staged. **Bake again** replaces the recording after the solve succeeds. Edits during that solve are kept for the following bake. Returning to **Live** uses the edited settings and starts a fresh study.
@@ -37,12 +37,12 @@ The pressure gauge colours the cylindrical charge between the piston and head by
 
 ## Define a bake in code
 
-Choose **File → Code** (⌘E) and edit `bakePlan` at the top of [engine.ts](../ts/examples/engine.ts). The default 27 cycles last about a second at the default operating point. RPM changes the duration, and a stall ends the recording early. The sidebar overrides the starting settings for the current session. Saving the file changes the defaults for future runs.
+Choose **File → Code** (⌘E) and edit `bakePlan` at the top of [08-engine.ts](../ts/examples/08-engine.ts). The default 27 cycles last about a second at the default operating point. RPM changes the duration, and a stall ends the recording early. The sidebar overrides the starting settings for the current session. Saving the file changes the defaults for future runs.
 
 To run a one-off experiment from TypeScript, pass overrides to `recording()`. This example closes the throttle partway at 250 ms and reopens it under greater load at 650 ms.
 
 ```ts
-import createEngineStudy from "./examples/engine.ts"
+import createEngineStudy from "./examples/08-engine.ts"
 
 const engine = createEngineStudy()
 const take = engine.recording({
@@ -61,7 +61,7 @@ Keyframe times use simulated milliseconds from the start of the recording. Each 
 
 ## Listen to the outlet
 
-The speaker starts on. **Live** and **Baked** share the mute setting. Listen at 1× for the original pitch. The worker generates 48 kHz mono audio from the intervening crank steps. The live queue buffers about 50 ms. Pausing or stepping stops sound. Seeking and resuming uses the corresponding point in the waveform. If the bar shows **Crank stopped**, press **R** in Live to restart with the current settings.
+The speaker starts on. **Live** and **Baked** share the mute setting. Enable the **ear 1×** button to keep the original pitch at any motion speed. In slow Live runs, sound arrives in short bursts. Replay from retained history or choose Baked to hear a continuous clip. The worker generates 48 kHz mono audio from the intervening crank steps. The live queue buffers about 50 ms. Pausing or stepping stops sound. Seeking and resuming uses the corresponding point in the waveform. Press **R** to reset and pause. Live starts a fresh run with the current settings. Baked returns to the first frame of the existing recording.
 
 Choose **Exhaust** under Inputs to compare the three paths.
 
@@ -79,7 +79,9 @@ This is a **near-field pressure trace**. It includes local flow pressure. The co
 
 ## Choose a listener
 
-Use the microphone beside the speaker in the engine or burst-disk study. **Camera** mixes the exterior source with [housing vibration](motion.md#how-housing-sound-is-calculated) and adjusts the level with viewing distance. **Original monitor** isolates the original source. **Chamber mic** follows the centre of the gas volume and uses changes in its uniform simulated pressure. Switch listeners during a live run, while reviewing history or in Baked. The spectrum uses the selected signal before camera attenuation. The camera uses a distance estimate for the existing exterior signal, with no additional propagation solve.
+With **Exhaust → 3D air**, open the microphone menu and choose **3D camera mic · probe pressure · 1×**. The [camera microphone](runtime.md#camera-microphone) propagates the normalized audio from the near-field pressure probe through uniform air. It samples the wave at the viewport listener. Live updates the position between blocks. Replay a recording to hear it from a new position. The spectrum includes this propagation.
+
+**Camera** mixes the exterior source with [housing vibration](motion.md#how-housing-sound-is-calculated) and adjusts the level with viewing distance. **Original monitor** isolates the source. **Chamber mic** follows the uniform cylinder pressure. Switch listeners during a live run, while reviewing history or in Baked.
 
 ## Navigate the graphs
 
@@ -87,13 +89,15 @@ Click the waveform icon to inspect the signal even while muted. Open **ⓘ** ind
 
 | Gesture | Effect |
 | --- | --- |
-| Scroll or pinch in either graph | Zoom frequency around the pointer |
+| Drag a rectangle in the spectrogram | Zoom to the selected time interval and frequency band. Drag horizontally or vertically to zoom one axis. |
+| Pinch inside the spectrogram | Zoom both axes around the pointer |
+| Scroll in either graph or pinch in Spectrum | Zoom frequency around the pointer |
 | Option-scroll over the spectrogram or scroll on its time labels | Zoom the time axis |
-| Drag in a plot | Pan the zoomed axes |
+| Shift-drag in the spectrogram or drag in Spectrum | Pan the zoomed axes |
 | Click the spectrogram in Baked or paused/replaying Live history | Seek motion and sound to that time while keeping the current play or pause state |
 | Double-click the plot or choose **Reset view** | Restore the whole range |
 
-While solving, **Live** displays the latest 4.8 seconds of audio. Zero marks the latest analysed window. Pausing or scrubbing back shows the retained audio against simulated time. The cursor follows playback. Forge keeps generating audio when muted, so you can rewind, unmute and listen. Replay at the original speed to hear the recorded pitch. **Baked** analyses the original 48 kHz waveform even in slow motion. **Spectrum** uses up to 4,096 samples (85.3 ms) around the playhead in recordings and the latest second during live solving. It reports the strongest peak over 15 Hz–20 kHz. **Mower reference** adds the fixed recording trace. **Compare runs…** opens the saved comparison below.
+While solving, **Live** displays the latest 4.8 seconds of audio. Zero marks the latest analysed window. Pausing or scrubbing back shows the retained audio against simulated time. The cursor follows playback. Forge keeps generating audio when muted, so you can rewind, unmute and listen. The ear button selects which recorded signal the waveform panel analyses. **Baked** analyses the original 48 kHz waveform even in slow motion. **Spectrum** uses up to 4,096 samples (85.3 ms) around the playhead in recordings and the latest second during live solving. It reports the strongest peak over 15 Hz–20 kHz. **Mower reference** adds the fixed recording trace. **Compare runs…** opens the saved comparison below.
 
 The [spectrogram](../cpp/viewer/Spectrogram.hpp) uses centred Hann windows of 4,096 samples for lower frequencies and 1,024 for higher frequencies with twofold zero padding. Live emits a column every 10 ms with about 43 ms lookahead. Baked distributes 480 columns over the clip. Colour spans −90 to −15 dBFS with a full-scale sine as reference. The [spectrum](../cpp/viewer/Spectrum.hpp) removes the mean and uses a Hann window and a 65,536-point FFT. The viewer analyses PCM before device buffering and system volume.
 
@@ -119,7 +123,7 @@ The saved spectrogram uses an 8,192-sample Hann window, 16,384-point FFT and 4 m
 
 ## What drives the motion
 
-[EngineCycle](../ts/src/EngineCycle.ts) integrates uniform ideal gas and the slider crank in one-degree steps. The [geometry](../ts/examples/engine.ts) supplies the piston, wrist pin and rod masses, flywheel dimensions and rotating mounts. Exact linkage kinematics set piston descent, volume and the rod angle. Positive piston velocity points downwards. Net gas work against atmospheric back pressure and the shaft load changes kinetic energy. The rod is a uniform slender rod. Bearings, small journals and crank web inertia are omitted.
+[EngineCycle](../ts/src/EngineCycle.ts) integrates uniform ideal gas and the slider crank in one-degree steps. The [geometry](../ts/examples/08-engine.ts) supplies the piston, wrist pin and rod masses, flywheel dimensions and rotating mounts. Exact linkage kinematics set piston descent, volume and the rod angle. Positive piston velocity points downwards. Net gas work against atmospheric back pressure and the shaft load changes kinetic energy. The rod is a uniform slender rod. Bearings, small journals and crank web inertia are omitted.
 
 Each step splits volume change into two adiabatic intervals with heat release or gas exchange at the midpoint. The intake reservoir is at 1 bar absolute and 298.15 K. The gas has a fixed heat-capacity ratio of 1.4. The smaller of the valve curtain area and free port area around the stem limits flow, with an assumed discharge coefficient of 0.7. The intake also sees the projected butterfly opening. Flow follows the pressure gradient and [chokes at the sonic condition](https://www1.grc.nasa.gov/beginners-guide-to-aeronautics/mass-flow-rate-equations/). Residual gas carries into the next stroke.
 
@@ -131,7 +135,7 @@ From `ts/`, after building the native addon, use Node.js to inspect one complete
 
 ```sh
 node --input-type=module - <<'JS'
-import create from "./examples/engine.ts"
+import create from "./examples/08-engine.ts"
 const engine = create()
 engine.set({ crankAngleDeg: 0, throttlePct: 70, camDurationDeg: 200 })
 const cycle = engine.cycle()

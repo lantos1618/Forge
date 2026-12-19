@@ -11,7 +11,7 @@ namespace {
 using viewer::Camera;
 using viewer::View;
 constexpr auto failure = "Camera projection check failed";
-constexpr auto success = "Camera passed: presets, fit, orbit, pan, cursor zoom, listener placement, Metal depth, free air and gas temperatures";
+constexpr auto success = "Camera passed: presets, inset fit, orbit, pan, cursor zoom, listener placement, Metal depth, free air and gas temperatures";
 constexpr float tolerance = 0.001f;
 constexpr float width = 1000, height = 600;
 constexpr simd_float3 origin{0, 0, 0};
@@ -228,6 +228,8 @@ void gasTemperature() {
 
 void fitAroundControls() {
     constexpr float top=56, bottom=152;
+    constexpr float widgetWidth=256, margin=16, occupied=widgetWidth+margin;
+    constexpr float narrowWidth=2*occupied+1, oversubscribedWidth=occupied/2;
     const simd_float3 rod={5,5,80};
     Camera c;
     c.resize(width,height);
@@ -235,6 +237,19 @@ void fitAroundControls() {
     c.fit(offset-rod,offset+rod,top,bottom);
     near(c.project(offset).y,(height+top-bottom)/2);
     check(c.project(offset+rod).y>top && c.project(offset-rod).y<height-bottom);
+
+    for (float left : {0.f,occupied}) for (float right : {0.f,occupied}) {
+        c.fit(offset-box,offset+box,top,bottom,left,right);
+        near(c.project(offset).x,(width+left-right)/2);
+        near(c.project(offset).y,(height+top-bottom)/2);
+        check(c.project(offset-box).x>left && c.project(offset+box).x<width-right);
+    }
+    c.resize(narrowWidth,height);
+    c.fit(offset-box,offset+box,top,bottom,occupied,occupied);
+    check(c.project(offset-box).x>occupied && c.project(offset+box).x<narrowWidth-occupied);
+    c.resize(oversubscribedWidth,height);
+    c.fit(offset-box,offset+box,top,bottom,occupied);
+    check(c.project(offset-box).x>=0 && c.project(offset+box).x<=oversubscribedWidth);
 }
 
 void studyProjection() {

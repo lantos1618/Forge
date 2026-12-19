@@ -3,7 +3,7 @@
 #include <cmath>
 
 namespace viewer::readouts {
-inline NSString *const measurement=@"%@ %.*f", *const withUnit=@"%@ %@", *const separator=@"   ·   ";
+inline NSString *const decimal=@"%.*f", *const withUnit=@"%@ %@", *const separator=@"   ·   ";
 inline NSString *const lineBreak=@"\n";
 inline constexpr NSInteger maxDigits=6;
 inline constexpr NSUInteger perRow=4;
@@ -23,6 +23,19 @@ inline NSArray<NSDictionary *> *defaults() {
     return fields;
 }
 
+// Use the same units and rounding in sidebar panels and the status footer.
+inline NSString *formattedValue(NSDictionary *spec, NSDictionary *sample) {
+    NSString *key=spec[field::readoutKey], *unit=spec[field::unit];
+    NSNumber *number=key ? sample[key] : nil;
+    if (![number isKindOfClass:NSNumber.class]) return nil;
+    const double scale=spec[field::multiplier] ? [spec[field::multiplier] doubleValue] : 1;
+    const double value=number.doubleValue*scale;
+    const NSInteger digits=[spec[field::digits] integerValue];
+    if (!std::isfinite(value) || digits<0 || digits>maxDigits) return nil;
+    NSString *text=[NSString stringWithFormat:decimal,int(digits),value];
+    return unit.length ? [NSString stringWithFormat:withUnit,text,unit] : text;
+}
+
 // Model code supplies field names and units only. Formatting, separators,
 // precision bounds and the treatment of absent fields belong to the host.
 inline NSString *format(NSArray<NSDictionary *> *specs,NSDictionary *sample) {
@@ -31,16 +44,8 @@ inline NSString *format(NSArray<NSDictionary *> *specs,NSDictionary *sample) {
     NSString *phase=sample[field::phaseLabel];
     if ([phase isKindOfClass:NSString.class] && phase.length) [lines addObject:phase];
     for (NSDictionary *spec in specs) {
-        NSString *key=spec[field::readoutKey], *label=spec[field::label], *unit=spec[field::unit];
-        NSNumber *number=key ? sample[key] : nil;
-        if (!label.length || ![number isKindOfClass:NSNumber.class]) continue;
-        const auto scale=spec[field::multiplier] ? [spec[field::multiplier] doubleValue] : 1;
-        const double value=number.doubleValue*scale;
-        if (!std::isfinite(value)) continue;
-        const NSInteger digits=[spec[field::digits] integerValue];
-        if (digits<0 || digits>maxDigits) continue;
-        auto text=[NSString stringWithFormat:measurement,label,int(digits),value];
-        [lines addObject:unit.length ? [NSString stringWithFormat:withUnit,text,unit] : text];
+        NSString *label=spec[field::label], *text=formattedValue(spec,sample);
+        if (label.length && text) [lines addObject:[NSString stringWithFormat:withUnit,label,text]];
     }
     if (lines.count<=perRow) return lines.count ? [lines componentsJoinedByString:separator] : nil;
     auto first=[lines subarrayWithRange:NSMakeRange(0,perRow)];

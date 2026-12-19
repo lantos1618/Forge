@@ -56,7 +56,7 @@ async function execute({ op, values = {}, study, tool, part, solved, maxSamples,
       time,front,peakPressure:Math.max(...pressure),meanReacted:reacted.reduce((a,b)=>a+b,0)/reacted.length,
     }))}
   }
-  const engine: ReturnType<typeof createEngine> & { materialLabel?:string, recording?():Study | Promise<Study> } = await model.default()
+  const engine: ReturnType<typeof createEngine> & { materialLabel?:string, recording?(options?:{metricsOnly:boolean}):Study | Promise<Study> } = await model.default()
   engine.set(values)
   switch (op) {
     case OP.resolve: {
@@ -71,7 +71,7 @@ async function execute({ op, values = {}, study, tool, part, solved, maxSamples,
     case OP.trace: {
       if (!engine.recording) return engine.physics.trace(maxSamples)
       const budget=sampleLimit(maxSamples)
-      const {samples}=await engine.recording()
+      const {samples,dimensionless}=await engine.recording({metricsOnly:true})
       const last=samples.length-1
       const stride=Math.max(1,Math.ceil(last/(budget-1)))
       const indices=samples.map((_,i)=>i).filter(i=>i===last || i%stride===0)
@@ -88,8 +88,10 @@ async function execute({ op, values = {}, study, tool, part, solved, maxSamples,
         if (nearest>=0) indices[nearest]=i
       }
       const frames=indices.sort((a,b)=>a-b).map(i=>samples[i])
-      return {materialLabel:engine.materialLabel,...(samples[0].loadN===undefined && {duration:samples[last].ms*SECONDS_PER_MS}), steps:last,
-        samples:frames.map(({replacement,physical,poses,gas,vectors,probePa,ms,...metrics})=>({...metrics,...(metrics.loadN===undefined && {time:ms*SECONDS_PER_MS})}))}
+      const timed=dimensionless || samples[0].loadN===undefined
+      return {materialLabel:engine.materialLabel,...(timed && {duration:samples[last].ms*SECONDS_PER_MS}), steps:last,
+        ...(dimensionless && {dimensionless}),
+        samples:frames.map(({replacement,physical,poses,gas,chambers,volumeData,vectors,probePa,tailPa,tailM3s,ms,...metrics})=>({...metrics,...(timed && {time:ms*SECONDS_PER_MS})}))}
     }
     case OP.mechanism:
       return runMechanism(engine.mechanism, actions)

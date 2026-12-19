@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import { strFromU8, unzipSync } from "fflate"
-import createLever from "../examples/lever.ts"
+import createLever from "../examples/04-lever.ts"
 import { indexedMesh } from "../plugins/Mesh.ts"
 import { stl } from "../plugins/Stl.ts"
 import { coilMesh } from "../src/CoilMesh.ts"

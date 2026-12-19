@@ -4,6 +4,52 @@ A 1,500-step guided slide took **85.2 µs** in C++ and **94.3 µs** through Type
 
 Measured on an Apple M2 Pro running macOS 26.6.2, with Apple Clang 21.0.0 and Node 24.24.0. All timings are observations on this machine. Re-run the commands below to compare a change.
 
+## 3D wave playback
+
+**96 × 24 × 24** was the largest selectable grid that kept pace in every measured Live run with the [flexible beam](../ts/examples/10-detonation-wave.ts). At 128 × 32 × 32 the median was almost 1× but two of five runs missed the latency budget. The default 64 × 16 × 16 retains more rewind history. For higher spatial detail, try Baked.
+
+The [clock](../ts/src/WaveStudy.ts) requests 100 outputs spaced 0.022 dimensionless units apart. At 1× this takes 2.2 wall seconds, or 45.45 updates/s. A pass requires at least 0.98 units/s through the last GPU draw and a 95th-percentile worker round trip of at most 22 ms. This measures playback speed. The model has no conversion to physical seconds.
+
+| Flexible beam grid | GPU mean ms | Rate | Updates/s | Round trip p95 ms | Worst run p95 ms | Passed |
+|---|---:|---:|---:|---:|---:|---:|
+| 64 × 16 × 16 | 1.69 | 0.988× | 45.25 | 11.76 | 11.76 | 1/1 |
+| 80 × 20 × 20 | 2.85 | 0.995× | 45.32 | 9.57 | 9.57 | 1/1 |
+| 96 × 24 × 24 | 2.55 | 0.993× | 45.30 | 8.67 | 15.54 | 5/5 |
+| 128 × 32 × 32 | 6.68 | 0.989× | 45.20 | 17.76 | 28.30 | 3/5 |
+| 144 × 36 × 36 | 10.19 | 0.986× | 45.01 | 24.53 | 38.06 | 2/5 |
+| 160 × 40 × 40 | 13.97 | 0.925× | 42.17 | 33.77 | 63.12 | 2/5 |
+| 176 × 44 × 44 | 16.63 | 0.575× | 26.16 | 62.20 | 64.87 | 0/3 |
+| 192 × 48 × 48 | 17.98 | 0.606× | 27.56 | 50.11 | 88.00 | 0/5 |
+| 208 × 52 × 52 | 21.25 | 0.540× | 24.59 | 55.36 | 68.73 | 0/3 |
+| 224 × 56 × 56 | 28.91 | 0.443× | 20.14 | 67.00 | 173.40 | 0/3 |
+| 240 × 60 × 60 | 32.31 | 0.185× | 8.39 | 183.98 | 183.98 | 0/1 |
+| 256 × 64 × 64 | 38.02 | 0.195× | 8.85 | 177.06 | 177.06 | 0/1 |
+| 288 × 72 × 72 | 50.09 | 0.277× | 12.61 | 99.84 | 99.84 | 0/1 |
+| 320 × 80 × 80 | 81.05 | 0.218× | 9.93 | 116.17 | 116.17 | 0/1 |
+
+The [62 Live runs](results/wave-coupled-m2-pro.jsonl) include flexible, rigid and empty cases on the Apple M2 Pro. Each warms for ten steps and resets. Rate, updates/s and round-trip p95 in the table are medians of the flexible runs. The worker includes the solver, field transfer, state snapshot and beam mesh. End-to-end rate includes the production player, section widget, history and Metal drawing at 2400 × 1468 with 4× MSAA. The renderer completed draws for 99–100 distinct outputs per run. Most runs had no confirmed display timestamps, so these rates describe simulation throughput rather than screen refresh.
+
+Timing varied between sweeps. The last four series used the final adaptive pressure legend and bracketed the fixed and empty tests with two flexible runs. At 192 × 48 × 48 the empty grid took 18.00 ms at p95, the locked beam took 30.76 ms and the moving beam took 28.30 and 27.12 ms. The spread makes it difficult to isolate the cost of motion from the cost of solving around a solid. Avoid interpreting the single high-resolution runs as a smooth scaling curve.
+
+The [native benchmark](results/wave-coupled-native-m2-pro.jsonl) records command-buffer GPU execution separately. At 96 × 24 × 24, stepping, field copy, snapshot and scalar scan took 7.46 ms at p95. At 128 × 32 × 32 these took 15.28 ms. The GPU column comes from this separate sweep. It excludes worker transport and drawing.
+
+The [Metal regression](tests/wave_metal_test.cpp) at width 64 compares every frame against the double-precision CPU reference. Maximum RMS difference across pressure and reaction progress was 3.74 × 10⁻⁷. The absolute mass residual was 4.34 × 10⁻⁸ and the energy residual was 3.45 × 10⁻⁷ after accounting for open-end fluxes, bending energy and damping. Restoring frame 50 and advancing to frame 100 reproduced the final Metal state exactly. Peak pressures vary with grid size. The solver agreement does not establish mesh convergence or physical accuracy.
+
+The earlier [Live](results/wave-live-m2-pro.jsonl) and [native](results/wave-native-m2-pro.jsonl) results measured an unobstructed volume or a one-way static pressure probe. Their 224 × 56 × 56 playback limit predates the moving boundary.
+
+Run from the repository root on macOS with the TypeScript dependencies installed.
+
+```sh
+make -C cpp addon
+(cd ts && node bench-wave.ts --backend metal --beam flexible)
+make -s -C cpp -f bench/wave_viewer.mk wave-viewer BACKEND=2 BEAM=1 CHOICES=all
+make -s -C cpp -f bench/wave_viewer.mk wave-viewer BACKEND=2 BEAM=1 CHOICES="2 3 4 5 6 7 8 9 9 8 7 6 5 4 3 2"
+make -s -C cpp -f bench/wave_viewer.mk wave-viewer BACKEND=2 BEAM=2 CHOICES="7 5 4 3 2"
+make -s -C cpp -f bench/wave_viewer.mk wave-viewer BACKEND=2 BEAM=0 CHOICES="2 3 4 5 7"
+```
+
+`CHOICES` takes indices into `waveGrids`. Use `BACKEND=1` for CPU or `BACKEND=2` to require Metal. `BEAM` selects empty (0), flexible (1) or rigid (2).
+
 ## 3D air at 300 bar
 
 The **3 mm uniform** grid was the fastest option in the [paired comparison](results/lod-300bar.json). It advanced 32 simulated milliseconds in **334 ms** on the M2 Pro. That is **0.096× real time**, about 10.5 seconds of wall time for each simulated second at that average rate. The same workload took 468 ms in the previous benchmark below. Clocks and system load vary between runs.
@@ -52,7 +98,7 @@ npm run bench:air -- --backend all --spacing 2 --repeats 3
 
 [Benchmark source](../ts/bench-air.ts) · [3 mm results](results/coupled-300bar-3mm.json) · [2 mm results](results/coupled-300bar-2mm.json) · [Processor assignments](../docs/motion.md#where-forge-runs-the-physics)
 
-The [valve](../ts/examples/qev.ts) starts with both chambers at 1 bar absolute, a 300 bar absolute supply, the gate clear and the sheet free to move. Each trial fills for 24 simulated ms, switches to vent and advances another 8 ms. Real time would take **32 ms**. The fastest median on the M2 Pro took **468 ms** or **0.0684× real time**.
+The [valve](../ts/examples/07-qev.ts) starts with both chambers at 1 bar absolute, a 300 bar absolute supply, the gate clear and the sheet free to move. Each trial fills for 24 simulated ms, switches to vent and advances another 8 ms. Real time would take **32 ms**. The fastest median on the M2 Pro took **468 ms** or **0.0684× real time**.
 
 | Grid | Solver | Fill | Vent | Full cycle | Simulated ms per wall second | Wall time / simulated time |
 | --- | --- | ---: | ---: | ---: | ---: | ---: |

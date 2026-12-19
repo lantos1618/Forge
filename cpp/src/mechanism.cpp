@@ -555,8 +555,11 @@ struct System::World {
     void sampleGas(double seconds,std::vector<GasSample>& trace) const {
         for (std::size_t i=0;i<chambers.size();++i) {
             if (const auto* gas=gasAt(i)) {
-                const auto vent=valve && config.quickExhaust->pilot==i ? valve->ventFlow : 0.;
-                trace.push_back({seconds,i,gas->pressure,vent});
+                const bool pilot=valve && config.quickExhaust->pilot==i;
+                trace.push_back({seconds,i,gas->pressure,pilot ? valve->ventFlow : 0.});
+                if (pilot && domain)
+                    trace.back().exteriorPa=accelerator ? accelerator->exteriorPressurePa(*domain)
+                                                        : domain->exteriorPressurePa();
             }
         }
     }
@@ -913,7 +916,7 @@ const State& System::advance(double seconds,std::vector<GasSample>* trace) {
         else world_->update(h);
         i+=advanced;
         // The clock follows the requested duration, avoiding float-step
-        // drift. Read only chamber values already available on the CPU.
+        // drift. Sample completed substeps without publishing the full grid.
         if (trace) world_->sampleGas(seconds*(double(i)/count),*trace);
         const double interval=double(h)*advanced;
         if (const auto& v=world_->valve) {

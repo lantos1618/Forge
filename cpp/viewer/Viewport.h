@@ -1,7 +1,12 @@
 #pragma once
 #import <MetalKit/MetalKit.h>
 #include "Camera.hpp"
+#include "ScalarSlice.hpp"
 #include <vector>
+
+// Emitted only when the listener's world position changes, after the
+// camera has completed fit, gesture and resize updates for the frame.
+inline NSNotificationName const ForgeListenerMoved=@"ForgeListenerMoved";
 
 enum class PressureMode { Off, Volume, Slice };
 // Chamber pose in current world coordinates (mm). The slice normal is
@@ -19,12 +24,13 @@ namespace cad::air { struct State; }
 
 @interface Viewport : MTKView
 @property(nonatomic,copy) void (^picked)(NSInteger);
+@property(nonatomic,copy) void (^probeSlice)(simd_uint3 cell);
 @property(nonatomic,copy) void (^orbited)(void);
 // Metal presentation time in monotonic seconds, delivered on the main thread.
 @property(nonatomic,copy) void (^framePresented)(double atSeconds);
 // Zero starts a turn. Unwrapped degrees are relative to the original grip.
 // Releasing the mouse or losing focus ends the gesture with nil.
-@property(nonatomic,copy) void (^crankDrag)(NSNumber *deltaDegrees);
+@property(nonatomic,copy) void (^crankDrag)(NSNumber *deltaDegrees,NSTimeInterval eventTime);
 // The grab and its target are world points in millimetres. Body indices
 // correspond to the ordered list of rigid roots in the resolved scene.
 @property(nonatomic,copy) void (^grabBegan)(NSUInteger body, simd_float3 worldPoint);
@@ -35,7 +41,9 @@ namespace cad::air { struct State; }
 @property(nonatomic,copy) NSArray<NSNumber *> *studyVectors;
 // Axial chamber for recorded motion. Base Z, height, radius (m) and pressure (Pa).
 // Supply the solved gas temperature for thermal colour or nil for pressure.
-- (void)applyStudyGas:(NSArray<NSNumber *> *)gas temperatureK:(NSNumber *)temperature;
+// When chambers are supplied, render all their world-space bores.
+- (void)applyStudyGas:(NSArray<NSNumber *> *)gas temperatureK:(NSNumber *)temperature
+              chambers:(NSArray<NSDictionary *> *)chambers;
 @property(nonatomic) BOOL showStudyVectors;
 // Color solved wire and flexure stresses relative to the material's yield.
 @property(nonatomic) BOOL showStress;
@@ -56,6 +64,11 @@ namespace cad::air { struct State; }
 - (void)applyPressure:(const std::vector<PressureField>&)fields;
 // Range is symmetric about ambient in K when ambientK is positive, otherwise Pa.
 - (void)applyAir:(const cad::air::State *)state range:(float)range ambientK:(float)ambientK;
+// Two interleaved Float32 channels (pressure, reacted fraction), X fastest.
+// Bounds refer to outer faces. Layer and probe use zero-based cell indices.
+- (void)applyScalarSlice:(NSData *)values shape:(simd_uint3)shape lowerMM:(simd_float3)lower
+                 upperMM:(simd_float3)upper plane:(SlicePlane)plane layer:(unsigned)layer
+                 mixture:(BOOL)mixture pressureMax:(float)limit probe:(simd_uint3)probe;
 - (void)cancelGrab;
 // World millimetres. The marker follows the projected location through
 // camera changes and stays visible through the chamber walls.

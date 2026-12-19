@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import createQev, { exhaustTop, experiment, mechanism, model, outlet } from "../examples/qev.ts"
+import createQev, { exhaustTop, experiment, mechanism, model, outlet } from "../examples/07-qev.ts"
 import { AirChannel, airCell, Axis, b, createEngine, Mate, u,
   type AirOutlet, type AirState, type Mechanism } from "../src/index.ts"
 

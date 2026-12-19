@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import createBurstDisk from "../examples/burst-disk.ts"
+import createBurstDisk from "../examples/06-burst-disk.ts"
 import { definePlugin,runModes } from "../src/index.ts"
 import { session } from "../viewer.ts"
 

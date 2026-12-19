@@ -12,7 +12,7 @@ npm run build
 node agent.ts --jobs 2
 ```
 
-The default model is the [enclosure](examples/enclosure.ts). Paste the following lines into the process. You can keep sending jobs after a reply. Close stdin to finish.
+The default model is the [enclosure](examples/02-enclosure.ts). Paste the following lines into the process. You can keep sending jobs after a reply. Close stdin to finish.
 
 ```jsonl
 {"id":"catalog","op":"describe"}
@@ -31,7 +31,7 @@ The input requires an `id` (string or safe integer) and an `op`. Give each job a
 
 | Operation | Request options | Successful result |
 | --- | --- | --- |
-| `wave` | Optional `cells` (200, 400 or 800), `reactive` (Boolean) | Runs the complete dimensionless [1D wave study](../docs/motion.md#reactive-wave-benchmark). Returns domain bounds, mass and energy balances, and `frames` of `time`, `front`, `peakPressure` and `meanReacted`. Omit model settings. Use the TypeScript `waveBenchmark` function for full fields. |
+| `wave` | Optional `cells` (200, 400 or 800), `reactive` (Boolean) | Runs the complete dimensionless [1D reference](../docs/motion.md#one-dimensional-reference). Returns domain bounds, mass and energy balances, and `frames` of `time`, `front`, `peakPressure` and `meanReacted`. Omit model settings. Use the TypeScript `waveBenchmark` function for full fields. |
 | `describe` or `schema` | | Control names, bounds and values, available operations, `hasPhysics` for guided motion, `hasMechanism` for 3D rigid bodies, stress study names, tools and indexed parts with assembly paths. Models with `hasMechanism` also return `mechanism.bodies` with each root's name and fixed flag, plus `mechanism.joints` with each joint's name, kind and endpoint names `a` and `b`. `mechanism.coils` gives the method, rate in N/m, mass in kg, peak stress per metre of compression and yield strength in Pa. |
 | `resolve` | | Total `mass` in kg, geometric degrees of freedom, residual and named bodies. Each body has a mass in kg, translation in metres and a quaternion ordered w, x, y, z. |
 | `physics` | | Guided motion summary. Position is in metres, velocity in m/s, forces in N and times in s. |
@@ -52,16 +52,22 @@ Each output line contains `{"id":…,"ok":true,"result":…}` or `{"id":…,"ok"
 
 `trace` explicitly requests a fresh finite run even when a model defaults to Live in Forge. It leaves the desktop run alone. `steps` counts intervals before downsampling. The sample budget preserves both endpoints and retains spark markers when space permits. Meshes, poses, overlay buffers and audio stay out of the response.
 
-For `examples/engine.ts` and `examples/burst-disk.ts`, samples report `time` in seconds, `pressureBar` in absolute bar and `temperatureK` in kelvin.
+For [10-detonation-wave.ts](examples/10-detonation-wave.ts), run `node agent.ts --model examples/10-detonation-wave.ts` and send `{"id":"volume","op":"trace","maxSamples":11}`. The 3D study returns `dimensionless: true`, peak pressure and mean reacted fraction (0–1). The trace omits the cell arrays. Use [WaveVolume](../DSL.md#three-dimensional-wave-volume) to read them in TypeScript.
+
+For a Metal run with the flexible beam, send `{"id":"beam","op":"trace","values":{"backend":2,"axialCells":3,"beam":1},"maxSamples":101}`. Choice index 3 selects 128 × 32 × 32. Set `beam` to 0 for empty, 1 for flexible (default) or 2 for rigid. Change `beamX`, `beamY`, `beamWidth`, `beamHeight` and `thickness` in millimetres. The flexible response includes signed `loadN`, tip shift `mm` and `peakStress` in pascals on illustrative scales. Use `backend: 0` for automatic device selection or `backend: 1` for the CPU reference. The trace keeps every scalar output even when the viewport uses a larger display stride.
+
+For `examples/08-engine.ts`, `examples/09-v8.ts` and `examples/06-burst-disk.ts`, samples report `time` in seconds, `pressureBar` in absolute bar and `temperatureK` in kelvin.
 
 - The [engine](../docs/engine.md) adds `angleDeg`, `rpm`, `torqueNm`, `mm` and `velocity` in m/s. `intakeKg` is positive into the cylinder, `exhaustKg` is positive out, and `exhaustJetJ` gives outgoing jet energy in joules. These three quantities describe a single integration step. Downsampling drops the intervening transfers.
 - The engine's `exhaust` choices are Pulse (0), Estimated (1) and 3D air (2, default). In 3D air, `outletPa` is the absolute port pressure and `intervalMs` is the last integration interval. The agent trace omits the raw audio-rate pressure arrays. Use the TypeScript iterator for `probePa`. Set `throttlePct` and `loadMilliNm` to change the operating point.
+- The [V8](../docs/v8.md) reports pressure, temperature and piston travel for cylinder 1 at the top level. Read `cylinders` for all eight and `firingCylinder` for the cylinder sparking at this step (zero otherwise). Shaft `rpm`, gas `torqueNm` and mass transfers cover both banks. Set `throttlePct` and `loadNm` to change the drive.
+- In `09-v8.ts`, `exhaust: 0` selects 3D coupling and `exhaust: 1` selects the 1D preview. Set `tailDiameter` in mm and `airPitch` to the index of the requested cell spacing. Each cylinder reports `outletPa` in absolute pascals. In 3D mode, a direct `recording()` includes per-step `tailPa` (gauge Pa) and `tailM3s` (signed volume rate) traces. Viewer frames omit these arrays. The camera uses `audioSourcesM` and separate physical-clock `audioSourcesWav` or live `audioSourcesPCM` channels.
 - The disk includes `maxZ` in m, `peakStress` in Pa and `openingArea` in m². The cumulative counters `torn` and `sheared` count mesh splits and released rim supports respectively. All triangles remain in the mesh.
 
-For `examples/loaded-arm.ts`, `trace` returns a static sweep of eleven load levels before downsampling. Each sample includes `loadN`, downward tip deflection `mm` and `peakStress` in Pa. Static samples omit time. Use `{"op":"stress","study":"tip","id":"full","values":{"loadN":380}}` to solve only the requested force. Both aluminium studies include an illustrative, uncalibrated `materialLabel` in the trace.
+For `examples/01-loaded-arm.ts`, `trace` returns a static sweep of eleven load levels before downsampling. Each sample includes `loadN`, downward tip deflection `mm` and `peakStress` in Pa. Static samples omit time. Use `{"op":"stress","study":"tip","id":"full","values":{"loadN":380}}` to solve only the requested force. Both aluminium studies include an illustrative, uncalibrated `materialLabel` in the trace.
 
 ```sh
-node agent.ts --model examples/burst-disk.ts --jobs 1 <<'JOBS'
+node agent.ts --model examples/06-burst-disk.ts --jobs 1 <<'JOBS'
 {"id":"off","op":"trace","values":{"spark":0},"maxSamples":2}
 {"id":"pulse","op":"trace","values":{"thickness":0.5}}
 JOBS
@@ -77,7 +83,7 @@ The default enclosure returns 1,501 states at 1 ms intervals, including its driv
 
 ## Drive a rigid body in 3D
 
-Run `node agent.ts --model examples/lever.ts --jobs 2` from [ts](./). Use `describe` to find the movable roots. The two motion jobs apply the same pull. The second moves the carriage out of the pin's reach by changing the initial clearance. The solver discovers contacts from the solids during motion.
+Run `node agent.ts --model examples/04-lever.ts --jobs 2` from [ts](./). Use `describe` to find the movable roots. The two motion jobs apply the same pull. The second moves the carriage out of the pin's reach by changing the initial clearance. The solver discovers contacts from the solids during motion.
 
 ```jsonl
 {"id":"parts","op":"describe"}
@@ -112,7 +118,7 @@ For job `contact`, look for paths `["lever","pin"]` and `["carriage"]` in either
 
 ### Compare pressure and motion
 
-Run `node agent.ts --model examples/pneumatic.ts --jobs 2`. With the default charge choices, index zero selects 1 bar absolute and index three selects 2.5 bar absolute.
+Run `node agent.ts --model examples/05-pneumatic.ts --jobs 2`. With the default charge choices, index zero selects 1 bar absolute and index three selects 2.5 bar absolute.
 
 ```jsonl
 {"id":"balanced","op":"mechanism","values":{"chargeBarAbs":0},"actions":[{"ms":200}]}
@@ -123,7 +129,7 @@ Compare `joints.stroke.gasForce` with `coils.returnSpring.force` at rest. The in
 
 ### Measure outlet pressure during a valve cycle
 
-Run `node agent.ts --model examples/qev.ts --jobs 1`. Set `values.supplyBarAbs` to a number from 1 to 300 in absolute bar. The `describe` response includes `mechanism.quickExhaust` with the pilot and cylinder joint names and supply pressure in absolute Pa. Its optional `outlet` gives the outlet centre (`origin`) and cell `spacing` in mm, a unit `axis` and integer grid dimensions `width × width × depth`.
+Run `node agent.ts --model examples/07-qev.ts --jobs 1`. Set `values.supplyBarAbs` to a number from 1 to 300 in absolute bar. The `describe` response includes `mechanism.quickExhaust` with the pilot and cylinder joint names and supply pressure in absolute Pa. Its optional `outlet` gives the outlet centre (`origin`) and cell `spacing` in mm, a unit `axis` and integer grid dimensions `width × width × depth`.
 
 ```jsonl
 {"id":"valve","op":"describe"}
@@ -147,7 +153,7 @@ Set `FORGE_AIR_BACKEND` when starting the agent. Each sample reports the selecte
 
 Both GPU modes require a supported Metal device and use single precision for the air field. Coupled mode supports independent slides attached to fixed frames, with axial coils on the pressure-driven slides. A hinge or a linked chain of joints requires CPU motion. Explicit requests for an unavailable device or an unsupported coupled assembly fail.
 
-For example, launch `FORGE_AIR_BACKEND=coupled node agent.ts --model examples/qev.ts --jobs 1` and send the cycle above. Compare counters between samples to see how much work a time interval required. They accumulate from reset.
+For example, launch `FORGE_AIR_BACKEND=coupled node agent.ts --model examples/07-qev.ts --jobs 1` and send the cycle above. Compare counters between samples to see how much work a time interval required. They accumulate from reset.
 
 | Counter | Measurement |
 | --- | --- |

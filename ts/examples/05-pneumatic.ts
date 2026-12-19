@@ -1,4 +1,6 @@
-import { Axis, Mate, b, createEngine, u, type Infer } from "../src/index.ts"
+import { Axis, Mate, b, createEngine, PlaybackControl as Tool, u, type Infer } from "../src/index.ts"
+
+const playbackUI={controls:[Tool.Details,Tool.Capture,Tool.Stress,Tool.Pressure,Tool.Thermal,Tool.Audio,Tool.Spectrum]} as const
 
 // A sealed gas charge expands against a guided steel coil. The front half
 // of the barrel is cut away to show the piston, rod and spring. The chamber
@@ -62,7 +64,7 @@ export default function createPneumatic() {
     ...boreControls,
   })
   return createEngine({
-    controls, model: settings => model(settings),
+    controls, playbackUI, model: settings => model(settings),
     mechanism: ({cylinder, piston}, settings) => {
       const {bore, initialLength, turns, wireDiameter, playback} = settings
       const {barrel,foot}=cylinder.parts

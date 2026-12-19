@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import createPneumatic, { model } from "../examples/pneumatic.ts"
+import createPneumatic, { model } from "../examples/05-pneumatic.ts"
 import { Axis, b, createEngine, u, type Chamber, type Vec3 } from "../src/index.ts"
 
 const AMBIENT = u.bar(1), CHARGED = u.bar(2.5), GAMMA = 1.4

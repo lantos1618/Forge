@@ -1,5 +1,5 @@
 import { performance } from "node:perf_hooks"
-import { createEnclosure, Lightweight } from "./examples/enclosure.ts"
+import { createEnclosure, Lightweight } from "./examples/02-enclosure.ts"
 
 const warmup = 3
 const samples = 25

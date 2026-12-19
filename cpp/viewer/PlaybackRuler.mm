@@ -13,7 +13,10 @@ constexpr CGFloat byte=255;
 constexpr double msPerSecond=1000, decimalBase=10, intervals[]={1,2,5,10};
 constexpr int maxDecimals=6, divisions=5;
 constexpr double keySteps=100, largeKeySteps=10;
+enum class Axis { Time, Load, Dimensionless };
 NSString *const milliseconds=@"%.*f ms", *const seconds=@"%.*f s", *const newtons=@"%.*f N";
+NSString *const dimensionless=@"%.*f";
+NSString *const dimensionlessHint=@"Dimensionless time. Drag to review solved frames. Home and End jump to the first and last available frames.";
 NSString *const loadHint=@"Drag to set load. Home and End jump to the first and last available loads.";
 NSString *const title=@"Playback position", *const hint=@"Drag to seek. Home and End jump to the first and last available times.";
 
@@ -28,12 +31,13 @@ double majorInterval(double span,CGFloat width) {
     for (double multiplier:intervals) if (scale*multiplier>=target) return scale*multiplier;
     return target;
 }
-NSString *timestamp(double value,double spacing,bool inSeconds,bool load) {
-    const double unit=!load && inSeconds ? msPerSecond : 1;
+NSString *timestamp(double value,double spacing,bool inSeconds,Axis axis) {
+    const double unit=axis==Axis::Dimensionless || (axis==Axis::Time && inSeconds) ? msPerSecond : 1;
     int precision=std::clamp(int(std::ceil(std::log10(unit/spacing))),0,maxDecimals);
     auto ticks=std::round(value/unit*std::pow(decimalBase,precision));
     while (precision && std::fmod(ticks,decimalBase)==0) { ticks/=decimalBase; --precision; }
-    return [NSString stringWithFormat:load ? newtons : inSeconds ? seconds : milliseconds,precision,value/unit];
+    NSString *format=axis==Axis::Dimensionless ? dimensionless : axis==Axis::Load ? newtons : inSeconds ? seconds : milliseconds;
+    return [NSString stringWithFormat:format,precision,value/unit];
 }
 CGFloat trackLength(NSRect bounds) { return std::max<CGFloat>(1,NSWidth(bounds)-2*inset); }
 }
@@ -42,6 +46,7 @@ CGFloat trackLength(NSRect bounds) { return std::max<CGFloat>(1,NSWidth(bounds)-
 @end
 
 @implementation PlaybackRuler {
+    Axis _axis;
     double _start, _end, _current;
     BOOL _hovering, _dragging;
     CGFloat _pointer;
@@ -61,13 +66,17 @@ CGFloat trackLength(NSRect bounds) { return std::max<CGFloat>(1,NSWidth(bounds)-
     return self;
 }
 
-- (void)setLoadAxis:(BOOL)loadAxis {
-    if (_loadAxis==loadAxis) return;
-    _loadAxis=loadAxis;
-    self.accessibilityHelp=loadAxis ? loadHint : hint;
+- (void)setAxis:(Axis)axis {
+    if (_axis==axis) return;
+    _axis=axis;
+    self.accessibilityHelp=axis==Axis::Dimensionless ? dimensionlessHint : axis==Axis::Load ? loadHint : hint;
     _dragging=_hovering=NO;
     self.needsDisplay=YES;
 }
+- (BOOL)loadAxis { return _axis==Axis::Load; }
+- (void)setLoadAxis:(BOOL)load { [self setAxis:load ? Axis::Load : Axis::Time]; }
+- (BOOL)dimensionlessAxis { return _axis==Axis::Dimensionless; }
+- (void)setDimensionlessAxis:(BOOL)dimensionless { [self setAxis:dimensionless ? Axis::Dimensionless : Axis::Time]; }
 
 - (void)showStart:(double)startMs end:(double)endMs current:(double)ms {
     if (!std::isfinite(startMs) || !std::isfinite(endMs) || !std::isfinite(ms)) return;
@@ -97,12 +106,12 @@ CGFloat trackLength(NSRect bounds) { return std::max<CGFloat>(1,NSWidth(bounds)-
     rail(width,remaining);
     if (x>inset) rail(x-inset,active);
     if (span<=0) {
-        [timestamp(_start,1,_end>=msPerSecond,_loadAxis) drawAtPoint:NSMakePoint(inset,labelY) withAttributes:_labels];
+        [timestamp(_start,1,_end>=msPerSecond,_axis) drawAtPoint:NSMakePoint(inset,labelY) withAttributes:_labels];
         return;
     }
 
     const double step=majorInterval(span,width), resolution=span/width;
-    auto label=[&](double ms,double spacing) { return timestamp(ms,spacing,_end>=msPerSecond,_loadAxis); };
+    auto label=[&](double ms,double spacing) { return timestamp(ms,spacing,_end>=msPerSecond,_axis); };
     auto labelRect=[&](NSString *value,CGFloat center,NSDictionary *style) {
         const auto size=[value sizeWithAttributes:style];
         const auto left=std::clamp(center-size.width/2,inset,std::max(inset,right-size.width));
@@ -231,7 +240,7 @@ CGFloat trackLength(NSRect bounds) { return std::max<CGFloat>(1,NSWidth(bounds)-
 - (id)accessibilityMaxValue { return @(_end); }
 - (id)accessibilityValue { return @(_current); }
 - (NSString *)accessibilityValueDescription {
-    return timestamp(_current,_end>_start ? (_end-_start)/trackLength(self.bounds) : 1,_end>=msPerSecond,_loadAxis);
+    return timestamp(_current,_end>_start ? (_end-_start)/trackLength(self.bounds) : 1,_end>=msPerSecond,_axis);
 }
 - (BOOL)accessibilityPerformIncrement { return [self stepForward:YES large:NO]; }
 - (BOOL)accessibilityPerformDecrement { return [self stepForward:NO large:NO]; }

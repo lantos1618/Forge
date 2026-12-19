@@ -4,6 +4,7 @@
 #include "cad/qev.hpp"
 #include <algorithm>
 #include <cmath>
+#include <span>
 #include <stdexcept>
 
 namespace cad::air {
@@ -13,12 +14,14 @@ namespace cad::air {
 class Domain {
     friend class Metal;
     friend class Exhaust;
+    friend class Manifold;
     static constexpr auto invalidGrid="Invalid air domain, spacing, orientation or bore";
     static constexpr auto invalidGas="Air left the positive density/pressure domain";
     static constexpr auto invalidMask="Air mask does not match grid";
     static constexpr auto invalidStep="Air step outside the acoustic stability range";
     static constexpr unsigned minWidth=7,maxWidth=63,minDepth=5,maxDepth=96;
     static constexpr unsigned dimensions=3, throatLayers=2, channels=5;
+    static constexpr unsigned outletAxis=dimensions-1;
     static constexpr double airR=gasConstant, cfl=0.76, poleLimit=0.9;
     static constexpr double pressureTolerance=0.25, velocityTolerance=0.001; // Pa, m/s
     static constexpr double lowMachLimit=0.3;
@@ -89,6 +92,21 @@ private:
     unsigned portSize{};
     double speedBound{}, wallSpeed{};
     bool initialized{};
+
+    // Each open face has the same area. A corner cell contributes once
+    // per exposed face. Omit the plane behind the nozzle, including its
+    // open edges normal to the outlet axis. Walls are absent from outside.
+    template<class Pressure>
+    double exteriorPressurePa(Pressure pressure) const {
+        double gauge=0;
+        unsigned facesSeen=0;
+        for (unsigned a=0;a<dimensions;++a) for (const auto& face:outside[a]) {
+            if (a==outletAxis && face.sign<0) continue;
+            gauge+=(pressure(face.cell)-state.ambient)*face.copies;
+            facesSeen+=face.copies;
+        }
+        return facesSeen ? gauge/facesSeen : 0.;
+    }
 
     static Grid makeGrid(const Outlet& out,double bore) {
         const double length=norm(out.axis);
@@ -185,13 +203,16 @@ private:
         state.coarseCells=0;
     }
 
-    Primitive unpack(const Gas& q) const {
+    // The regular outlet grid and compact pipe grid use the same Euler
+    // state, face flux, slip wall and acoustic stability limit.
+    static Primitive unpack(const Gas& q,double gamma) {
         const Vec3 v=q.momentum/q.density;
         const double p=(gamma-1)*(q.energy-0.5*dot(v,q.momentum));
         if (!(q.density>0 && p>0 && std::isfinite(p)))
             throw std::runtime_error(invalidGas);
         return {v,p,std::sqrt(gamma*p/q.density)};
     }
+    Primitive unpack(const Gas& q) const { return unpack(q,gamma); }
     void refresh() {
         double wave=0,speed2=0,deviation=0;
         for (auto i:cells) {
@@ -223,7 +244,7 @@ private:
     // Local Lax-Friedrichs (Rusanov) flux. Subtract the same uniform
     // reference pressure on every face for a well-balanced resting state.
     template<unsigned axis>
-    Gas flux(const Gas& l,const Gas& r,const Primitive& a,const Primitive& b,double correction) const {
+    static Gas flux(const Gas& l,const Gas& r,const Primitive& a,const Primitive& b,double correction,double ambient) {
         const double u=a.velocity[axis], v=b.velocity[axis];
         const double wave=std::max(std::abs(u)+a.sound,std::abs(v)+b.sound);
         const double dl=u+wave,dr=v-wave;
@@ -236,7 +257,7 @@ private:
             f.momentum-=dm;
             f.energy-=0.5*dot(a.velocity+b.velocity,dm);
         }
-        f.momentum[axis]+=a.pressure+b.pressure-2*state.ambient;
+        f.momentum[axis]+=a.pressure+b.pressure-2*ambient;
         return f*0.5;
     }
     template<unsigned axis>
@@ -244,7 +265,7 @@ private:
         const auto step=stride[axis];
         for (auto i:faces[axis]) {
             const auto j=i+step;
-            const auto f=flux<axis>(gas[i],gas[j],primitive[i],primitive[j],correction)*ratio;
+            const auto f=flux<axis>(gas[i],gas[j],primitive[i],primitive[j],correction,state.ambient)*ratio;
             delta[i]-=f;
             delta[j]+=f;
         }
@@ -252,8 +273,8 @@ private:
         double exchange=0;
         for (const auto& f:outside[axis]) {
             const auto i=f.cell;
-            const auto out=f.sign>0 ? flux<axis>(gas[i],atmosphere,primitive[i],ext,correction)
-                                     : flux<axis>(atmosphere,gas[i],ext,primitive[i],correction);
+            const auto out=f.sign>0 ? flux<axis>(gas[i],atmosphere,primitive[i],ext,correction,state.ambient)
+                                     : flux<axis>(atmosphere,gas[i],ext,primitive[i],correction,state.ambient);
             const auto amount=out*(ratio*f.sign);
             delta[i]-=amount;
             exchange+=amount.density*f.copies;
@@ -261,19 +282,41 @@ private:
         state.boundaryMass+=exchange*volume;
     }
 
-    void transfer(const qev::Flux& source) {
+    static double wallPressure(const Gas& gas,const Primitive& p,double normalVelocity) {
+        const double impact=gas.density*normalVelocity*(p.sound+std::abs(normalVelocity)+normalVelocity);
+        return std::max(minWallRatio*p.pressure,p.pressure+impact);
+    }
+    static double stableInterval(double spacing,double speed,double correction) {
+        // The two linear acoustic modes see the mean of the pressure
+        // and velocity diffusion coefficients. Respect that Euler CFL.
+        const double courant=std::min(cfl,1.-0.5*correction);
+        const double h=courant*spacing/(dimensions*speed);
+        if (!(h>=minStep)) throw std::runtime_error(invalidStep);
+        return h;
+    }
+    static void transfer(const qev::Flux& source,Vec3 axis,const std::vector<unsigned>& ports,double volume,
+                         const std::vector<Gas>& gas,std::vector<Gas>& delta,
+                         std::span<const double> cellCounts={}) {
         if (!source.mass && !source.energy) return;
         if (ports.empty()) throw std::runtime_error(invalidMask);
-        state.portMass+=source.mass;
-        const auto inverse=1./(ports.size()*volume);
+        double count=ports.size();
+        if (!cellCounts.empty()) {
+            count=0;
+            for (auto i:ports) count+=cellCounts[i];
+        }
+        const auto inverse=1./(count*volume);
         if (source.mass>=0) {
-            const Gas share{source.mass*inverse,{0,0,source.momentum*inverse},source.energy*inverse};
+            const Gas share{source.mass*inverse,axis*(source.momentum*inverse),source.energy*inverse};
             for (auto i:ports) delta[i]+=share;
         } else {
             // Reverse flow carries away local momentum. Remove mass by
             // density and enthalpy by local energy so cold cells stay valid.
             double mass=0,energy=0;
-            for (auto i:ports) { mass+=gas[i].density; energy+=gas[i].energy; }
+            for (auto i:ports) {
+                const double size=cellCounts.empty() ? 1 : cellCounts[i];
+                mass+=gas[i].density*size;
+                energy+=gas[i].energy*size;
+            }
             const double fraction=source.mass/(mass*volume);
             for (auto i:ports) {
                 auto share=gas[i]*fraction;
@@ -321,6 +364,10 @@ public:
         }
         return {pressure/ports.size(),pressure/(density*airR),volume*ports.size(),double(ports.size())/portSize};
     }
+    // Gauge pressure on the sides and top, sampled without a field export.
+    double exteriorPressurePa() const {
+        return exteriorPressurePa([&](unsigned i) { return primitive[i].pressure; });
+    }
     // A probe needs only one primitive. Avoid exporting the entire grid at audio rate.
     double pressureAt(unsigned index) const {
         if (!initialized || index>=count || previous[index]!=fluid) throw std::invalid_argument(invalidMask);
@@ -334,12 +381,7 @@ public:
         }
     }
     double stableStep() const {
-        // The two linear acoustic modes see the mean of the pressure
-        // and velocity diffusion coefficients. Respect that Euler CFL.
-        const double courant=std::min(cfl,1.-0.5*velocityCorrection());
-        const double h=courant*grid.spacing/(dimensions*(speedBound+wallSpeed));
-        if (!(h>=minStep)) throw std::runtime_error(invalidStep);
-        return h;
+        return stableInterval(grid.spacing,speedBound+wallSpeed,velocityCorrection());
     }
     bool needsTransport(const qev::Flux& source) const {
         // A quiescent field at rest is a fixed point. Never erase a small
@@ -366,15 +408,15 @@ public:
             // Rusanov wall flux as an image cell at a stationary slip wall.
             const auto& p=primitive[w.cell];
             const double v=(p.velocity[w.axis]-w.velocity)*w.sign;
-            const double impact=gas[w.cell].density*v*(p.sound+std::abs(v)+v);
-            const double pressure=std::max(minWallRatio*p.pressure,p.pressure+impact);
+            const double pressure=wallPressure(gas[w.cell],p,v);
             const double load=(pressure-state.ambient)*w.sign;
             auto& change=delta[w.cell];
             change.momentum[w.axis]-=load*ratio;
             change.energy-=pressure*w.sign*w.velocity*ratio;
             w.impulse+=load*area*h;
         }
-        transfer(source);
+        transfer(source,{0,0,1},ports,volume,gas,delta);
+        state.portMass+=source.mass;
         for (auto i:cells) gas[i]+=delta[i];
         refresh();
     }

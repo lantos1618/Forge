@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import {test} from "node:test"
-import createDisk from "../examples/burst-disk.ts"
+import createDisk from "../examples/06-burst-disk.ts"
 import {burstSteps, burstDuration, burstHeat, type BurstFrame} from "../src/BurstStudy.ts"
 
 const cover={rings:8,thickness:0.0005,heat:burstHeat,duration:burstDuration}

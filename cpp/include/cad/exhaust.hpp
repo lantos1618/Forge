@@ -7,7 +7,8 @@ namespace cad::air {
 // midpoint volume and current mass and energy. Each substep exchanges exactly
 // the same mass and enthalpy at both sides of the valve.
 class Exhaust {
-    static constexpr double gasR=287.05, gamma=1.4, cp=gasR*gamma/(gamma-1);
+    friend class Manifold;
+    static constexpr double gasR=gasConstant, gamma=1.4, cp=gasR*gamma/(gamma-1);
     static constexpr double ambient=100000, outsideK=298.15;
     static constexpr double sampleHz=96000, maxInterval=1;
     static constexpr unsigned width=9, depth=8, headLayers=2, stemLayers=5, plane=width*width;
@@ -17,10 +18,34 @@ class Exhaust {
     static constexpr auto badCheckpoint="Exhaust checkpoint does not match this air domain";
     enum Header : unsigned { bore, area, spacing, peak, portMass, boundaryMass, steps, headerSize };
     static constexpr double maxTurnover=0.1;
-    const double critical=std::pow(2/(gamma+1),gamma/(gamma-1));
+    inline static const double critical=std::pow(2/(gamma+1),gamma/(gamma-1));
     Domain air;
     std::vector<Domain::Image> images;
     double available;
+
+    // Common valve law for the single port and multi-port manifold. The
+    // equalisation bound includes the finite capacity on both sides.
+    static qev::Flux exchange(double h,double mass,double energy,double volume,double area,const qev::Port& port,
+                              double& jetJ) {
+        const double sensitivity=(gamma-1)/volume;
+        const double p=sensitivity*energy;
+        const bool out=p>=port.pressure;
+        const double high=out ? p : port.pressure, low=out ? port.pressure : p;
+        if (!area || high==low) return {};
+        const double t=out ? p*volume/(gasR*mass) : port.temperature;
+        const double ratio=std::max(critical,low/high);
+        const double jetFraction=1-std::pow(ratio,(gamma-1)/gamma);
+        const double u=std::sqrt(2*cp*t*jetFraction);
+        const double kg=area*h*u*high/(gasR*t)*std::pow(ratio,1/gamma);
+        const double equal=(high-low)/(sensitivity+(gamma-1)/port.volume);
+        const double donorEnergy=out ? energy : port.pressure*port.volume/(gamma-1);
+        const double donorMass=out ? mass : port.pressure*port.volume/(gasR*port.temperature);
+        const double joules=std::min({kg*cp*t,equal,maxTurnover*donorEnergy});
+        const double moved=-donorMass*std::expm1(std::log1p(-joules/donorEnergy)/gamma);
+        const double sign=out ? 1 : -1;
+        if (out) jetJ+=joules*jetFraction;
+        return {sign*moved,sign*joules,sign*std::sqrt(2*moved*joules*jetFraction)};
+    }
 
     // The centred round port, stem and open box have the eight symmetries
     // of a square. Keep x >= y >= 0 and a one-cell halo. The same 3D flux
@@ -88,34 +113,14 @@ public:
         if (!area && !air.state.active) return result;
         result.probe.reserve(n+1);
         result.probe.push_back(air.pressureAt(probeIndex)-ambient);
-        const double sensitivity=(gamma-1)/volume;
         for (size_t sample=0;sample<n;++sample) {
             double left=dt/n;
             while (left>0) {
                 if (!area && !air.state.active) break;
-                const auto port=air.port();
-                const double p=sensitivity*result.energy;
-                const bool out=p>=port.pressure;
-                const double high=out ? p : port.pressure, low=out ? port.pressure : p;
-                const double t=out ? p*volume/(gasR*result.mass) : port.temperature;
                 const double h=std::min(left,air.stableStep());
-                qev::Flux flux{};
-                if (area>0 && high>low) {
-                    const double ratio=std::max(critical,low/high);
-                    const double jetFraction=1-std::pow(ratio,(gamma-1)/gamma);
-                    const double u=std::sqrt(2*cp*t*jetFraction);
-                    const double kg=area*h*u*high/(gasR*t)*std::pow(ratio,1/gamma);
-                    const double equal=(high-low)/(sensitivity+(gamma-1)/port.volume);
-                    const double donorEnergy=out ? result.energy : port.pressure*port.volume/(gamma-1);
-                    const double donorMass=out ? result.mass : port.pressure*port.volume/(gasR*port.temperature);
-                    const double joules=std::min({kg*cp*t,equal,maxTurnover*donorEnergy});
-                    const double moved=-donorMass*std::expm1(std::log1p(-joules/donorEnergy)/gamma);
-                    const double sign=out ? 1 : -1;
-                    flux={sign*moved,sign*joules,sign*std::sqrt(2*moved*joules*jetFraction)};
-                    result.mass-=flux.mass;
-                    result.energy-=flux.energy;
-                    if (out) result.jetJ+=joules*jetFraction;
-                }
+                auto flux=exchange(h,result.mass,result.energy,volume,area,air.port(),result.jetJ);
+                result.mass-=flux.mass;
+                result.energy-=flux.energy;
                 air.advance(h,flux);
                 left-=h;
             }

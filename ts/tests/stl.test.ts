@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { createEnclosure } from "../examples/enclosure.ts"
+import { createEnclosure } from "../examples/02-enclosure.ts"
 import { stl } from "../plugins/Stl.ts"
 import type { MeshPart } from "../src/index.ts"
 

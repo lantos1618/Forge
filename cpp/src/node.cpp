@@ -2,8 +2,14 @@
 #include <napi.h>
 #include "cad/ffi.h"
 #include "cad/exhaust.hpp"
+#include "cad/manifold.hpp"
 #include "cad/optimize.hpp"
 #include "cad/wave.hpp"
+#include "cad/wave_volume.hpp"
+#include "cad/air.hpp"
+#if defined(__APPLE__)
+#include "cad/wave_metal.hpp"
+#endif
 #include "mechanism_config.hpp"
 #include "slide_checkpoint.hpp"
 
@@ -11,12 +17,14 @@
 #include <cmath>
 #include <limits>
 #include <memory>
+#include <span>
 #include <stdexcept>
 
 namespace {
 using namespace Napi;
 namespace key {
 constexpr auto exhaust="Exhaust",jetJ="jetJ",probe="probePa",outletPa="outletPa";
+constexpr auto manifold="Manifold", cells="cells";
 constexpr auto checkpoint="checkpoint",restore="restore";
 constexpr auto scene = "Scene", optimize = "optimize", resolve = "resolve", body = "body";
 constexpr auto mesh = "mesh", triangles = "triangles", edges = "edges";
@@ -55,6 +63,9 @@ constexpr auto gpuSeconds="gpuSeconds";
 constexpr auto rigidSteps="rigidSteps", chamberSteps="chamberSteps", contactSteps="contactSteps";
 constexpr auto peakSpeed = "peakSpeed", active = "active";
 constexpr auto wave = "waveBenchmark", time = "time", front = "front", reacted = "reacted";
+constexpr auto waveVolume="WaveVolume", fields="fields";
+constexpr auto snapshot="snapshot", lastGpuMs="lastGpuMs";
+constexpr auto beamState="beamState";
 constexpr auto xMin = "xMin", xMax = "xMax", frames = "frames";
 constexpr auto energy = "energy", initial = "initial", finalValue = "final", inflow = "netInflow";
 constexpr auto a = "a", b = "b", childA = "childA", childB = "childB";
@@ -68,10 +79,16 @@ constexpr uint32_t displacementComponents = 3;
 constexpr auto invalidNumber = "Expected a finite number";
 constexpr auto invalidIndex = "Expected a nonnegative integer within native range";
 constexpr auto invalidVector = "Expected a Float64Array";
+constexpr auto invalidManifold = "Invalid pipe, port or exhaust charge record";
+enum PipeField : size_t { startX,startY,startZ, endX,endY,endZ, tubeRadius, pipeWidth };
+enum ChargeField : size_t { massKg,internalJ,volumeM3,areaM2,chargeWidth };
 constexpr auto invalidBatch = "A batch must contain at least one step";
 constexpr auto invalidSlide = "Expected a saved native slide";
 constexpr napi_type_tag slideTag{0xfed65d3ca33e4d2a,0x8695941349ce3bb0};
 constexpr auto invalidWave = "Expected a boolean reaction switch";
+constexpr auto invalidWaveOptions="Expected boolean reaction and corrugation switches";
+constexpr auto autoBackend="auto", invalidBackend="Choose auto, cpu or metal for the wave solver";
+constexpr auto noWaveDevice="Metal wave solver requested but no compatible device is available";
 constexpr auto invalidSupply = "Expected a boolean supply switch";
 constexpr auto invalidAirField = "Expected a boolean air field option";
 constexpr uint32_t activeStudy = 0; // TS owns a copy of each completed study.
@@ -88,12 +105,16 @@ int indexOf(Value v) {
         throw std::invalid_argument(invalidIndex);
     return static_cast<int>(x);
 }
-std::vector<double> vectorOf(Value v) {
+std::span<const double> doubles(Value v) {
     if (!v.IsTypedArray() || v.As<TypedArray>().TypedArrayType() != napi_float64_array)
         throw std::invalid_argument(invalidVector);
     const auto array = v.As<Float64Array>();
     if (!array.ElementLength()) throw std::invalid_argument(invalidVector);
-    return {array.Data(),array.Data()+array.ElementLength()};
+    return {array.Data(),array.ElementLength()};
+}
+std::vector<double> vectorOf(Value v) {
+    const auto values=doubles(v);
+    return {values.begin(),values.end()};
 }
 template<typename Container>
 Float64Array numbers(Env env, const Container& values) {
@@ -138,6 +159,116 @@ public:
     static Function create(Napi::Env env) {
         return DefineClass(env,key::exhaust,{InstanceMethod(key::step,&Exhaust::step),
             InstanceMethod(key::checkpoint,&Exhaust::checkpoint),InstanceMethod(key::restore,&Exhaust::restore)});
+    }
+};
+
+// One call advances the entire connected air domain. Stepping one port
+// per call would advance shared collector time once for every cylinder.
+class Manifold : public ObjectWrap<Manifold> {
+    using Solver=cad::air::Manifold;
+    Solver gas;
+    static bool meshFlag(Napi::Value v) {
+        if (v.IsUndefined()) return false;
+        if (!v.IsBoolean()) throw std::invalid_argument("Expected a boolean mesh or local stepping option");
+        return v.As<Boolean>().Value();
+    }
+    static unsigned groupWidth(Napi::Value v) {
+        if (v.IsUndefined()) return 1;
+        const auto width=scalar(v);
+        if (width!=1 && width!=4) throw std::invalid_argument("Expected exhaust group width 1 or 4");
+        return unsigned(width);
+    }
+    static Solver::Backend requested(Napi::Value v) {
+        if (v.IsUndefined()) return Solver::Backend::cpu;
+        if (v.IsString()) {
+            const auto name=v.As<String>().Utf8Value();
+            if (name=="cpu") return Solver::Backend::cpu;
+            if (name=="metal") return Solver::Backend::metal;
+            if (name=="auto") return Solver::Backend::automatic;
+            if (name=="v8-auto") return Solver::Backend::v8Automatic;
+        }
+        throw std::invalid_argument("Expected manifold backend auto, metal or cpu");
+    }
+    template<class Record>
+    static std::vector<Record> geometry(Napi::Value input) {
+        const auto data=vectorOf(input);
+        if (data.size()%pipeWidth) throw std::invalid_argument(invalidManifold);
+        std::vector<Record> result;
+        for (size_t i=0;i<data.size();i+=pipeWidth) {
+            result.push_back({{data[i+startX],data[i+startY],data[i+startZ]},
+                              {data[i+endX],data[i+endY],data[i+endZ]},data[i+tubeRadius]});
+        }
+        return result;
+    }
+public:
+    explicit Manifold(const CallbackInfo& info) : ObjectWrap<Manifold>(info),
+        gas(scalar(info[0]),geometry<Solver::Tube>(info[1]),geometry<Solver::Port>(info[2]),
+            geometry<Solver::Port>(info[3]),requested(info[4]),groupWidth(info[5]),
+            info[6].IsUndefined() ? 0 : indexOf(info[6]),meshFlag(info[7]),meshFlag(info[8])) {}
+    Napi::Value backend(const CallbackInfo& info) {
+        return String::New(info.Env(),gas.backend()==Solver::Backend::metal ? "metal" : "cpu");
+    }
+    Napi::Value profile(const CallbackInfo& info) {
+        const auto p=gas.profile();
+        auto out=Object::New(info.Env());
+        out.Set("submissions",double(p.submissions));
+        out.Set("substeps",double(p.substeps));
+        out.Set("v8Groups",p.v8Groups);
+        out.Set("v8Dispatches",double(p.v8Dispatches));
+        out.Set("v8ParallelSubmissions",double(p.v8ParallelSubmissions));
+        out.Set("baseCells",p.baseCells);
+        out.Set("fineCells",p.fineCells);
+        out.Set("maxVolumeCells",p.maxVolumeCells);
+        out.Set("minCells",p.minCells);
+        out.Set("maxCells",p.maxCells);
+        out.Set("meshChanges",double(p.meshChanges));
+        out.Set("activeCellSteps",double(p.activeCellSteps));
+        out.Set("coarseCellSteps",double(p.coarseCellSteps));
+        out.Set("skippedCoarseSteps",double(p.skippedCoarseSteps));
+        out.Set("pairedSteps",double(p.pairedSteps));
+        out.Set("gpuMs",p.gpuMs);
+        out.Set("waitMs",p.waitMs);
+        out.Set("wallMs",p.wallMs);
+        return out;
+    }
+    Napi::Value stepPacked(const CallbackInfo& info) {
+        const auto data=doubles(info[1]);
+        if (data.size()%chargeWidth) throw std::invalid_argument(invalidManifold);
+        std::vector<Solver::Charge> charges;
+        charges.reserve(data.size()/chargeWidth);
+        for (size_t i=0;i<data.size();i+=chargeWidth)
+            charges.push_back({data[i+massKg],data[i+internalJ],data[i+volumeM3],data[i+areaM2]});
+        const auto result=gas.step(scalar(info[0]),charges);
+        // One owned buffer per crank step. Manifold.ts splits it into
+        // views so a recorded frame remains valid after the next step.
+        size_t count=result.mass.size()+result.energy.size()+result.jetJ.size()+result.outletPa.size();
+        for (size_t k=0;k<result.probes.size();++k)
+            count+=result.probes[k].size()+result.volumeRates[k].size();
+        auto out=Float64Array::New(info.Env(),count);
+        auto p=out.Data();
+        auto append=[&](const auto& field){ p=std::copy(field.begin(),field.end(),p); };
+        append(result.mass);
+        append(result.energy);
+        append(result.jetJ);
+        append(result.outletPa);
+        for (const auto& signal:result.probes) append(signal);
+        for (const auto& signal:result.volumeRates) append(signal);
+        return out;
+    }
+    Napi::Value cells(const CallbackInfo& info) { return Number::New(info.Env(),gas.cells()); }
+    Napi::Value adaptiveField(const CallbackInfo& info) { return numbers(info.Env(),gas.adaptiveField()); }
+    Napi::Value stepV8(const CallbackInfo& info) {
+        return numbers(info.Env(),gas.stepV8(doubles(info[0]),doubles(info[1]),scalar(info[2]),indexOf(info[3])));
+    }
+    Napi::Value checkpoint(const CallbackInfo& info) { return numbers(info.Env(),gas.checkpoint()); }
+    void restore(const CallbackInfo& info) { gas.restore(vectorOf(info[0])); }
+    static Function create(Napi::Env env) {
+        return DefineClass(env,key::manifold,{InstanceMethod("stepPacked",&Manifold::stepPacked),
+            InstanceMethod("adaptiveField",&Manifold::adaptiveField),
+            InstanceMethod("stepV8",&Manifold::stepV8),
+            InstanceMethod("backend",&Manifold::backend),InstanceMethod("profile",&Manifold::profile),
+            InstanceMethod(key::cells,&Manifold::cells),InstanceMethod(key::checkpoint,&Manifold::checkpoint),
+            InstanceMethod(key::restore,&Manifold::restore)});
     }
 };
 
@@ -462,6 +593,102 @@ Value optimize(const CallbackInfo& info) {
     };
     return numbers(info.Env(),cad::opt::optimizeNelderMead(search,indexOf(info[3])));
 }
+class WaveVolume : public ObjectWrap<WaveVolume> {
+    std::unique_ptr<cad::wave::WaveVolume> cpu;
+#if defined(__APPLE__)
+    std::unique_ptr<cad::wave::MetalVolume> gpu;
+#endif
+    template<class Operation> decltype(auto) withSolver(Operation op) {
+#if defined(__APPLE__)
+        if (gpu) return op(*gpu);
+#endif
+        return op(*cpu);
+    }
+    static bool flag(Napi::Value value) {
+        if (!value.IsBoolean()) throw std::invalid_argument(invalidWaveOptions);
+        return value.As<Boolean>().Value();
+    }
+public:
+    explicit WaveVolume(const CallbackInfo& info):ObjectWrap<WaveVolume>(info) {
+        const unsigned nx=indexOf(info[0]);
+        const bool reactive=flag(info[1]), corrugated=flag(info[2]);
+        cad::wave::BeamSpec beam;
+        if (!info[4].IsUndefined()) {
+            beam=cad::wave::BeamSpec::read(doubles(info[4]));
+            if (!beam) throw std::invalid_argument(cad::wave::BeamSpec::invalid);
+        }
+        if (!info[3].IsUndefined() && !info[3].IsString()) throw std::invalid_argument(invalidBackend);
+        const std::string mode=info[3].IsUndefined() ? autoBackend : info[3].As<String>().Utf8Value();
+        if (mode!=autoBackend && mode!=cad::air::metalBackend && mode!=cad::air::cpuBackend)
+            throw std::invalid_argument(invalidBackend);
+#if defined(__APPLE__)
+        if (mode!=cad::air::cpuBackend && cad::wave::MetalVolume::available()) {
+            gpu=std::make_unique<cad::wave::MetalVolume>(nx,reactive,corrugated,beam);
+            return;
+        }
+#endif
+        if (mode==cad::air::metalBackend) throw std::runtime_error(noWaveDevice);
+        cpu=std::make_unique<cad::wave::WaveVolume>(nx,reactive,corrugated,beam);
+    }
+    Napi::Value backend(const CallbackInfo& info) {
+        return String::New(info.Env(),cpu ? cad::air::cpuBackend : cad::air::metalBackend);
+    }
+    Napi::Value lastGpuMs(const CallbackInfo& info) {
+        double elapsed=0;
+#if defined(__APPLE__)
+        if (gpu) elapsed=gpu->lastGpuMs();
+#endif
+        return Number::New(info.Env(),elapsed);
+    }
+    void step(const CallbackInfo&) { withSolver([](auto& gas){ gas.step(); }); }
+    Napi::Value beamState(const CallbackInfo& info) {
+        return withSolver([&](auto& gas){ return numbers(info.Env(),gas.beamState().values()); });
+    }
+    Napi::Value fields(const CallbackInfo& info) {
+        return withSolver([&](auto& gas) {
+            auto result=Float32Array::New(info.Env(),gas.fieldSize());
+            gas.fields({result.Data(),result.ElementLength()});
+            return result;
+        });
+    }
+    Napi::Value checkpoint(const CallbackInfo& info) {
+        return withSolver([&](auto& gas) {
+            auto result=Float64Array::New(info.Env(),gas.checkpointSize());
+            gas.checkpoint({result.Data(),result.ElementLength()});
+            return result;
+        });
+    }
+    Napi::Value snapshot(const CallbackInfo& info) {
+#if defined(__APPLE__)
+        if (gpu) {
+            auto result=Float32Array::New(info.Env(),gpu->checkpointSize());
+            gpu->checkpoint({result.Data(),result.ElementLength()});
+            return result;
+        }
+#endif
+        return checkpoint(info);
+    }
+    void restore(const CallbackInfo& info) {
+#if defined(__APPLE__)
+        if (gpu && info[0].IsTypedArray() && info[0].As<TypedArray>().TypedArrayType()==napi_float32_array) {
+            const auto saved=info[0].As<Float32Array>();
+            gpu->restore({saved.Data(),saved.ElementLength()});
+            return;
+        }
+#endif
+        const auto saved=doubles(info[0]);
+        withSolver([&](auto& gas){ gas.restore(saved); });
+    }
+    static Function create(Napi::Env env) {
+        return DefineClass(env,key::waveVolume,{InstanceMethod(key::step,&WaveVolume::step),
+            InstanceMethod(key::beamState,&WaveVolume::beamState),
+            InstanceMethod(key::snapshot,&WaveVolume::snapshot),InstanceMethod(key::backend,&WaveVolume::backend),
+            InstanceMethod(key::lastGpuMs,&WaveVolume::lastGpuMs),
+            InstanceMethod(key::fields,&WaveVolume::fields),InstanceMethod(key::checkpoint,&WaveVolume::checkpoint),
+            InstanceMethod(key::restore,&WaveVolume::restore)});
+    }
+};
+
 Value waveBenchmark(const CallbackInfo& info) {
     if (!info[1].IsBoolean()) throw std::invalid_argument(invalidWave);
     auto env=info.Env();
@@ -494,10 +721,12 @@ Value waveBenchmark(const CallbackInfo& info) {
 }
 Object init(Env env, Object exports) {
     exports.Set(key::exhaust,Exhaust::create(env));
+    exports.Set(key::manifold,Manifold::create(env));
     exports.Set(key::scene,Scene::create(env));
     exports.Set(key::mechanism,Mechanism::create(env));
     exports.Set(key::optimize,Function::New(env,optimize));
     exports.Set(key::wave,Function::New(env,waveBenchmark));
+    exports.Set(key::waveVolume,WaveVolume::create(env));
     return exports;
 }
 }

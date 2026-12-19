@@ -16,6 +16,7 @@ class MechanismTape {
     using GasSample=cad::mechanism::GasSample;
     static constexpr std::size_t maxFrames=4096, payloadBudget=96*1024*1024, endpoints=2;
     static constexpr std::size_t recentFrames=600, recentBudget=48*1024*1024;
+    static constexpr std::size_t maxTraceSamples=payloadBudget/2/sizeof(GasSample);
     struct Frame {
         double time;
         std::shared_ptr<const State> state;
@@ -28,6 +29,32 @@ class MechanismTape {
     };
     std::deque<Frame> frames;
     std::size_t stride=1, count=0, limit=maxFrames, recentBytes=0;
+    void account(const Frame& frame) {
+        limit=std::min(limit,std::max(endpoints,payloadBudget/frame.payload()));
+    }
+    // Retiring a large 3D snapshot should preserve the much smaller gas
+    // knots. Rebase the later batch on the previous retained snapshot.
+    void join(Frame& removed,Frame& next,double origin) {
+        if (next.gas.empty()) return;
+        auto& prefix=removed.gas;
+        const auto shift=removed.time-origin;
+        for (auto& sample:next.gas) sample.seconds+=shift;
+        // Only a long take exhausts the interval's share. Evict in chunks
+        // so extending the last interval doesn't shift every knot each tick.
+        const auto capacity=maxTraceSamples/limit;
+        if (next.gas.size()>=capacity || prefix.empty()) return;
+        const auto available=capacity-next.gas.size();
+        if (prefix.size()>available) {
+            const auto keep=std::min(available,prefix.size()/2);
+            prefix.erase(prefix.begin(),prefix.end()-keep);
+        }
+        const auto total=prefix.size()+next.gas.size();
+        if (prefix.capacity()<total)
+            prefix.reserve(std::min(capacity,std::max(total,2*prefix.size())));
+        prefix.insert(prefix.end(),next.gas.begin(),next.gas.end());
+        next.gas=std::move(prefix);
+        account(next);
+    }
 public:
     void clear() {
         frames.clear();
@@ -50,11 +77,22 @@ public:
     }
     void append(double seconds,std::shared_ptr<const State> state,std::span<const GasSample> gas={}) {
         // An explicit capture keeps both endpoints, thinning the interior.
+        if (!gas.empty()) {
+            gas=gas.last(std::min(gas.size(),maxTraceSamples/endpoints));
+            limit=std::min(limit,maxTraceSamples/gas.size());
+        }
         Frame frame{seconds,std::move(state),{gas.begin(),gas.end()}};
-        limit=std::min(limit,std::max(endpoints,payloadBudget/frame.payload()));
-        if (count && (count-1)%stride) frames.pop_back();
+        account(frame);
+        if (count && (count-1)%stride) {
+            join(frames.back(),frame,frames[frames.size()-2].time);
+            frames.pop_back();
+        }
         while (frames.size()>=limit) {
-            for (std::size_t i=2;i<frames.size();i+=2) frames[i/2]=std::move(frames[i]);
+            for (std::size_t i=2;i<frames.size();i+=2) {
+                join(frames[i-1],frames[i],frames[i/2-1].time);
+                frames[i/2]=std::move(frames[i]);
+            }
+            if (frames.size()%2==0) join(frames.back(),frame,frames[frames.size()/2-1].time);
             frames.resize((frames.size()+1)/2);
             stride*=2;
         }

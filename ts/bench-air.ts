@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { performance } from "node:perf_hooks"
 import { parseArgs } from "node:util"
-import createQev from "./examples/qev.ts"
+import createQev from "./examples/07-qev.ts"
 import { AirChannel, u, type Mechanism, type MechanismState } from "./src/index.ts"
 
 const CPU = "cpu", METAL = "metal", COUPLED = "coupled", AUTO = "auto"

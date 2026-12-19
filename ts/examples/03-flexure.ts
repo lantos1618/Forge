@@ -1,4 +1,6 @@
-import { Axis, Mate, b, createEngine, u, type Infer, type Node3D } from "../src/index.ts"
+import { Axis, Mate, b, createEngine, PlaybackControl as Tool, u, type Infer, type Node3D } from "../src/index.ts"
+
+const playbackUI={controls:[Tool.Details,Tool.Capture,Tool.Stress,Tool.Spectrum]} as const
 
 // Drag the orange pad along Y. Increase the link count to refine the bend
 // without changing the intended cantilever section or its overall reach.
@@ -62,7 +64,7 @@ export function model({ length, thickness, width, links }: Dimensions) {
 
 export default function createFlexure() {
   return createEngine({
-    controls, model,
+    controls, playbackUI, model,
     mechanism: (parts,{ length, thickness, width, links }) => {
       const interval = length/links
       const secondMoment = u.mm(width)*u.mm(thickness)**3/rectangularSection

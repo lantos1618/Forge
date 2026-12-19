@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import {test} from "node:test"
-import createArm, {aluminium, model} from "../examples/loaded-arm.ts"
+import createArm, {aluminium, model} from "../examples/01-loaded-arm.ts"
 import {Analysis, b, definePlugin, type MeshPart, runModes, u} from "../src/index.ts"
 import {session} from "../viewer.ts"
 
@@ -11,6 +11,12 @@ const STRESS_TO_MPA=1e-6
 const LIVE_ANALYSIS="Linear static · On demand", BAKED_ANALYSIS="Linear static · Load sweep"
 const DEFAULT_MESH="48 × 8 × 6 cells · 13,824 Tet4 · 3,087 nodes"
 const TEST_MESH="36 × 6 × 5 cells · 6,480 Tet4 · 1,554 nodes"
+const MODE_LABEL="Unloaded beam · Euler–Bernoulli estimate"
+const DEFAULT_MODES_HZ=[1063.31442,6663.67773,18658.49061], HZ_TOLERANCE=1e-5
+const LONGER_MM=108, THICKER_MM=14, WIDER_MM=20
+const INVALID_MODES=/modal spectrum/
+const BAD_FREQUENCIES=[[],[0],[-1],[Infinity],[NaN],[...DEFAULT_MODES_HZ].reverse()]
+const BLANK_LABEL=" "
 const close=(actual:number, expected:number, tolerance=LENGTH_TOLERANCE)=>
   assert.ok(Math.abs(actual-expected)<tolerance,`${actual} differs from ${expected}`)
 
@@ -115,6 +121,40 @@ test("live arm solves a single equilibrium for the requested load and geometry",
   assert.equal(await arm.live(),undefined)
 })
 
+test("unloaded bending modes scale with thickness and inverse span squared, independent of width and load",async()=>{
+  const arm=createArm()
+  const {length,thickness}=arm.settings
+  arm.set({resolution:TEST_RESOLUTION})
+  const initial=(await arm.live())!.modalSpectrum
+  assert.equal(initial.label,MODE_LABEL)
+  assert.equal(initial.frequenciesHz.length,DEFAULT_MODES_HZ.length)
+  for (const [i,hz] of initial.frequenciesHz.entries()) close(hz,DEFAULT_MODES_HZ[i],HZ_TOLERANCE)
+  arm.set({width:WIDER_MM,loadN:0,section:CROSS})
+  const wide=(await arm.live())!.modalSpectrum
+  arm.set({length:LONGER_MM})
+  const longer=(await arm.live())!.modalSpectrum
+  arm.set({thickness:THICKER_MM,runMode:runModes.baked})
+  const thicker=(await arm.recording()).modalSpectrum
+  for (const [i,hz] of initial.frequenciesHz.entries()) {
+    close(wide.frequenciesHz[i],hz)
+    close(longer.frequenciesHz[i],hz*(length/LONGER_MM)**2)
+    close(thicker.frequenciesHz[i],longer.frequenciesHz[i]*THICKER_MM/thickness)
+  }
+})
+
+test("the viewer rejects malformed modal spectrum metadata",async()=>{
+  const arm=createArm()
+  arm.set({resolution:TEST_RESOLUTION})
+  const live=arm.live
+  const update=session(arm)
+  const malformed=BAD_FREQUENCIES.map(frequenciesHz=>({label:MODE_LABEL,frequenciesHz}))
+  malformed.push({label:BLANK_LABEL,frequenciesHz:DEFAULT_MODES_HZ})
+  for (const modalSpectrum of malformed) {
+    arm.live=async()=>({...(await live())!,modalSpectrum})
+    await assert.rejects(update({autoStudy:true}),INVALID_MODES)
+  }
+})
+
 test("the viewer updates live loads, exports physical geometry and records only on request",async()=>{
   const arm=createArm()
   const record=arm.recording
@@ -129,6 +169,8 @@ test("the viewer updates live loads, exports physical geometry and records only 
   const scene=await update({autoStudy:true,values:{section:CROSS,resolution:TEST_RESOLUTION}})
   assert.ok("parts" in scene && scene.motion && "playbackScale" in scene.motion)
   assert.ok(scene.motion.live)
+  assert.deepEqual(scene.motion.modalSpectrum,(await arm.live())!.modalSpectrum)
+  assert.equal(scene.motion.audioHz,undefined)
   assert.equal(scene.motion.readouts?.find(r=>r.field==="peakStress")?.scale,STRESS_TO_MPA)
   assert.equal(scene.motion.samples.length,1)
   await assert.rejects(update({advanceMs:0}),RangeError)
@@ -158,6 +200,8 @@ test("the viewer updates live loads, exports physical geometry and records only 
   const baked=await update({solved:true,values:{runMode:runModes.baked}})
   assert.ok("motion" in baked && baked.motion && "live" in baked.motion && !baked.motion.live)
   assert.deepEqual(baked.motion.readouts,scene.motion.readouts)
+  assert.deepEqual(baked.motion.modalSpectrum,scene.motion.modalSpectrum)
+  assert.equal(baked.motion.audioWav,undefined)
   assert.equal(recordings,1)
   assert.equal(baked.motion.samples.length,LOAD_LEVELS)
   assert.ok(baked.motion.samples.every(frame=>frame.analysis===BAKED_ANALYSIS && frame.resolution===TEST_MESH))

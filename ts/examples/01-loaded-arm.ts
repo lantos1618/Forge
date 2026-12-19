@@ -1,8 +1,15 @@
 import { StudyKind, Analysis, BarLoad, Mate, aluminiumLabel, b, barSections, cantileverSample, cantileverSweep,
-  createEngine, definePlayback, runMode, sheetAluminium, u, type Infer, type StressResult } from "../src/index.ts"
+  createEngine, PlaybackControl as Tool, definePlayback, runMode, sheetAluminium, u, type Infer, type Material, type ModalSpectrum,
+  type StressResult } from "../src/index.ts"
+
+const playbackUI={controls:[Tool.Peak,Tool.Spectrum]} as const
 
 const ARM="arm", MISSING_ARM="Missing arm mesh"
 const staticSolve="Linear static · On demand", staticSweep="Linear static · Load sweep"
+const modeLabel="Unloaded beam · Euler–Bernoulli estimate"
+// First positive roots of cos(λ) cosh(λ) = −1 for a perfectly clamped, free-ended beam.
+const bendingRoots=[1.875104068711961,4.694091132974175,7.854757438237612]
+const rectangularInertiaDivisor=12
 const pascalsToMPa=1e-6
 const readouts=[
   {field:"loadN",label:"Load",unit:"N",digits:1},
@@ -29,6 +36,16 @@ export const controls=b.inputs({
   resolution:b.count(48,28,56),
 })
 type Settings=Infer<typeof controls>
+
+// Ideal uniform beam in the X–Z load plane. Width cancels between the
+// second moment and line mass. No preload, shear or fixture compliance.
+function bendingModes({length,width,thickness}:Settings,material:Material):ModalSpectrum {
+  const span=u.mm(length), breadth=u.mm(width), height=u.mm(thickness)
+  const inertia=breadth*height**3/rectangularInertiaDivisor
+  const lineMass=material.density*breadth*height
+  const scaleHz=Math.sqrt(material.youngsModulus*inertia/lineMass)/(circle*span**2)
+  return {label:modeLabel,frequenciesHz:bendingRoots.map(root=>root**2*scaleHz)}
+}
 
 export const aluminium=b.material({
   density:u.kgPerM3(sheetAluminium.density), youngsModulus:u.Pa(sheetAluminium.youngsModulus),
@@ -78,24 +95,25 @@ export default function createLoadedArm() {
     const {section,displacementScale}=design.settings
     const part=design.mesh().find(p=>p.path[0]===ARM)
     if (!part) throw new Error(MISSING_ARM)
-    const {rotation}=design.resolve().bodies.arm
-    const display={part,rotation,yieldStress:aluminium.yieldStrength,section,displacementScale}
+    const {parts,bodies}=design.resolve()
+    const material=parts.arm.mat!
+    const display={part,rotation:bodies.arm.rotation,yieldStress:material.yieldStrength,section,displacementScale}
     const settings=design.settings, cached=lastSolve===settings
     const start=performance.now()
     const result=await design.stress.tip.solve()
     const solveMs=performance.now()-start
     lastSolve=settings
-    return {result,display,metrics:{resolution:meshResolution(result),cached,solveMs}}
+    return {result,display,modalSpectrum:bendingModes(settings,material),metrics:{resolution:meshResolution(result),cached,solveMs}}
   }
   async function live() {
-    const {result,display,metrics}=await equilibrium()
+    const {result,display,metrics,modalSpectrum}=await equilibrium()
     const sample={...cantileverSample(result,display),analysis:staticSolve,...metrics}
-    return {frames:[sample].values()}
+    return {frames:[sample].values(),modalSpectrum}
   }
   async function bake() {
-    const {result,display,metrics}=await equilibrium()
+    const {result,display,metrics,modalSpectrum}=await equilibrium()
     const {samples}=cantileverSweep(result,display)
-    return {samples:samples.map(frame=>({...frame,analysis:staticSweep,...metrics}))}
+    return {samples:samples.map(frame=>({...frame,analysis:staticSweep,...metrics})),modalSpectrum}
   }
-  return Object.assign(definePlayback(design,{live,bake,kind:StudyKind.Equilibrium,readouts}),{materialLabel:aluminiumLabel})
+  return Object.assign(definePlayback(design,{live,bake,kind:StudyKind.Equilibrium,readouts,playbackUI}),{materialLabel:aluminiumLabel})
 }

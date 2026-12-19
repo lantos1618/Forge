@@ -18,6 +18,7 @@ class Camera {
     static constexpr float isoElevation = 40 * degree;
     static constexpr float radiansPerPoint = 0.35f * degree;
     static constexpr float fitMargin = 1.25f;
+    static constexpr float minExtent = 1.f;
     static constexpr float minScale = 1e-5f;
     static constexpr float maxScale = 1e6f;
     static constexpr float minDepthRadius = 1024;
@@ -47,17 +48,20 @@ public:
     Camera() { orient(View::Iso); }
 
     void resize(float width, float height) {
-        width_ = std::max(1.f, width);
-        height_ = std::max(1.f, height);
+        width_ = std::max(minExtent, width);
+        height_ = std::max(minExtent, height);
     }
 
-    void fit(simd_float3 min, simd_float3 max, float top=0, float bottom=0) {
+    void fit(simd_float3 min, simd_float3 max, float top=0, float bottom=0, float left=0, float right=0) {
         target_ = depthCenter_ = (min + max) * 0.5f;
         const auto span = simd_abs(max - min);
-        const float x = simd_dot(simd_abs(right_), span) / width_;
-        const float y = simd_dot(simd_abs(up_), span) / std::max(1.f,height_-top-bottom);
+        const float x = simd_dot(simd_abs(right_), span) / std::max(minExtent, width_-left-right);
+        const float y = simd_dot(simd_abs(up_), span) / std::max(minExtent, height_-top-bottom);
         scale_ = std::clamp(fitMargin * std::max(x, y), minScale, maxScale);
-        pan(0,(top-bottom)*0.5f);
+        // Center in the unobscured rectangle. Keep the center on screen
+        // even if a resize temporarily leaves less than a point visible.
+        pan(std::clamp(left-right, minExtent-width_, width_-minExtent)*0.5f,
+            std::clamp(top-bottom, minExtent-height_, height_-minExtent)*0.5f);
         // Keep the full bounding sphere in depth for every orbit. Panning or
         // zooming to a detail must never move a clipping plane through it.
         depthRadius_ = std::max(minDepthRadius, simd_length(span));

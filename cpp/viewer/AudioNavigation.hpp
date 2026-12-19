@@ -7,7 +7,7 @@
 namespace viewer::audio {
 constexpr double lowHz=15, highHz=20000;
 constexpr size_t columns=480, rows=150;
-constexpr double maxFrequencyZoom=64, maxTimeZoom=16;
+constexpr double maxFrequencyZoom=64, maxTimeZoom=columns;
 constexpr double decade=10, stepFactors[]={1,2,5,10};
 constexpr double tickMantissas[]={1,2,3,5,7};
 constexpr double tickTolerance=1.e-9;
@@ -28,12 +28,23 @@ struct Axis {
     void pan(double delta) {
         left=std::clamp(left-delta*span,0.,1-span);
     }
+    // Selection endpoints are relative to the current window. On a log
+    // frequency axis this preserves exactly the band between the two pixels.
+    void select(double start,double end,double limit) {
+        start=std::clamp(start,0.,1.);
+        end=std::clamp(end,0.,1.);
+        if (start==end || !std::isfinite(start+end)) return;
+        const auto centre=at((start+end)/2);
+        span=std::max(1/limit,std::abs(start-end)*span);
+        left=std::clamp(centre-span/2,0.,1-span);
+    }
 };
 
 struct FrequencyAxis:Axis {
-    static double extent() { return std::log(highHz/lowHz); }
-    double hz(double unit) const { return lowHz*std::exp(at(unit)*extent()); }
-    double coordinate(double frequency) const { return position(std::log(frequency/lowHz)/extent()); }
+    double minimum=lowHz,maximum=highHz;
+    double extent() const { return std::log(maximum/minimum); }
+    double hz(double unit) const { return minimum*std::exp(at(unit)*extent()); }
+    double coordinate(double frequency) const { return position(std::log(frequency/minimum)/extent()); }
 
     // At wide scales prefer decade marks and simple multiples. As the visible
     // range narrows, use regular Hz intervals. Always reserve space for labels.
@@ -46,7 +57,7 @@ struct FrequencyAxis:Axis {
                 values.push_back(f);
         };
         if (hi/lo>decade) {
-            for (double base=1;base<=hi+tickTolerance;base*=decade)
+            for (double base=std::pow(decade,std::floor(std::log10(lo)));base<=hi+tickTolerance;base*=decade)
                 for (double multiple:tickMantissas) add(base*multiple);
         } else {
             const double desired=(hi-lo)*spacing;
@@ -72,6 +83,10 @@ struct AudioNavigation {
     void pan(double dx,double dy,bool waterfall) {
         frequency.pan(waterfall ? dy : dx);
         if (waterfall) time.pan(dx);
+    }
+    void select(double x1,double y1,double x2,double y2) {
+        time.select(x1,x2,maxTimeZoom);
+        frequency.select(y1,y2,maxFrequencyZoom);
     }
     void reset() { *this={}; }
 };

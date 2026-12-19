@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import { strFromU8, unzipSync } from "fflate"
-import { Controls, createEnclosure, enclosure, SlideSim } from "../examples/enclosure.ts"
+import { Controls, createEnclosure, enclosure, SlideSim } from "../examples/02-enclosure.ts"
 import { threeMF } from "../plugins/index.ts"
 import { b, createEngine, definePlugin, runModes, type Infer } from "../src/index.ts"
 import { session } from "../viewer.ts"

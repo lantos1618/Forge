@@ -174,7 +174,7 @@ The tetrahedral mesh has `nx`, `ny`, `nz` cells along the three axes. The node a
 
 **Live** computes the requested state on demand. **Baked** lets the viewer scrub through a finite set of results. Guided slides support both automatically. Interactive mechanisms use **Capture** and **Finish** to record a replay. Returning to Live on a mechanism resumes its retained world.
 
-Include the exported `runMode` in `b.inputs` and return `definePlayback(design, {live, bake, kind, liveControls, liveGeometryControls, bakeControls, pinnedControls, readouts})`. Only `live` and `bake` are required. Both can be async functions. The helper attaches mode-aware `live()` and explicit `recording()` providers to the same reactive design. Existing factories can still implement these methods directly. The [study types](ts/src/StudyPlayback.ts) define the frame format.
+Include the exported `runMode` in `b.inputs` and return `definePlayback(design, {live, bake, kind, liveControls, liveGeometryControls, bakeControls, pinnedControls, readouts, playbackUI})`. Only `live` and `bake` are required. Both can be async functions. The helper attaches mode-aware `live()` and explicit `recording()` providers to the same reactive design. Existing factories can still implement these methods directly. The [study types](ts/src/StudyPlayback.ts) define the frame format.
 
 Control lists use keys from the design's inputs. The helper includes geometry edits in the live set automatically. A bake control cannot also be live. Supply `kind` to select the axis. The viewer owns playback, layout, key bindings, seeking and audio timing.
 
@@ -200,6 +200,21 @@ The model may also declare these control lists.
 
 Live setup sliders commit on release. A setup change starts a new study from its initial conditions and preserves the play or pause state. During a bake the viewer retains the previous recording and its export poses. Later edits belong to the next bake. Define recording defaults and scripted changes in the model module. The viewer calls `recording()` with the settings submitted for that bake.
 
+### Playback UI
+
+Pass an optional `playbackUI` to `createEngine` or `definePlayback`. The viewer owns the run mode, ruler, Reset, Play/Pause, Previous, Next, position and speed. File declarations select optional tools and group inputs and measurements in the sidebar or on either side of the viewport. `PlaybackUIFor<typeof controls>` checks bindings against the model's input keys.
+
+| Property | Behaviour |
+| --- | --- |
+| `controls` | Distinct members of `PlaybackControl`. Omit for automatic selection. An empty list hides optional tools. The player shows a requested tool when its provider supports it. |
+| `panels` | Ordered sections. Each requires a nonempty `title` and at least one input, readout or widget. |
+| `panels[].placement` | `PanelPlacement.Sidebar` (default), `PanelPlacement.Left` or `PanelPlacement.Right`. Left and right panels float inside the viewport. |
+| `panels[].widget` | Place a native tool in a left or right section. Use `PlaybackWidget.Gas`, `PlaybackWidget.Motion` or `PlaybackWidget.Stress` for mechanisms and `PlaybackWidget.Slice` for volume studies. Each can appear once. Visibility follows the model's capabilities and selected tools. |
+| `panels[].inputs` | Existing model keys excluding `runMode`. Use each key in at most one panel. The input keeps its range, units and edit policy. Bake-only inputs appear in Baked. |
+| `panels[].readouts` | Numeric `StudyReadout` entries with `field`, `label`, `digits` (0–6), optional `unit` and optional finite display multiplier `scale`. Values follow the selected sample. A dash indicates missing data. |
+
+The optional tools are `Details`, `Peak`, `Spark`, `Vectors`, `Pressure`, `Thermal`, `Audio`, `Spectrum`, `Capture` and `Stress`. Selecting a tool does not add a physical data source. The viewer validates the declaration and renders native panels. A presentation-only edit during a compatible live preview keeps the current run.
+
 ### Solver checkpoints
 
 To allow branching in a dynamic study, implement `checkpoint(): LiveCheckpoint` on the `LiveStudy` returned by `live()`. Without it, history supports pose review only.
@@ -224,8 +239,11 @@ Optional fields control what the viewer draws, exports and plays.
 - List rigid root names in `bodies`. Supply matching `poses` relative to the design pose, with translations in metres and rotations as unit quaternions in WXYZ order.
 - `gas` is a cylinder along +Z with base Z, height and radius in metres followed by absolute pressure in Pa. `vectors` packs world XYZ positions in metres and XYZ velocities in m/s. Add `temperatureK` to the sample to expose uniform chamber temperature. Optional `pressureScale` and `speedScale` establish the initial display ranges.
 - `replacement` updates one top-level solid. Its `FieldMesh` can carry a `Float32Array` of `stressRatios`, one stress-to-yield ratio per triangle vertex. Provide `physical()` for full-scale export when displaying a cut or magnified deflection. Use `materialLabel` on the model to identify material assumptions.
-- Live `audio` consumes intervening integration steps through `LiveAudio` during timed playback, including when the viewer is muted. A block's optional `cover(sample)` receives the interval that straddles its right edge.
-- Baked `audioWav` accepts a base64 WAV with a standard 44-byte header and 48 kHz, 16-bit mono PCM. Start the samples at zero simulation time. Playback, seeking and spectral analysis use the same waveform. Playback speed changes pitch. The baked spectrum reports the recorded frequencies. `audioScale` sets simulated seconds per recorded second and defaults to 1. Optional `audioLabel` names the source for analysis.
+- Live `audio` consumes intervening integration steps through `LiveAudio` during timed playback, including when the viewer is muted. A block's optional `cover(sample)` receives the interval that straddles its right edge. Implement `fork()` to copy the monitor, including filter state and fractional sample phase. This enables a second, independent 1× audio clock over the same solver steps.
+- Baked `audioWav` accepts a base64 WAV with a standard 44-byte header and 48 kHz, 16-bit mono PCM. Start the samples at zero simulation time. `audioScale` sets simulated seconds per recorded second and defaults to 1. For a time-scaled recording, supply `audioPhysicalWav` in the same format at 1× to allow independent listening. A recording already at 1× can serve both clocks. The waveform panel analyses the selected recording at its recorded frequencies. Optional `audioLabel` names the source.
+- A timed study with gas and a 1× pressure recording can provide `audioProbeM`, the world-space position of the audio probe as three finite numbers in metres. The 3D camera mic uses the normalized pressure recording as a virtual audio source at that position. This listening mode preserves the original solver history.
+- Use `audioTransient: true` for a single short event with a 1× audio track. The viewer initially selects 1× listening and buffers live samples into a single clip. A study with a gas microphone also offers a virtual room. A bake can supply `audioTailWav` in the same mono WAV format for the filter decay after the 1× recording. The listening interval may extend past the last pose. Neither the simulation timeline nor the original samples change.
+- A timed study without audio can supply signed `velocity` for frequency analysis. An equilibrium study can provide `modalSpectrum` with a descriptive `label` and a nonempty `frequenciesHz` array of positive finite frequencies in ascending order. The viewer displays mode frequencies without assigning amplitudes.
 - Optional `displayStride` is a positive integer. It spaces the poses sent to the viewer and allows further thinning above 7,200 frames. The viewer retains the endpoints, sparks and first peak pressure. Pose exports use the displayed indices. The model's full sample array and audio stay unchanged.
 - `probeStream()` and `probeSound(samples)` convert pressure histories to live and baked mono audio at 48 kHz. Supply a `Float64Array` of gauge pressures in Pa as `probePa`, sampled evenly from `ms - intervalMs` to `ms` inclusive. Omit it for quiet intervals. `exhaustStream()` and `exhaustSound(samples)` estimate sound from signed mass transfer `exhaustKg` and optional jet energy `exhaustJetJ` instead.
 
@@ -244,6 +262,78 @@ Sketch coordinates, solid placement, slide limits and coil dimensions use **plai
 - `engine.optimize(spec)` evaluates fresh trial scenes without changing the active controls. Apply the returned candidate with `engine.set(best.settings)`. No feasible candidate in the budget raises an error.
 
 Changing a control invalidates the current scene. Unchanged settings reuse the cached assembly and study results. A peak-load study runs its physics dependency automatically. The Promise API executes the current native work on the calling thread.
+
+## Composing systems
+
+Use [`composeStudy`](ts/src/Systems.ts) to run components in declaration order on one clock. Each component reads the current step's upstream outputs. A component owns each output key exclusively. The graph supplies the timestamp and handles Live, Baked and checkpoint replay together. This example connects the wave to a pressure monitor without creating a viewer.
+
+```ts
+import { composeStudy, samplePressure, waveClock, waveSystem, type StudySystem } from "./src/index.ts"
+
+const centre: StudySystem = {
+  name: "Centre load",
+  start: () => ({
+    sample({ pressureField }) {
+      if (pressureField?.units !== "dimensionless") throw new Error("Expected wave pressure")
+      const pressure = samplePressure(pressureField, [0.5, 0.5, 0.5])
+      return { loadN: pressure * 100 } // Illustrative mapping chosen for this model
+    },
+  }),
+}
+const study = composeStudy(waveClock, waveSystem({ nx: 128 }), centre)
+const run = study.live()
+run.frames.next()                         // Initial sample
+const saved = run.checkpoint()
+const next = run.frames.next()
+const branch = saved.restore()            // First sample is the saved state
+const trace = study.bake({ metricsOnly: true }) // All 101 samples, no meshes or cell arrays
+```
+
+For a component that evolves, implement `advance(dtMs, upstream)` and `checkpoint()` alongside `sample(upstream)`. Report retained bytes and supply a restore function that creates independent state. Pure projections only need `sample`. Each tick publishes a `SystemFrame` inside the graph. The worker strips the pressure accessor before recording the display frame.
+
+The [wave example](ts/examples/10-detonation-wave.ts) uses a shared native solve for an immersed cantilever. Register the resolved CAD part and its material on the same bounds as the wave. No pressure measurement point is needed.
+
+```ts
+import { composeStudy, createWaveBeam, waveClock, waveSystem } from "./src/index.ts"
+
+const box = { lowerMM: [-160, -40, 0], upperMM: [160, 40, 80] } as const
+const part = design.mesh().find(p => p.path[0] === "arm")!
+const beam = createWaveBeam(part, polymer, box)
+const study = composeStudy(waveClock, waveSystem({ ...box, nx: 128 }), beam)
+```
+
+The wave system binds the geometry at startup. Each native substep advances the gas and the beam together, including pressure work. The second component converts the solved state to the display mesh and readouts. Pass `{rigid: true}` as the fourth argument of `createWaveBeam` to lock the same surface. The current solver supports one axis-aligned solid rectangular cantilever rooted at the bottom of a 4 × 1 × 1 box, bending along X. Each dimension must span at least one cell. Leave four cells of clearance at each X end. See the [model limits](docs/motion.md#what-the-volume-solves).
+
+For a separate, one-way measurement, `cantileverSystem` reads a point in a pressure field, maps it to newtons and scales a static Tet4 solution. A [QEV outlet](ts/tests/systems.test.ts) can supply the same interface using `airPressure(air)`. QEV pressure is in Pa. Wave pressure is dimensionless. Provide the appropriate mapping in `load(pressure, units)`. Sampling is trilinear at cell centres and rejects contributing solid cells.
+
+Composition currently supports one displayed volume and one replacement mesh per frame. Both share the study clock.
+
+## Three-dimensional wave volume
+
+The [wave example](ts/examples/10-detonation-wave.ts) starts with a moving front and an idealized reaction law. Pressure and time are dimensionless. Use the native API below for direct field access.
+
+```ts
+import { WaveVolume } from "./src/index.ts"
+
+const nx = 64, reactive = true, corrugated = true
+const wave = new WaveVolume(nx, reactive, corrugated, "auto")
+const start = wave.snapshot()
+wave.step()
+const cells = wave.fields()
+const ny = nx / 4
+function probe(x: number, y: number, z: number) {
+  const offset = 2 * (x + nx * (y + ny * z))
+  const reacted = cells[offset + 1]
+  return { pressure: cells[offset], fresh: 1 - reacted, reacted }
+}
+wave.restore(start)
+```
+
+- Choose a multiple of four from 64 to 320 for `nx`. The grid shape is `[nx, nx/4, nx/4]`. Each `step()` advances one output interval of 0.022 through adaptive substeps. The run ends after 100 intervals.
+- The default `"auto"` picks Metal on supported Macs and CPU elsewhere. Pass `"cpu"` to use the double-precision reference. Pass `"metal"` to require GPU execution. Check `backend()` and `lastGpuMs()` for the selected backend and elapsed GPU time of the last interval.
+- `snapshot()` returns a compact same-backend state (Float32 on Metal, Float64 on CPU). `checkpoint()` always produces Float64. Restore with matching grid and initial settings. A Float64 export of GPU data retains the precision of the original Float32 values.
+- For a custom study, set `volume` to `{shape, lowerMM, upperMM, pressureMax}`. Bounds are the two opposite outer corners in world millimetres. Supply `volumeData` on every sample as an interleaved `Float32Array` of pressure and reacted fraction, with X changing fastest. The pair [0, 0] denotes a solid cell. Gas pressure must be positive. Use a positive pressure maximum for the colour scale.
+- Place `PlaybackWidget.Slice` in a side panel for plane selection, depth and probing. The viewer draws selected cells from the saved array. Set `dimensionless: true` on the study to display `ms / 1000` as dimensionless time.
 
 ## One-dimensional wave benchmark
 

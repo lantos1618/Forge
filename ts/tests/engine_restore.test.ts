@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import {test} from "node:test"
-import create from "../examples/engine.ts"
+import create from "../examples/08-engine.ts"
 import {CYCLE_DEG,engineSteps,exhaustStartDeg} from "../src/EngineCycle.ts"
 import {session} from "../viewer.ts"
 

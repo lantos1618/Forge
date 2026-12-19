@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import { b, u, Mate, createEngine, type MeshPart } from "../src/index.ts"
-import { Aluminium6061, Controls, createEnclosure } from "../examples/enclosure.ts"
+import { Aluminium6061, Controls, createEnclosure } from "../examples/02-enclosure.ts"
 
 const XYZ = 3
 const TRIANGLE = 3 * XYZ

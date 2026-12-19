@@ -2,7 +2,10 @@ import assert from "node:assert/strict"
 import {execFileSync} from "node:child_process"
 import {test} from "node:test"
 import {fileURLToPath} from "node:url"
-import {b, createEngine, definePlayback, runMode, runModes, StudyKind, type StudyReadout} from "../src/index.ts"
+import {b, createEngine, definePlayback, PanelPlacement, PlaybackControl, PlaybackWidget, runMode, runModes, StudyKind,
+  type PlaybackUIFor, type StudyReadout} from "../src/index.ts"
+import createLever from "../examples/04-lever.ts"
+import createQev from "../examples/07-qev.ts"
 import createCart, {model} from "../templates/playback.ts"
 import {session} from "../viewer.ts"
 
@@ -13,6 +16,16 @@ const cli=fileURLToPath(new URL("../agent.ts",import.meta.url))
 const singleWorker=["--model",template,"--jobs","1"], newline="\n", encoding="utf8"
 const velocity={field:"velocity",label:"Velocity",unit:"m/s",digits:3} as const
 const travel={field:"mm",label:"Travel",digits:2} as const
+const panelTitle="Cart motion", width="width", duplicateTitle="Second panel", emptyTitle=" "
+const invalidTool="rewind", modeKey="runMode", widthMM=12
+const inputControls=b.inputs({runMode,width:b.mm(widthMM)})
+const tools=[PlaybackControl.Peak,PlaybackControl.Spectrum] as const
+const cartPanel={title:panelTitle,inputs:[width],readouts:[velocity]} as const
+const {Left,Right,Sidebar}=PanelPlacement
+const {Gas,Motion,Stress}=PlaybackWidget
+const supplyInput="supplyBarAbs"
+const motionPanel={title:panelTitle,placement:Left,widget:Motion} as const
+type Layout=PlaybackUIFor<typeof inputControls>
 
 test("custom playback is lazy and keeps reactive settings, both providers and their return types",async()=>{
   let mode:number=runModes.live, started=0, baked=0
@@ -62,6 +75,9 @@ test("the playback template seeks, branches and bakes through the native viewer 
   const scene=await update({autoStudy:true})
   assert.ok("motion" in scene && scene.motion && "live" in scene.motion && scene.motion.live)
   assert.deepEqual(scene.motion.readouts,engine.readouts)
+  assert.deepEqual(scene.playbackUI,engine.playbackUI)
+  assert.deepEqual(scene.playbackUI.panels?.[0].inputs,[stiffness])
+  assert.deepEqual(scene.playbackUI.panels?.[0].readouts?.map(entry=>entry.field),[travel.field,velocity.field])
   assert.equal(scene.motion.samples.length,1)
   assert.equal(scene.controls.find(c=>c.key===stiffness)?.live,true)
   assert.equal(scene.controls.find(c=>c.key===duration)?.bake,true)
@@ -80,6 +96,7 @@ test("the playback template seeks, branches and bakes through the native viewer 
   const baked=await update({solved:true,values:{runMode:runModes.baked,durationMs}})
   assert.ok("motion" in baked && baked.motion && "live" in baked.motion && !baked.motion.live)
   assert.deepEqual(baked.motion.readouts,scene.motion.readouts)
+  assert.deepEqual(baked.playbackUI,scene.playbackUI)
   assert.equal(baked.motion.samples.at(-1)!.ms,durationMs)
   await assert.rejects(update(step),RangeError)
   const reset=await update({solved:true,values:{runMode:runModes.live}})
@@ -87,6 +104,115 @@ test("the playback template seeks, branches and bakes through the native viewer 
   const live=await update(step)
   assert.ok("sample" in live)
   assert.deepEqual(live.sample,baked.motion.samples.find(sample=>sample.ms===live.sample.ms))
+})
+
+test("panel controls refer to model inputs, protect the transport and snapshot the declaration",()=>{
+  const inputNames:typeof width[]=[width]
+  const selectors:PlaybackControl[]=[...tools]
+  const engine=createEngine({controls:inputControls,model,playbackUI:{
+    controls:selectors,panels:[{...cartPanel,inputs:inputNames}],
+  }})
+  inputNames.pop()
+  selectors.pop()
+  assert.deepEqual(engine.playbackUI,{controls:tools,panels:[cartPanel]})
+  assert.ok(Object.isFrozen(engine.playbackUI?.panels?.[0].readouts))
+  const badUI=[
+    {controls:[invalidTool]}, {controls:[...tools,...tools]}, {controls:null}, {panels:{}},
+    {panels:[{title:emptyTitle,inputs:[width]}]}, {panels:[{title:panelTitle}]},
+    {panels:[cartPanel,{title:duplicateTitle,inputs:[width]}]}, {panels:[{...cartPanel,inputs:[width,width]}]},
+    {panels:[{...cartPanel,readouts:[{...velocity,scale:NaN}]}]}, {panels:[{...cartPanel,readouts:null}]},
+  ]
+  for (const playbackUI of badUI)
+    assert.throws(()=>createEngine({controls:inputControls,model,playbackUI:playbackUI as Layout}))
+  // @ts-expect-error Only declared input keys can be assigned to a panel.
+  assert.throws(()=>createEngine({controls:inputControls,model,playbackUI:{panels:[{...cartPanel,inputs:[unknown]}]}}),RangeError)
+  const samples=[{ms:0,peakN:0}]
+  const providers={live:()=>({frames:samples.values()}),bake:()=>({samples})}
+  // @ts-expect-error The host owns run mode even though it is a model input.
+  assert.throws(()=>definePlayback(engine,{...providers,playbackUI:{panels:[{...cartPanel,inputs:[modeKey]}]}}),RangeError)
+  // @ts-expect-error Core transport buttons are not optional tools.
+  assert.throws(()=>definePlayback(engine,{...providers,playbackUI:{controls:[invalidTool]}}),RangeError)
+  const originalUI=engine.playbackUI
+  assert.equal(definePlayback(engine,providers).playbackUI,originalUI)
+})
+
+test("panel-only metrics and UI edits can change or clear without replacing the stream",async()=>{
+  function cart(playbackUI?:Layout) {
+    const samples=[0,1,2].map(ms=>({ms,velocity:ms,peakN:ms}))
+    const design=createEngine({controls:inputControls,model})
+    return definePlayback(design,{live:()=>({frames:samples.values()}),bake:()=>({samples}),playbackUI})
+  }
+  const update=session(cart({panels:[cartPanel]}))
+  const scene=await update({autoStudy:true})
+  assert.ok("motion" in scene && scene.motion && "live" in scene.motion)
+  assert.deepEqual(scene.playbackUI,{panels:[cartPanel]})
+  const first=await update({advanceMs:0})
+  assert.ok("sample" in first && first.sample.ms===1 && !("playbackUI" in first))
+  const malformed={...cart(),playbackUI:{controls:[invalidTool]} as unknown as Layout}
+  await assert.rejects(update.preview(malformed),RangeError)
+  const moved=[{...cartPanel,placement:Right},{title:duplicateTitle,placement:Left,readouts:[travel]}]
+  const preview=await update.preview(cart({panels:moved}))
+  assert.deepEqual(preview.playbackUI.panels,moved)
+  assert.equal(preview.motion,undefined)
+  const transportOnly=await update.preview(cart({controls:[]}))
+  assert.deepEqual(transportOnly.playbackUI,{controls:[]})
+  assert.equal(transportOnly.motion,undefined)
+  const cleared=await update.preview(cart())
+  assert.deepEqual(cleared.playbackUI,{})
+  assert.equal(cleared.motion,undefined)
+  const second=await update({advanceMs:0})
+  assert.ok("sample" in second && second.sample.ms===2)
+  const onlyPanel=cart({panels:[cartPanel]})
+  const sample={ms:0,velocity:widthMM}
+  const standalone=session({...onlyPanel,live:()=>({frames:[sample].values()})})
+  await standalone({autoStudy:true})
+  sample.velocity=Infinity
+  await assert.rejects(standalone({autoStudy:true}))
+})
+
+test("each mechanism widget needs a unique, explicit side assignment and can also bind inputs and readouts",()=>{
+  const panels=[{...cartPanel,...motionPanel},{title:duplicateTitle,placement:Sidebar,readouts:[travel]}]
+  const saved=createEngine({controls:inputControls,model,playbackUI:{panels}}).playbackUI?.panels
+  assert.deepEqual(saved,panels)
+  assert.ok(Object.isFrozen(saved) && Object.isFrozen(saved?.[0]))
+  const invalid=[
+    [{...motionPanel,title:emptyTitle}], [{...motionPanel,placement:undefined}],
+    [{...motionPanel,placement:Sidebar}], [motionPanel,{...motionPanel,title:duplicateTitle,placement:Right}],
+    [{...cartPanel,placement:Left},{...cartPanel,title:duplicateTitle,placement:Right}],
+  ]
+  for (const panels of invalid)
+    assert.throws(()=>createEngine({controls:inputControls,model,playbackUI:{panels}}),RangeError)
+  // @ts-expect-error Placement keys are limited to the supported locations.
+  assert.throws(()=>createEngine({controls:inputControls,model,playbackUI:{panels:[{...cartPanel,placement:unknown}]}}),RangeError)
+  // @ts-expect-error Built-in widgets are distinct from transport controls.
+  assert.throws(()=>createEngine({controls:inputControls,model,playbackUI:{panels:[{...motionPanel,widget:invalidTool}]}}),RangeError)
+})
+
+test("the QEV scene puts its gas widget on the left, motion, stress and the regulator on the right",async()=>{
+  const valve=createQev()
+  const update=session(valve)
+  const scene=await update({autoStudy:true})
+  assert.ok("mechanism" in scene && scene.mechanism)
+  const panels=scene.playbackUI.panels
+  assert.ok(panels)
+  assert.deepEqual(panels.map(p=>[p.placement,p.widget ?? p.inputs]),[
+    [Left,Gas],[Right,Motion],[Right,Stress],[Right,[supplyInput]],
+  ])
+  assert.deepEqual(panels,valve.playbackUI?.panels)
+  const moved=panels.map(p=>({...p,placement:p.placement===Left ? Right : Left}))
+  const next=await update.preview({...createQev(),playbackUI:{...scene.playbackUI,panels:moved}})
+  assert.deepEqual(next.playbackUI.panels,moved)
+  assert.equal(next.motion,undefined)
+})
+
+test("native mechanisms publish the same tool list and accept UI-only hot previews",async()=>{
+  const update=session(createLever())
+  const scene=await update({autoStudy:true})
+  assert.ok("mechanism" in scene && scene.mechanism)
+  assert.ok(scene.playbackUI.controls?.includes(PlaybackControl.Capture))
+  const next=await update.preview({...createLever(),playbackUI:{controls:[]}})
+  assert.deepEqual(next.playbackUI,{controls:[]})
+  assert.equal(next.motion,undefined)
 })
 
 test("custom numeric readouts work without a pressure or force and can change without rewinding",async()=>{

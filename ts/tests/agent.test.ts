@@ -10,10 +10,14 @@ import { fileURLToPath } from "node:url"
 import { AirChannel, Axis, airCell, u, type MechanismState } from "../src/index.ts"
 
 const CLI = fileURLToPath(new URL("../agent.ts", import.meta.url))
-const MODEL = new URL("../examples/enclosure.ts", import.meta.url)
+const MODEL = new URL("../examples/02-enclosure.ts", import.meta.url)
 const BUILDERS = new URL("../src/index.ts", import.meta.url)
-const LEVER = fileURLToPath(new URL("../examples/lever.ts", import.meta.url))
-const QEV = fileURLToPath(new URL("../examples/qev.ts", import.meta.url))
+const LEVER = fileURLToPath(new URL("../examples/04-lever.ts", import.meta.url))
+const QEV = fileURLToPath(new URL("../examples/07-qev.ts", import.meta.url))
+const DYNAMIC_STUDIES = {
+  engine: new URL("../examples/08-engine.ts", import.meta.url),
+  "burst-disk": new URL("../examples/06-burst-disk.ts", import.meta.url),
+}
 const FILL_MS = 18, VENT_MS = 2, REFILL_MS = 1
 const CPU = "cpu", COUPLED = "coupled"
 const MASS_RELATIVE_TOLERANCE = {cpu:1e-10, metal:1e-6, coupled:1e-6} as const
@@ -336,9 +340,9 @@ test("a blocked plugin cannot hold back a different worker's reply", DEADLINE, a
   assert.match(await finish(), /loaded worker/)
 })
 
-for (const study of ["engine","burst-disk"]) {
+for (const [study,path] of Object.entries(DYNAMIC_STUDIES)) {
   test("agent inspects "+study+" diagnostics without sending mesh or pose buffers",DEADLINE,async t=>{
-    const file=fileURLToPath(new URL("../examples/"+study+".ts",import.meta.url))
+    const file=fileURLToPath(path)
     const {input,send,next,finish}=start(t,"--jobs","1","--model",file)
     send({id:0,op:"describe"})
     send({id:1,op:"trace",maxSamples:1})

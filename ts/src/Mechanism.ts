@@ -5,6 +5,7 @@ import { u, type HingeJoint, type Joint, type SlideJoint, type Seconds, type Acc
   type Node3D, type XYZ, type Vec3 } from "./ModelBuilders.ts"
 import type { EncodedScene } from "./IrEncoder.ts"
 import type { Model } from "./Studies.ts"
+import type { PressureField } from "./Systems.ts"
 
 const BAD_BODY = "Expected a root body of this assembly"
 const BAD_PAIR = "A joint needs two different bodies, at least one movable"
@@ -21,6 +22,7 @@ const BAD_OUTLET = `Expected positive air cell spacing in mm, odd width ${AIR_GR
 const BAD_OUTLET_BORE = "The exhaust bore must span at least two cells and leave one cell of air on each side"
 const BAD_OUTLET_AXIS = "Exhaust axis must be a nonzero finite direction"
 const BAD_CELL = "Expected three integer cell coordinates inside the air grid"
+const AIR_UNITS="Pa"
 const BAD_HOUSING = "A world-space exhaust outlet requires a fixed pilot housing"
 const PERPENDICULAR_TOLERANCE = 1e-8
 const BAD_VALVE = "Expected positive lip stiffness, discharge in (0, 1] and nonnegative dead volume"
@@ -163,6 +165,16 @@ export interface AirState extends AirDiagnostics {
   /** Interleaved Pa, world velocity in m/s and kg/m³. A solid cell contains only zeros.
    * Offset = AirChannel.stride * (x + width * (y + width * z)). */
   readonly field: Float32Array
+}
+
+/** Uniform pressure interface for connected studies. Coordinates follow
+ * the outlet axes. Solid cells have no pressure reading. */
+export function airPressure(air:Pick<AirState,"grid"|"field">):PressureField {
+  const {width,depth}=air.grid
+  return {shape:[width,width,depth],units:AIR_UNITS,pressure(x,y,z) {
+    const cell=airCell(air,x,y,z)
+    return cell.solid ? NaN : cell.pressure
+  }}
 }
 
 /** Inspect a single grid cell. All returned values use world coordinates and SI units. */

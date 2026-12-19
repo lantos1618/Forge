@@ -2,14 +2,14 @@ import assert from "node:assert/strict"
 import { readFile } from "node:fs/promises"
 import { fileURLToPath } from "node:url"
 import { test } from "node:test"
-import createEngineStudy from "../examples/engine.ts"
-import createArm from "../examples/loaded-arm.ts"
+import createEngineStudy from "../examples/08-engine.ts"
+import createArm from "../examples/01-loaded-arm.ts"
 import { StudyKind } from "../src/index.ts"
 import { importPreview } from "../src/SourcePreview.ts"
 import { session } from "../viewer.ts"
 
-const enginePath=fileURLToPath(new URL("../examples/engine.ts",import.meta.url))
-const armPath=fileURLToPath(new URL("../examples/loaded-arm.ts",import.meta.url))
+const enginePath=fileURLToPath(new URL("../examples/08-engine.ts",import.meta.url))
+const armPath=fileURLToPath(new URL("../examples/01-loaded-arm.ts",import.meta.url))
 const encoding="utf8", frameMs=3, step={advanceMs:0}, radius=2, mmToRadius=1/2000
 const initialBore="bore:b.mm(30)", changedBore="bore:b.mm(32)"
 const initialStroke="stroke:b.mm(28)", changedStroke="stroke:b.mm(26)"

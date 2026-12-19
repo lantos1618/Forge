@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import { b, createEngine, Integrator, u, type SampledTrace } from "../src/index.ts"
-import { Controls, createEnclosure, enclosure } from "../examples/enclosure.ts"
+import { Controls, createEnclosure, enclosure } from "../examples/02-enclosure.ts"
 
 const STEP = u.ms(1)
 const RELEASE_TICK = 4

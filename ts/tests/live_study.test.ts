@@ -1,8 +1,9 @@
 import assert from "node:assert/strict"
 import {test} from "node:test"
-import createEngine from "../examples/engine.ts"
-import createDisk from "../examples/burst-disk.ts"
+import createEngine from "../examples/08-engine.ts"
+import createDisk from "../examples/06-burst-disk.ts"
 import {exhaustSound,exhaustStream,runModes,maximumSpeed} from "../src/index.ts"
+import {ventSound} from "../src/ExhaustSound.ts"
 import {CYCLE_DEG} from "../src/EngineCycle.ts"
 import {session} from "../viewer.ts"
 
@@ -13,6 +14,8 @@ const AUDIO_BYTES=Float32Array.BYTES_PER_ELEMENT, MS_PER_SECOND=1000, PCM_LIMIT=
 const REAL_TIME=1, SLOW=0.001, NEAR_EXHAUST_DEG=540, WALL_MS=100
 const INSPECTION_RATE=0.0001, AUDIO_CHUNK_MS=10, MICRO_INTERVAL_MS=INSPECTION_RATE*AUDIO_CHUNK_MS
 const DISK_INTERVAL_MS=0.02, VENT_AT_MS=0.36, QUIET_HEAT=100
+const DISK_RECORDING_MS=1.6, AUDIBLE_PEAK=0.01, ROUNDING_SAMPLES=1e-8
+const TRANSIENT_TAIL_MS=12
 const WAV_SAMPLE_BYTES=2, WAV_SCALE=2**15-1, PCM_TOLERANCE=1/WAV_SCALE
 const NO_JET=0, ESTIMATED_JET=1
 const chamberStride=9, traceWidth=2
@@ -111,6 +114,68 @@ test("sealed disk can be measured inside while the direct vent signal remains si
   assert.ok("sample" in result && result.sample.chamberTrace)
   assert.ok(result.sample.chamberTrace.at(-1)!>result.sample.chamberTrace[1])
   assert.ok(decodePCM(result.sample.audioPCM).every(sample=>sample===0))
+  const next=await update({advanceMs:DISK_INTERVAL_MS,audioRate:SLOW})
+  assert.ok("sample" in next && decodePCM(next.sample.audioPhysicalPCM).every(sample=>sample===0))
+})
+
+test("1× disk audio follows solved time through rate changes, sub-sample blocks, rewind and bake",async()=>{
+  const update=session(createDisk())
+  const live=await update({autoStudy:true,values:{mesh:0}})
+  assert.ok("motion" in live && live.motion && "live" in live.motion)
+  assert.equal(live.motion.audioPhysicalHz,HZ)
+  assert.equal(live.motion.audioTransient,true)
+  assert.equal(live.motion.audioTailWav,undefined)
+  assert.equal(live.motion.audioPhysicalWav,undefined)
+  const rates=[SLOW,INSPECTION_RATE,REAL_TIME]
+  const physical:number[]=[]
+  let resumeFrom:number|undefined
+  for (let i=1;i<=Math.round(DISK_RECORDING_MS/DISK_INTERVAL_MS);i++) {
+    const tick={advanceMs:DISK_INTERVAL_MS,audioRate:rates[i%rates.length]}
+    const result=await update(tick)
+    assert.ok("sample" in result)
+    const {audioPhysicalPCM,audioPhysicalStartMs}=result.sample
+    assert.equal(audioPhysicalStartMs,physical.length*MS_PER_SECOND/HZ)
+    assert.equal(typeof audioPhysicalPCM,"string")
+    if (audioPhysicalPCM) physical.push(...decodePCM(audioPhysicalPCM))
+    assert.equal(physical.length,Math.floor(i*DISK_INTERVAL_MS*HZ/MS_PER_SECOND+ROUNDING_SAMPLES))
+    if (resumeFrom!==undefined) {
+      await update({resumeFrom})
+      const replay=await update(tick)
+      assert.ok("sample" in replay)
+      assert.equal(replay.sample.audioPhysicalStartMs,audioPhysicalStartMs)
+      assert.equal(replay.sample.audioPhysicalPCM,audioPhysicalPCM)
+      assert.equal(replay.sample.audioPCM,result.sample.audioPCM)
+      resumeFrom=undefined
+    }
+    if (i===Math.round(VENT_AT_MS/DISK_INTERVAL_MS)) {
+      assert.ok(result.checkpoint)
+      resumeFrom=result.checkpoint.id
+    }
+  }
+  assert.ok(Math.max(...physical.map(Math.abs))>AUDIBLE_PEAK)
+  const baked=await update({solved:true,values:{runMode:runModes.baked}})
+  assert.ok("motion" in baked && baked.motion && "audioPhysicalWav" in baked.motion)
+  const {audioPhysicalWav,audioWav,audioScale,audioTailWav,audioTransient}=baked.motion
+  assert.equal(audioTransient,true)
+  assert.ok(audioPhysicalWav && audioWav && audioTailWav)
+  assert.equal(audioScale,SLOW)
+  const pcm=Buffer.from(audioPhysicalWav,BASE64).subarray(WAV_HEADER)
+  assert.equal(pcm.length,physical.length*WAV_SAMPLE_BYTES)
+  assert.equal(Buffer.from(audioWav,BASE64).length-WAV_HEADER,
+    Math.round(DISK_RECORDING_MS*HZ/(MS_PER_SECOND*SLOW))*WAV_SAMPLE_BYTES)
+  for (const [i,p] of physical.entries())
+    assert.ok(Math.abs(p-pcm.readInt16LE(i*WAV_SAMPLE_BYTES)/WAV_SCALE)<PCM_TOLERANCE)
+  // The separate tail is exactly the continuation of the monitor under
+  // zero input, including the fractional frame left by the short take.
+  const tail=Buffer.from(audioTailWav,BASE64).subarray(WAV_HEADER)
+  assert.equal(tail.length,TRANSIENT_TAIL_MS*HZ/MS_PER_SECOND*WAV_SAMPLE_BYTES)
+  assert.ok(tail.readInt16LE(0))
+  assert.equal(tail.readInt16LE(tail.length-WAV_SAMPLE_BYTES),0)
+  const end=baked.motion.samples.at(-1)!.ms
+  assert.equal(end,DISK_RECORDING_MS)
+  const direct=baked.motion.samples.map(({ms,intervalMs,exhaustKg})=>({ms,intervalMs,exhaustKg}))
+  const padded=ventSound([...direct,{ms:end+TRANSIENT_TAIL_MS}],REAL_TIME)
+  assert.deepEqual(Buffer.concat([pcm,tail]),Buffer.from(padded,BASE64).subarray(WAV_HEADER))
 })
 
 test("the capped Live disk at requested 1× feeds every wall-clock frame and preserves the solver timestamps",async()=>{
@@ -144,14 +209,18 @@ test("live audio is opt-in, drops tails on mute, and stops emitting after a stal
   for (const audioRate of [undefined,0]) {
     const muted=await update({advanceMs:DELTA_MS,audioRate})
     assert.ok("sample" in muted && muted.sample.audioPCM===undefined)
+    assert.equal(muted.sample.audioPhysicalPCM,undefined)
   }
   const step=await update({advanceMs:ONE_STEP,audioRate:REAL_TIME})
   assert.ok("sample" in step && step.sample.audioPCM===undefined)
   assert.equal(step.sample.audioStartMs,undefined)
   assert.equal(step.sample.audioEndMs,undefined)
+  assert.equal(step.sample.audioPhysicalPCM,undefined)
+  assert.equal(step.sample.audioPhysicalStartMs,undefined)
   for (let i=0;i<FRAME_LIMIT;i++) {
     const result=await update({advanceMs:DELTA_MS,audioRate:REAL_TIME})
     assert.ok("sample" in result)
+    if (!i) assert.equal(result.sample.audioPhysicalStartMs,step.sample.ms)
     if (result.done) break
   }
   const stopped=await update({advanceMs:DELTA_MS,audioRate:REAL_TIME})
@@ -248,8 +317,14 @@ test("Live fracture retains the current mesh for exports and advances past recor
 test("disk sound follows the solved vent, matches the bake and stays silent under a sealed cover",()=>{
   const disk=createDisk()
   disk.set({mesh:0})
-  const {samples,audioWav,audioScale}=disk.recording()
+  const {samples,audioWav,audioScale,audioPhysicalWav}=disk.recording()
   assert.equal(audioScale,SLOW)
+  // Removing noise energy cannot change either clean render. Opting into
+  // the legacy mix still produces a distinct sound for the same samples.
+  const direct=samples.map(({ms,intervalMs,exhaustKg})=>({ms,intervalMs,exhaustKg}))
+  assert.equal(ventSound(direct,audioScale),audioWav)
+  assert.equal(ventSound(direct,REAL_TIME),audioPhysicalWav)
+  assert.notEqual(ventSound(samples,REAL_TIME),audioPhysicalWav)
   const pcm=Buffer.from(audioWav,BASE64).subarray(WAV_HEADER)
   const framesPerMs=HZ/(MS_PER_SECOND*audioScale)
   assert.equal(pcm.length,WAV_SAMPLE_BYTES*Math.round(framesPerMs*samples.at(-1)!.ms))
@@ -272,9 +347,10 @@ test("disk sound follows the solved vent, matches the bake and stays silent unde
   assert.ok(sealed.samples.some(frame=>frame.pressureBar>1))
   assert.ok(sealed.samples.every(frame=>!frame.openingArea))
   assert.ok(Buffer.from(sealed.audioWav,BASE64).subarray(WAV_HEADER).every(byte=>!byte))
+  assert.ok(Buffer.from(sealed.audioTailWav,BASE64).subarray(WAV_HEADER).every(byte=>!byte))
 })
 
-test("disk jet spans sub-frame audio blocks at 0.0001× and a checkpoint replays the same signal",async()=>{
+test("filtered disk sound spans sub-frame audio blocks at 0.0001× and a checkpoint replays the same signal",async()=>{
   const update=session(createDisk())
   await update({autoStudy:true})
   for (let i=0;i<Math.round(VENT_AT_MS/DISK_INTERVAL_MS);i++) await update({advanceMs:ONE_STEP})

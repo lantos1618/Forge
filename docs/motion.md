@@ -4,20 +4,28 @@
 
 The lever, flexure, air piston and quick exhaust valve open in **Live**. Switch between **Live** and **Baked** at the top of the viewport. The bottom bar shows elapsed simulation time. **Space** pauses or resumes. At rest the solver can sleep until a new interaction. Drag the ruler to review recent results, use **←** and **→** to step or play to catch up and resume the solver. The rolling history retains up to 600 frames within a target of 48 MiB, keeping at least the last two when available. For a longer recording, start an explicit capture.
 
-1. Choose **Capture** to start from the current pose. To include the entire stroke of a moving piston, press **R** while capturing. This restarts the solver and the capture at time zero.
+Click the circular **Reset** arrow immediately left of **Play** or press **R**. In **Live**, this clears the current run and pauses at time zero with your settings intact. In **Baked**, this pauses at the first recorded frame and keeps the capture. Press **Space** to play.
+
+1. Choose **Capture** to start from the current pose. To include the entire stroke of a moving piston, press **R** while capturing, then **Space**. This starts a fresh capture at time zero.
 2. Drag a body or operate the valve in **Live**. Choose **Finish** to pause the solver and open the first captured frame in **Baked**.
 3. Drag the time ruler, step with **←** and **→**, or use **Space** to play or pause. For models with a **Playback** setting, that speed also applies to replay. Export uses the displayed pose.
 4. Choose **Live** to return to the latest solved state. Scrubbing leaves the live state intact. The air solver can complete one pending batch when paused.
 
 **Baked** becomes available after capture starts. It replays completed solver states, including the bodies, contact and stress readouts, and any chamber pressures or free-air grid. The capture stays in memory until you begin another capture or rebuild the model. Forge keeps the first and latest frames and thins intermediate frames when the history reaches 4,096 frames or about 96 MiB. Stepping through a long capture can therefore skip short events.
 
+## Inspect a motion spectrum
+
+Open the waveform button while moving the lever or flexure. **Spectrum** shows the frequencies of signed motion. **Spectrogram** shows how they change with time. The label identifies the slide or body velocity component being analysed. The viewer resamples the retained poses in simulation time and limits the frequency range using the largest gap between samples. Capture enough movement to see a peak. These traces measure motion and have no associated speaker output.
+
 ## Listen to the gas
 
 Compare the [sealed air piston at 1×](media/ram-camera.wav) with the [burst disk at 0.001×](media/burst-camera.wav). Both previews use the camera gain for a 200 mm listening distance. The piston uses extra amplification to make the housing audible, so the clips do not compare physical loudness.
 
-Open **File → Air piston**. **Camera** is the default listener. The cutaway is for viewing only. A sealed ram radiates through its vibrating wall and end cap. Press **R** to repeat the stroke. Switch to **Chamber mic** to hear changes in the gas directly. The marker follows the middle of the moving gas volume.
+Open **File → Air piston**. **Camera** is the default listener. The cutaway is for viewing only. A sealed ram radiates through its vibrating wall and end cap. Press **R**, then **Space** to repeat the stroke. Switch to **Chamber mic** to hear changes in the gas directly. The marker follows the middle of the moving gas volume.
 
-**Listen at 1×** plays the recent camera or chamber signal at their original speed, even if the speaker was muted during the stroke. At 0.02× a short pressure pulse can become too low to hear. The preview keeps up to four simulated seconds or 131,072 chamber observations across all joints. It leaves the simulation clock alone. The waveform button shows the spectrogram and spectrum. In **Baked**, switch listeners to analyse the same captured motion.
+Turn on the **ear 1×** button next to the waveform to keep the selected sound at physical speed while you slow down the picture. In Live, the solver collects short bursts of audio. In history and Baked, sound starts at the selected time and plays once. The picture can continue in silence. Turn the ear button off to follow motion again.
+
+**Replay 1×** plays the recent camera or chamber signal once at its original speed, even if the speaker was muted during the stroke. At 0.02× a short pressure pulse can become too low to hear. The preview keeps up to four simulated seconds or 131,072 chamber observations across all joints. It leaves the simulation clock alone. The waveform button shows the spectrogram and spectrum. In **Baked**, switch listeners to analyse the same captured motion.
 
 **Point mic (mm)** fixes a probe at world X, Y and Z. Enter **0, 0, 10** for a point inside the default piston. Inside a bore the probe reads its uniform chamber pressure. In the [quick exhaust](exhaust.md) grid it reads the containing fluid cell. Solid cells and positions outside these regions show **No gas**. The probe has no mass or volume and cannot obstruct a flow.
 
@@ -39,13 +47,13 @@ On macOS, [launch Forge](../README.md#inspect-the-model-on-macos) and choose **F
 2. **Move the carriage away.** With the other dimensions at their defaults, set **Clearance** to **36 mm** and drag again. The 52 mm pin reach and 42° clockwise limit give the pin about 34.8 mm of horizontal travel. The carriage stays still. Restore **Clearance** to **3 mm**.
 3. **Stiffen the spring.** Select **Wire stress**. Drag the grip and watch the wire colour and peak stress change. Increase **Wire Diameter** from **0.7 mm** to **0.8 mm**. Compare the force at the same carriage travel. Try changing **Mean Diameter** or **Turns** separately.
 
-To change material properties, open **File → Code** (⌘E) and use **Save As…** (⇧⌘S) to make a copy of [lever.ts](../ts/examples/lever.ts) in its folder. Find `springSteel` (⌘F), edit the properties and press **⌘S** to save. Use **⌘R** to rebuild if the change affects the active physics configuration. If another editor changes the file, use **Revert…** to load its version or **Save As…** to keep your edits separately. Only run trusted TypeScript models.
+To change material properties, open **File → Code** (⌘E) and use **Save As…** (⇧⌘S) to make a copy of [04-lever.ts](../ts/examples/04-lever.ts) in its folder. Find `springSteel` (⌘F), edit the properties and press **⌘S** to save. Use **⌘R** to rebuild if the change affects the active physics configuration. If another editor changes the file, use **Revert…** to load its version or **Save As…** to keep your edits separately. Only run trusted TypeScript models.
 
 ### What the solver does
 
 The [mechanism builder](../ts/src/Mechanism.ts) gives the [native solver](../cpp/src/mechanism.cpp) the resolved solids, material properties and joints. Each root is a rigid body with mass, centre of mass and inertia computed from the CAD model. You can drag any movable root. Forge pulls at the picked point with a bounded, damped force. The target moves in a plane parallel to the screen through that point. Orbit before grabbing to change the direction of the pull.
 
-The lever rotates around Z and the carriage travels along X because of the joints in [lever.ts](../ts/examples/lever.ts). Remove a joint to free that body. A free body can move and turn in three dimensions. The solver discovers collisions between solids on different bodies, including the pin and the carriage. Lift the pin clear in Z and the parts can pass each other even when their top views overlap.
+The lever rotates around Z and the carriage travels along X because of the joints in [04-lever.ts](../ts/examples/04-lever.ts). Remove a joint to free that body. A free body can move and turn in three dimensions. The solver discovers collisions between solids on different bodies, including the pin and the carriage. Lift the pin clear in Z and the parts can pass each other even when their top views overlap.
 
 Jolt tests convex pieces made from the extrusions, including the material around holes and slots. Curves are faceted, so check small clearances carefully. The solver applies contact, friction, restitution, joint limits, damping and spring forces together. See the [API reference](../DSL.md#interactive-contact) for units and contact records.
 
@@ -55,11 +63,11 @@ Jolt tests convex pieces made from the extrusions, including the material around
 
 Choose **Baked** at the top of the viewport to calculate the 1.5 s run from the initial pose. Drag the slider or use **←** and **→** to inspect individual samples. The chart button jumps to the first sample reporting the peak stop reaction. Changing modes starts a new calculation.
 
-The [TypeScript model](../ts/examples/enclosure.ts) defines the guide, drive and release condition once. `engine.physics.frames()` advances on demand. `engine.physics.trace()` returns a finite run, and `engine.physics.run()` returns its summary. The separate static stress study uses the peak reaction from a finite run.
+The [TypeScript model](../ts/examples/02-enclosure.ts) defines the guide, drive and release condition once. `engine.physics.frames()` advances on demand. `engine.physics.trace()` returns a finite run, and `engine.physics.run()` returns its summary. The separate static stress study uses the peak reaction from a finite run.
 
 ## Choose a spring model
 
-The lever uses a round wire compression spring with 10 turns, a 10 mm mean diameter measured at the wire centreline and 58 mm free length. **Spring Model** selects the calculation. Both options use the material and helix dimensions to derive stiffness. The following values use the [example material](../ts/examples/lever.ts) and **10 mm** of compression.
+The lever uses a round wire compression spring with 10 turns, a 10 mm mean diameter measured at the wire centreline and 58 mm free length. **Spring Model** selects the calculation. Both options use the material and helix dimensions to derive stiffness. The following values use the [example material](../ts/examples/04-lever.ts) and **10 mm** of compression.
 
 | Model | Wire diameter | Rate | Force | Highest sampled von Mises stress |
 | --- | ---: | ---: | ---: | ---: |
@@ -77,19 +85,19 @@ In TypeScript, read `engine.mechanism!.state().coils.returnSpring` for compressi
 
 ### Prescribe a rate directly
 
-If you only know a slide's spring rate, use the `spring` option on `b.joint.slide`. For example, in [enclosure.ts](../ts/examples/enclosure.ts) changing `rate: u.NPerM(80)` to `rate: u.NPerM(160)` doubles the force at a given displacement from the unloaded coordinate. Here `freeLength: u.mm(30)` sets that coordinate. This ideal spring acts in both directions and has no wire or stress field. Adding one to a slide that already compresses a coil adds a second force.
+If you only know a slide's spring rate, use the `spring` option on `b.joint.slide`. For example, in [02-enclosure.ts](../ts/examples/02-enclosure.ts) changing `rate: u.NPerM(80)` to `rate: u.NPerM(160)` doubles the force at a given displacement from the unloaded coordinate. Here `freeLength: u.mm(30)` sets that coordinate. This ideal spring acts in both directions and has no wire or stress field. Adding one to a slide that already compresses a coil adds a second force.
 
 ## Bend the cantilever
 
 Choose **File → Flexure**, press **2** and drag the orange pad up or down. Release it to watch the blade return. Select **Bend stress** to compare the estimated outer fibre stress along the blade. For a small transverse pull, the highest stress should be near the fixed clamp. The colour applies to each rigid segment, including the pad on the last segment.
 
-In [flexure.ts](../ts/examples/flexure.ts), the blade extends along X. **Thickness** measures the bending section along Y and **Width** runs along Z. Try increasing thickness and repeating the pull. Doubling thickness multiplies the section’s bending stiffness by eight. Increase **Links** from 5 to 8 to compare the same blade with a finer approximation.
+In [03-flexure.ts](../ts/examples/03-flexure.ts), the blade extends along X. **Thickness** measures the bending section along Y and **Width** runs along Z. Try increasing thickness and repeating the pull. Doubling thickness multiplies the section’s bending stiffness by eight. Increase **Links** from 5 to 8 to compare the same blade with a finer approximation.
 
 The blade consists of short rigid sections joined by elastic hinges. Each hinge represents the length between neighbouring section centres, with a half interval at the clamp. This estimates bending in one plane. It cannot resolve a continuous stress field around the clamp, the grip or individual cuts. The [tests](../ts/tests/flexure.test.ts) compare small deflections with cantilever theory and check the return after release.
 
 ## Drive a piston with air
 
-Choose **File → Air piston**. Press **3** for a front view and **R** to repeat the stroke. **Playback** defaults to 0.02× to make the first few milliseconds visible. Choose 1× for wall-clock playback. Changing only playback speed preserves the current state and capture. Changing model dimensions or the initial charge rebuilds the initial state.
+Choose **File → Air piston**. Press **3** for a front view and **R**, then **Space** to repeat the stroke. **Playback** defaults to 0.02× to make the first few milliseconds visible. Choose 1× for wall-clock playback. Changing only playback speed preserves the current state and capture. Changing model dimensions or the initial charge rebuilds the initial state.
 
 **Pressure** shows the gas between the end cap and the piston. The chamber solver supplies one absolute pressure per chamber. Both views use the same colour scale in bar absolute. The marker follows the first chamber. The scale expands if a new peak exceeds its range.
 
@@ -97,7 +105,7 @@ Choose **File → Air piston**. Press **3** for a front view and **R** to repeat
 - **Slice** shows the pressure colour without translucency. Move the slider to offset the longitudinal section across the bore. Click the offset in mm to centre it.
 - **Off** hides the overlay. Switching views and moving the slice leave the simulation running. These views show the uniform chamber state and cannot reveal local jets or pressure waves.
 
-The [cutaway cylinder](../ts/examples/pneumatic.ts) has a 24 mm bore, 28 mm initial gas length and 30 mm travel. The open side is for inspection. The solver assumes a full sealed bore, with a constant 1 bar absolute acting on the other side. Compare these two starting conditions.
+The [cutaway cylinder](../ts/examples/05-pneumatic.ts) has a 24 mm bore, 28 mm initial gas length and 30 mm travel. The open side is for inspection. The solver assumes a full sealed bore, with a constant 1 bar absolute acting on the other side. Compare these two starting conditions.
 
 | Charge, absolute | Initial net gas force | Settled travel | Settled gas force |
 | --- | ---: | ---: | ---: |
@@ -106,19 +114,23 @@ The [cutaway cylinder](../ts/examples/pneumatic.ts) has a 24 mm bore, 28 mm init
 
 The moving face increases volume by bore area times travel. During an adiabatic stroke the solver conserves `P V^γ`. It applies the net gas force to the two bodies, steps the slide, coil and contacts together, then updates the gas from the resulting travel. The piston can overshoot its equilibrium before damping brings it to rest. Wire stress can therefore peak before the final reading.
 
-For a heated power stroke in the same **Air piston** model, set **Charge bar abs** to **1** and compare **Heat** at **0 J** and **4 J** with **Pulse** at **20 ms**. The [model](../ts/examples/pneumatic.ts) adds heat along a smooth cumulative curve and accounts for work as the piston moves. It omits valves, leakage, chemical reactions and spatial flow. The prescribed heat input cannot predict ignition or combustion rate.
+For a heated power stroke in the same **Air piston** model, set **Charge bar abs** to **1** and compare **Heat** at **0 J** and **4 J** with **Pulse** at **20 ms**. The [model](../ts/examples/05-pneumatic.ts) adds heat along a smooth cumulative curve and accounts for work as the piston moves. It omits valves, leakage, chemical reactions and spatial flow. The prescribed heat input cannot predict ignition or combustion rate.
 
 ## Vent the valve
 
 To open the built viewer directly from the repository root on macOS, run
 
 ```sh
-./Forge.app/Contents/MacOS/Forge "$PWD/ts/examples/qev.ts"
+./Forge.app/Contents/MacOS/Forge "$PWD/ts/examples/07-qev.ts"
 ```
 
-Choose **File → Quick exhaust valve** and press **3** for the front cutaway. The [editable model](../ts/examples/qev.ts) starts on supply at 3 bar absolute, with both chambers initially at 1 bar. Watch the ram rise. Press **V** once it stops. The pilot vents, the pressure difference pulls the shuttle away from its seat, and the working chamber discharges through the upright nozzle. Press **S** to refill without resetting the bodies. **R** restarts the experiment.
+Choose **File → Quick exhaust valve** and press **3** for the front cutaway. The [editable model](../ts/examples/07-qev.ts) starts on supply at 3 bar absolute, with both chambers initially at 1 bar. Watch the ram rise. Press **V** once it stops. The pilot vents, the pressure difference pulls the shuttle away from its seat, and the working chamber discharges through the upright nozzle. Press **S** to refill without resetting the bodies. **R** resets the experiment. Press **Space** to run again.
 
-Set **Supply Bar Abs** with the slider or type a value from 1 to 300 bar absolute. This changes the upstream pressure during playback. It leaves the pilot selector, chamber contents, moving parts and elapsed time intact. If the pilot is vented, press **S** to reconnect it to supply. The model assumes ideal air and rigid parts throughout this range. The upper limit is a simulation input and gives no information about safe working pressures.
+The left **Gas & pilot** widget contains the microphone, pilot selector, flow rates, chamber readings and field controls. **Actuator**, **Spring** and **Regulator** sit on the right. Click a heading to fold or reopen a widget. The player stays at the bottom. To rearrange the widgets, change `placement` in [07-qev.ts](../ts/examples/07-qev.ts).
+
+The QEV starts with **ear 1×** enabled. With the **Camera** outside the air grid, press **V** then choose **Replay 1×** for the dry release or **Hall 1×** for the same release with simulated room reflections. See [Replay a release](exhaust.md#replay-a-release) for recording limits and how to interpret the signal.
+
+Set **Supply Bar Abs** under **Regulator** with the slider or type a value from 1 to 300 bar absolute. This changes the upstream pressure during playback. It leaves the pilot selector, chamber contents, moving parts and elapsed time intact. If the pilot is vented, press **S** to reconnect it to supply. The model assumes ideal air and rigid parts throughout this range. The upper limit is a simulation input and gives no information about safe working pressures.
 
 ### Block the outlet
 
@@ -134,7 +146,7 @@ The [300 bar benchmark](../cpp/BENCHMARKS.md#3d-air-at-300-bar) includes pressur
 
 ### Use another solid
 
-Open [the TypeScript model](../ts/examples/qev.ts) and add a solid to the assembly returned by `experiment()`. Give it a material and place it within the grid. Use `Mate.fix` for a stationary obstacle, a joint to guide it, or leave it free. Give a loose part support if you want it to stay in place before the pulse. The air solver reads the same collision geometry as the rigid body solver. There is no list of objects that can receive air loads.
+Open [the TypeScript model](../ts/examples/07-qev.ts) and add a solid to the assembly returned by `experiment()`. Give it a material and place it within the grid. Use `Mate.fix` for a stationary obstacle, a joint to guide it, or leave it free. Give a loose part support if you want it to stay in place before the pulse. The air solver reads the same collision geometry as the rigid body solver. There is no list of objects that can receive air loads.
 
 The [integration tests](../ts/tests/air.test.ts) check air moving around all four edges of a suspended plate, through a circular cutout and back into the valve. They also check that a thin sheet and a thick solid can both seal the bore. In a separate run of the default assembly at 3 bar absolute, after 24 ms on supply and 2 ms on vent, the model gave these values.
 
@@ -178,16 +190,36 @@ The [geometry mask](../cpp/src/air_mask.hpp) marks occupied cell centres and int
 
 The default **Air Cell Size** of 3 mm gives 15 × 15 × 19 cells, covering 45 × 45 mm and reaching 51 mm beyond the exit. The 2 mm option uses 23 × 23 × 28 cells. Finer cells cost more per simulated millisecond. Objects outside the box receive no pressure load from it. Narrow gaps can close numerically and the wall positions and moving gas volumes are approximate. The grid is inviscid and diffuses sharp fronts. It does not resolve boundary layers, turbulent mixing or paper flutter. Treat the numbers as model comparisons. They have no experimental calibration.
 
-## Reactive wave benchmark
+## Detonation wave
 
-**File → Reactive wave benchmark…** opens a separate one-dimensional calculation. All quantities are dimensionless. The two plots show pressure and reacted fraction. Changing **Run mode**, **Reaction** or **Cells** restarts the study.
+Open **File → Detonation wave** or choose [10-detonation-wave.ts](../ts/examples/10-detonation-wave.ts) in the project tree. **Live** starts paused. Press **Space** to play, **→** to advance one output or **R** to reset. The box marks the extent of the 3D grid. The rails are display geometry.
 
-- **Live** starts paused at the initial condition. Press **→** to solve the next sample or **Space** to run and pause. The circular arrow resets the grid. The pressure scale grows as higher pressures appear.
-- **Baked** calculates the entire interval through time 2.2 and fixes the pressure scale across all frames. Scrub with the slider, step with **←** and **→**, or use **Space** for playback.
+1. Choose **Pressure** to find the rising front. Pause and switch to **Gas mix** to see the same cells coloured from fresh (purple) to reacted (teal). The pressure scale starts at 0–3 and expands to the next whole unit when a frame's peak exceeds 3.
+2. Choose **XZ** or **XY** for a lengthwise slice. Move the layer slider to inspect a different Y or Z. Choose **YZ** and **Align** to look down the length of the box. The view tracks the front along X. **Iso** or a free orbit lets you see where the slice sits inside the volume.
+3. Click a cell or drag along the **Along X** plot to pin the probe. The plot shows pressure and reacted fraction through that row. **Follow front** finds the largest pressure drop along the row and selects the cell just upstream. Moving the X slider in **YZ** also pins the probe.
+4. **Immersed beam** starts on **Flexible**. Choose **XZ** through the middle to see the deflection or **XY** below the tip to see gas pass the sides. Grey cells and breaks in the row plot mark solid material. Switch to **Rigid** to hold the same geometry still or **Off** to remove it. Use **Beam geometry** to move or resize the arm. Geometry changes start a fresh run.
 
-The TypeScript `waveBenchmark()` function and the [agent's `wave` operation](../ts/AGENTS_API.md#protocol) both run the full benchmark.
+The initial gas ahead of the front already moves toward −X. It pushes the default beam left before the incoming wave pushes it right. **Net load** integrates both faces and **Tip X shift** uses the actual model displacement. Moving the inspection cursor has no effect on the load.
 
-The [native solver](../cpp/include/cad/wave.hpp) starts with a moving front using the non-stiff test in [Roussel and Schneider, §4.1.1](https://arxiv.org/pdf/1502.05235#page=14). It integrates reactive Euler transport on a uniform finite-volume grid with limited reconstruction, HLLC fluxes and split reaction steps. The dashed line follows the leading half-height crossing in the calculated pressure field. Turning off the reaction preserves the initial fields and transports the existing reacted fraction without further conversion.
+**Backend → Auto** selects Metal on a compatible Mac and CPU elsewhere. The Live panel identifies the selected solver. Select **CPU** for the double-precision reference or **Metal** to require a GPU. **Axial cells** sets the long dimension, with one quarter as many cells in each transverse direction. See [live timings](../cpp/BENCHMARKS.md#3d-wave-playback) before choosing a large grid.
+
+Scrub through stored volumes to inspect earlier states. Changing the field, layer, camera or inspection cursor reads the current volume without advancing the calculation. At **64 × 16 × 16**, Live keeps the entire run. Finer grids retain a shorter recent history. For replay from start to finish choose **Baked** and click **Bake**. Both modes solve 100 intervals from *t* = 0 to 2.2. At 1× the player targets one dimensionless time unit per second. A large bake increases **Display stride** automatically to keep the field data within 224 MiB. The resolution line reports that adjustment. Both endpoints are retained.
+
+### What the volume solves
+
+The [Metal kernels](../cpp/src/wave_kernels.inc) and [CPU reference](../cpp/include/cad/wave_volume.hpp) advance mass, momentum in X, Y and Z, total energy and unreacted mass on a 4 × 1 × 1 domain. They use adaptive substeps, limited MUSCL–Hancock reconstruction, HLLC face fluxes and split reaction steps. The side walls reflect flow. The two X ends are transmissive. Metal keeps the evolving state on the GPU in single precision and chooses the time step there. The host collects boundary totals, pressure and mixture fields and rewind state at output times. The [comparison tests](../cpp/tests/wave_metal_test.cpp) check agreement, conservation, transverse motion and replay.
+
+**Corrugated** displaces the initial front in both transverse directions. Later shape changes come from the equations. For comparison with the 1D reference use **Planar** with the beam **Off**. **Reaction → Off** still transports the initial mixture. Changing the grid, front or reaction starts a fresh run.
+
+The [beam](../ts/src/WaveBeam.ts) is a bottom-clamped rectangular solid. Its mesh determines its location, size, modal mass and bending stiffness together with the assigned material. At every gas substep the solver integrates the pressure difference across the two X faces, weighted by the bending shape. The new shape moves both walls. Short fluid intervals next to each wall merge with their neighbour, and pressure does work on the moving surface. Flow through the transverse faces uses the area left open by the beam. Metal performs these operations on the GPU. Rewinding restores the beam and gas together.
+
+The beam uses one linear bending mode with 12% damping. The wall moves continuously along X, while width and height are sampled at cell centres. Increasing resolution can change the wetted area. This model omits viscosity, plastic deformation, fracture and torsion. The reported forces and stresses depend on illustrative reference scales of 100 kPa and 100 kg/m³. They cannot predict the response to a physical detonation.
+
+Pressure, time and reaction progress are dimensionless. The benchmark starts with an established moving wave. It has no fuel-specific chemistry or ignition model. The [3D tests](../cpp/tests/wave_volume_test.cpp) check transverse momentum, mass and energy balance including end fluxes, flat-front convergence and checkpoint replay.
+
+### One-dimensional reference
+
+The TypeScript `waveBenchmark()` function and the [agent's `wave` operation](../ts/AGENTS_API.md#protocol) retain the 1D reference for comparison. Its [initial data](../cpp/include/cad/wave.hpp) follow the non-stiff test in [Roussel and Schneider, §4.1.1](https://arxiv.org/pdf/1502.05235#page=14). The numbers below are for that reference calculation.
 
 The [regression test](../cpp/tests/wave_test.cpp) checks mass and energy balances including fluxes across the open ends. At dimensionless time 2.2 the nominal unit-speed front is at x = 0.2. Peak pressure below is the mean of frame maxima over the second half of the run.
 

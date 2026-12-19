@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import { b, createEngine, u } from "../src/index.ts"
-import { Controls, createEnclosure, enclosure, SlideSim } from "../examples/enclosure.ts"
+import { Controls, createEnclosure, enclosure, SlideSim } from "../examples/02-enclosure.ts"
 import { session } from "../viewer.ts"
 
 const IMPACT_TICK = 4, SAMPLE_COUNT = 32, FIRST_STEP = 1

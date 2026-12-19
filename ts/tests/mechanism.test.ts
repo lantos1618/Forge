@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import createLever from "../examples/lever.ts"
+import createLever from "../examples/04-lever.ts"
 import { Axis, Mate, b, createEngine, u, definePlugin, type Mechanism, type MeshPart } from "../src/index.ts"
 import { session } from "../viewer.ts"
 

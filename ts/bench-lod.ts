@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { performance } from "node:perf_hooks"
 import { parseArgs } from "node:util"
-import createQev, { Resolution } from "./examples/qev.ts"
+import createQev, { Resolution } from "./examples/07-qev.ts"
 import { AirChannel, u, type AirState, type Mechanism, type MechanismState } from "./src/index.ts"
 
 const USAGE = "npm run --silent bench:lod -- [--backend coupled] [--spacing both|3|2] [--repeats 3] [--no-profile]"

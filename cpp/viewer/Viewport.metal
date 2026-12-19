@@ -41,6 +41,17 @@ struct AirVertex {
     float3 cell;
     uint layer [[flat]];
 };
+// Shared with ScalarSlice.hpp. Coordinates are in world millimetres,
+// independent of the model transform of any surrounding solids.
+struct ScalarDisplay {
+    float3 origin,du,dv,probe;
+    uint2 cells;
+};
+struct ScalarVertex {
+    float4 position [[position]];
+    float2 uv,offset;
+    uint2 cells [[flat]];
+};
 struct SurfacePaint { float4 tint; uint indexed; };
 struct SurfaceVertex { float4 position [[position]]; float3 color; float ratio; };
 struct StudyGlyph { float4 clip, delta; float3 tint; };
@@ -91,6 +102,8 @@ constant float studyMinSpan=15.f, studyMaxSpan=32.f, endOn=0.20f;
 constant float studyHead=8.f, studyWidth=4.2f, studyShaft=1.25f;
 constant float markRadius=5.f, markStroke=0.85f, dotRadius=1.55f, crossRadius=3.f;
 constant float casing=0.95f, padding=2.f, antialias=0.4f;
+constant float3 probeInk={0.035f,0.065f,0.125f};
+constant float probeRadius=6.f, probeStroke=1.f, probeDot=1.25f;
 constant uint panelVertices = 6;
 constant float2 portCorners[] = {{-1,-1},{1,-1},{1,1},{-1,1}};
 constant uint ringTriangle[] = {0,0,1,0,1,1};
@@ -352,6 +365,26 @@ vertex Vertex outline(uint id [[vertex_id]], const device float3 *points [[buffe
 }
 
 fragment float4 colorize(Vertex v [[stage_in]]) { return float4(v.color, 1); }
+
+vertex ScalarVertex scalarSection(uint id [[vertex_id]], constant ScalarDisplay &plane [[buffer(0)]],
+                                  constant Camera &cam [[buffer(1)]]) {
+    const float2 uv=float2(corners[id].x,0.5f*(corners[id].y+1));
+    const float3 world=plane.origin+uv.x*plane.du+uv.y*plane.dv;
+    const float4 position=cam.clip*float4(world,1);
+    const float4 marker=cam.clip*float4(plane.probe,1);
+    return {position,uv,(position.xy-marker.xy)*cam.viewport.xy*0.5f,plane.cells};
+}
+
+fragment float4 scalarCell(ScalarVertex v [[stage_in]],const device float3 *colours [[buffer(0)]]) {
+    // Nearest cell, identical to the probe. No lighting, interpolation
+    // across a shock or blending with the far side of the field.
+    const uint2 cell=min(uint2(saturate(v.uv)*float2(v.cells)),v.cells-1u);
+    const float3 field=colours[cell.x+v.cells.x*cell.y];
+    const float radius=length(v.offset);
+    const float line=min(abs(radius-probeRadius)-probeStroke,radius-probeDot);
+    const float3 reticle=mix(float3(1),probeInk,smoothstep(-antialias,antialias,line));
+    return float4(mix(reticle,field,smoothstep(casing-antialias,casing+antialias,line)),1);
+}
 
 // The arrow extends in front of the moving surface. Its tip is anchored
 // for retreating samples, its tail for approaching ones. The same depth

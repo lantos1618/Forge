@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import createQev, { Exhaust, exhaustTop, Resolution } from "../examples/qev.ts"
+import createQev, { Exhaust, exhaustTop, Resolution } from "../examples/07-qev.ts"
 import { AirChannel, u, type AirState, type Mechanism } from "../src/index.ts"
 
 const BACKEND = "FORGE_AIR_BACKEND", CPU = "cpu", COUPLED = "coupled"

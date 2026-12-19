@@ -1,15 +1,19 @@
 #import "ModelSession.h"
 #import "Schema.h"
 
-#include <array>
+#include <cstdint>
 #include <cerrno>
 #include <fcntl.h>
 #include <unistd.h>
 
 namespace {
 constexpr auto queueLabel = "Forge.ModelSession";
-constexpr NSUInteger chunkBytes = 64 * 1024;
 constexpr NSUInteger maxReplyBytes = 256 * 1024 * 1024;
+// Two little-endian UInt32 lengths. Large live fields travel directly to
+// the viewer's history storage, without a base64 or JSON copy.
+struct ReplyHeader { uint32_t jsonBytes,volumeBytes; };
+static_assert(sizeof(ReplyHeader)==2*sizeof(uint32_t));
+NSString *const binaryVolumes=@"--binary-volumes";
 constexpr char newline = '\n';
 NSString *const nodeResource = @"node-path";
 NSString *const workerPath = @"ts/viewer.ts";
@@ -18,6 +22,7 @@ NSString *const errorKey = @"error";
 NSString *const toolKey = @"tool", *const partKey = @"part";
 NSString *const autoStudyKey = @"autoStudy";
 NSString *const sourceKey = @"source", *const sourcePathKey = @"sourcePath", *const crankKey = @"crankDeg";
+NSString *const crankRateKey = @"crankRpm";
 NSString *const advanceKey = @"advanceMs", *const audioRateKey = @"audioRate";
 NSString *const timelineKey = @"timeline", *const sampleKey = @"sample", *const poseKey = @"pose";
 NSString *const waitForModel = @"Model is updating. Run the tool again once the update finishes.";
@@ -30,6 +35,17 @@ NSString *const closedPipe = @"Model process stopped. Reload the design to try a
 NSDictionary *failure(NSString *message) {
     return @{errorKey: message ? message : closedPipe};
 }
+bool readExactly(int fd,void *destination,NSUInteger bytes) {
+    auto cursor=static_cast<char *>(destination);
+    while (bytes) {
+        const auto n=read(fd,cursor,bytes);
+        if (n<0 && errno==EINTR) continue;
+        if (n<=0) return false;
+        cursor+=n;
+        bytes-=n;
+    }
+    return true;
+}
 } // namespace
 
 @implementation ModelSession {
@@ -37,9 +53,9 @@ NSDictionary *failure(NSString *message) {
     void (^_receive)(NSDictionary *);
     NSMutableDictionary *_pending;
     NSDictionary *_preview, *_restore;
-    id _crankTarget;
+    NSDictionary *_crankTarget;
     NSSet<NSString *> *_liveKeys;
-    BOOL _reset, _solved, _busy, _hasRequestedScene;
+    BOOL _reset, _solved, _busy, _hasRequestedScene, _restartStudy;
 
     dispatch_queue_t _worker;
     NSFileHandle *_input, *_output;
@@ -68,7 +84,7 @@ NSDictionary *failure(NSString *message) {
     NSTask *task = [NSTask new];
     task.executableURL = [NSURL fileURLWithPath:node];
     task.currentDirectoryURL = root;
-    task.arguments = @[[root URLByAppendingPathComponent:workerPath].path, _model];
+    task.arguments = @[[root URLByAppendingPathComponent:workerPath].path, _model, binaryVolumes];
     NSPipe *input = [NSPipe pipe], *output = [NSPipe pipe];
     task.standardInput = input;
     task.standardOutput = output;
@@ -105,25 +121,27 @@ NSDictionary *failure(NSString *message) {
     [line appendBytes:&newline length:1];
     if (![_input writeData:line error:&error]) return failure(error.localizedDescription);
 
-    // No second request is sent before this response, so the only delimiter
-    // is at the end of the last chunk, even for multi-megabyte mesh buffers.
-    // A POSIX pipe read returns as soon as bytes arrive. A Foundation read
-    // may instead wait for a full chunk or EOF on this persistent stream.
-    NSMutableData *reply = [NSMutableData data];
-    std::array<char, chunkBytes> buffer;
-    for (;;) {
-        const auto count = read(_output.fileDescriptor, buffer.data(), buffer.size());
-        if (count < 0 && errno == EINTR) continue;
-        if (count <= 0) return failure(closedPipe);
-        if (reply.length + count > maxReplyBytes) {
-            [_output closeAndReturnError:nil];
-            return failure(largeReply);
-        }
-        [reply appendBytes:buffer.data() length:count];
-        if (buffer[count - 1] == newline) break;
+    const int fd=_output.fileDescriptor;
+    ReplyHeader header;
+    if (!readExactly(fd,&header,sizeof header)) return failure(closedPipe);
+    const NSUInteger json=CFSwapInt32LittleToHost(header.jsonBytes);
+    const NSUInteger bytes=CFSwapInt32LittleToHost(header.volumeBytes);
+    if (json+bytes>maxReplyBytes || !json || bytes%sizeof(float)) {
+        [_output closeAndReturnError:nil];
+        return failure(json+bytes>maxReplyBytes ? largeReply : invalidReply);
     }
+    auto reply=[NSMutableData dataWithLength:json];
+    if (!readExactly(fd,reply.mutableBytes,json)) return failure(closedPipe);
+    auto volume=bytes ? [NSMutableData dataWithLength:bytes] : nil;
+    if (bytes && !readExactly(fd,volume.mutableBytes,bytes)) return failure(closedPipe);
     id value = [NSJSONSerialization JSONObjectWithData:reply options:0 error:&error];
-    return [value isKindOfClass:NSDictionary.class] ? value : failure(invalidReply);
+    if (![value isKindOfClass:NSDictionary.class]) return failure(invalidReply);
+    if (!volume) return value;
+    if (![value[field::sample] isKindOfClass:NSDictionary.class]) return failure(invalidReply);
+    NSMutableDictionary *sample=[value[field::sample] mutableCopy], *result=[value mutableCopy];
+    sample[field::volumeData]=volume;
+    result[field::sample]=sample;
+    return result;
 }
 
 - (void)update:(NSDictionary<NSString *, NSNumber *> *)patch reset:(BOOL)reset solved:(BOOL)solved {
@@ -136,6 +154,14 @@ NSDictionary *failure(NSString *message) {
     [self sendPending];
 }
 
+- (void)restartStudy {
+    if (!_receive) return;
+    // A nonempty live edit preserves the iterator. Keep this empty request
+    // separate so a pending slider drag cannot absorb a subsequent reset.
+    _crankTarget=nil;
+    _restartStudy=YES;
+    if (!_busy) [self sendPending];
+}
 - (void)sendPending {
     if (_restore) {
         NSDictionary *request=_restore;
@@ -143,10 +169,15 @@ NSDictionary *failure(NSString *message) {
         [self send:request completion:nil];
         return;
     }
-    if (!_pending) {
+    if (!_pending && _preview) {
         NSDictionary *request=_preview;
         _preview=nil;
         [self send:request completion:nil];
+        return;
+    }
+    if (!_pending && _restartStudy) {
+        _restartStudy=NO;
+        [self send:@{valuesKey:@{}, solvedKey:@YES, timelineKey:@YES} completion:nil];
         return;
     }
     NSDictionary *request = @{valuesKey: _pending, resetKey: @(_reset), solvedKey: @(_solved),
@@ -172,14 +203,14 @@ NSDictionary *failure(NSString *message) {
     _restore=@{field::resumeFrom:checkpoint,valuesKey:patch};
     if (!_busy) [self sendPending];
 }
-- (void)setCrankTarget:(NSNumber *)degrees {
-    _crankTarget=degrees ?: NSNull.null;
+- (void)setCrankTarget:(NSNumber *)degrees driveRpm:(double)rpm {
+    _crankTarget=degrees ? @{crankKey:degrees,crankRateKey:@(rpm)} : @{crankKey:NSNull.null};
 }
 - (BOOL)advanceMilliseconds:(double)milliseconds audioRate:(double)rate {
-    if (_busy || !_receive || _pending || _preview || _restore) return NO;
+    if (_busy || !_receive || _pending || _preview || _restore || _restartStudy) return NO;
     NSMutableDictionary *tick=[@{advanceKey:@(milliseconds),audioRateKey:@(rate)} mutableCopy];
     if (_crankTarget) {
-        tick[crankKey]=_crankTarget;
+        [tick addEntriesFromDictionary:_crankTarget];
         _crankTarget=nil;
     }
     [self send:tick completion:nil];
@@ -237,8 +268,9 @@ NSDictionary *failure(NSString *message) {
                 }
                 if (completion) completion(result);
                 if (!self->_receive || self->_busy) return;
-                if (self->_pending || self->_preview || self->_restore) {
-                    const BOOL preserve=!self->_pending || [result[field::liveEdit] boolValue] || [self pendingPreservesScene:result];
+                if (self->_pending || self->_preview || self->_restore || self->_restartStudy) {
+                    const BOOL preserve=!self->_restartStudy &&
+                        (!self->_pending || [result[field::liveEdit] boolValue] || [self pendingPreservesScene:result]);
                     [self sendPending];
                     if (!preserve) return;
                 }
@@ -253,6 +285,7 @@ NSDictionary *failure(NSString *message) {
     _pending = nil;
     _preview = nil;
     _restore = nil;
+    _restartStudy = NO;
     NSTask *task;
     @synchronized (self) {
         _stopped = YES;

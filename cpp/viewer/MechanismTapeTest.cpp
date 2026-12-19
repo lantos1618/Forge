@@ -1,5 +1,8 @@
 #include "MechanismTape.hpp"
 #include "GasMicrophone.hpp"
+#include "GasCaptureTest.hpp"
+#include "ValveAudio.hpp"
+#include "cad/air_solver.hpp"
 #include <cassert>
 #include <cstdio>
 
@@ -8,13 +11,30 @@ using cad::mechanism::State;
 constexpr int duration=12000, middle=duration/2;
 constexpr std::size_t gridCells=23*23*28, channels=5, airSamples=480;
 constexpr double ambient=1.e5;
-constexpr auto success="Mechanism playback passed for live rewind, pending air, capture, reset, stress, chamber and air replay, microphone routing";
+constexpr auto success="Mechanism playback passed for live rewind, pending air, capture, reset, stress, chamber and air replay, 3D camera pressure and independent audio clocks";
 constexpr double initialMM=28,radiusMM=12,charge=2.5e5,step=0.001,ventRate=0.003;
 constexpr unsigned gridWidth=3;
 constexpr viewer::audio::Solid aluminium{2700,69.e9,0.33};
 constexpr viewer::audio::Housing housing{0.012,0.002,0.060,0.006,0.03,aluminium,aluminium};
 constexpr simd_float3 eye{0,-150,0},farEye{0,-1200,0};
+constexpr simd_float3 solidEye{100,0,0},centreEye{99,1,1},adjacentEye{99,2,1};
 constexpr double longBatch=3*step, shortBatch=step/4;
+constexpr double slowRate=0.01;
+constexpr std::size_t subSampleTicks=4;
+constexpr unsigned soundWidth=7,soundPlane=soundWidth*soundWidth,soundCells=soundPlane*soundWidth;
+constexpr unsigned sourceCell=soundPlane/2,micCell=sourceCell+soundPlane*4,soundSteps=80;
+constexpr double spacing=0.01,bore=2*spacing,airGamma=1.4,roomK=293.15,perturbationPa=5;
+constexpr double perturbationJ=perturbationPa*spacing*spacing*spacing/(airGamma-1);
+constexpr double pressureJumpPa=300, pilotDischarge=0.035, residualLimit=1.e-5;
+constexpr double overloadPa=30000, overloadFlow=0.35;
+constexpr std::size_t releaseFrames=960, onFrames=96, beforeEdge=19;
+constexpr std::array<std::size_t,5> chunks{1,33,57,2,97};
+constexpr cad::air::Outlet duct{{},{1,2,3},spacing,soundWidth,soundWidth};
+constexpr cad::chamber::Spec quietAir{bore,spacing,ambient,ambient,airGamma,roomK};
+constexpr cad::qev::Flux pulseInAir{0,perturbationJ,0};
+bool quiet(const std::vector<float>& samples) {
+    return !samples.empty() && std::all_of(samples.begin(),samples.end(),[](float v){return v==0;});
+}
 
 void transport() {
     using Timeline=viewer::MechanismTimeline;
@@ -80,6 +100,63 @@ void transport() {
     session.latest();
     assert(!history.size() && !session.captured() && !session.capturing() && session.isLive());
 }
+void valveAudio() {
+    using namespace viewer::audio;
+    // A fixed pressure and a steady pilot flow cannot generate a tone.
+    // Integrate a short pulse and check that no DC remains after decay.
+    ExteriorMicrophone mic;
+    mic.reset(pressureJumpPa,pilotDischarge);
+    assert(mic.sample(pressureJumpPa,pilotDischarge)==0);
+    mic.reset(0,0);
+    std::vector<float> pcm;
+    double sum=0,peak=0;
+    for (size_t i=0;i<sampleRate;++i) {
+        const double value=mic.sample(i<onFrames ? pressureJumpPa : 0,i<onFrames ? pilotDischarge : 0);
+        assert(std::isfinite(value) && std::abs(value)<=1);
+        if (i<releaseFrames) pcm.push_back(float(value));
+        sum+=value;
+        peak=std::max(peak,std::abs(value));
+    }
+    assert(peak>0 && std::abs(sum)<residualLimit);
+
+    // Limiting can change the integral of an overloaded pulse. Check
+    // headroom and recovery separately from the filter's DC response.
+    mic.reset(0,0);
+    double tail=0;
+    for (size_t i=0;i<sampleRate;++i) {
+        tail=mic.sample(i<onFrames ? overloadPa : 0,i<onFrames ? overloadFlow : 0);
+        assert(std::isfinite(tail) && std::abs(tail)<1);
+        if (!i) assert(std::abs(tail)>peak);
+    }
+    assert(std::abs(tail)<residualLimit);
+
+    // An applied switch can coincide with a solver interval too short
+    // to emit any PCM. Even if the device polls between every call, the
+    // vent onset reaches it in one continuous, unwarped buffer.
+    Queue output;
+    ValveAudio valve;
+    std::array<float,beforeEdge> supply{};
+    assert(!valve.observe(true,supply,&output));
+    assert(valve.send(output,supply));
+    assert(valve.observe(false,{},&output));
+    assert(output.pull(supply.data(),supply.size())==supply.size());
+    std::vector<float> actual(releaseFrames);
+    size_t at=0,index=0;
+    while (at<pcm.size()) {
+        const auto block=std::span(pcm).subspan(at,std::min(chunks[index++%chunks.size()],pcm.size()-at));
+        assert(!valve.observe(false,block,&output));
+        assert(valve.send(output,block));
+        assert(output.pull(actual.data(),actual.size())==0);
+        at+=block.size();
+    }
+    assert(valve.flush(output));
+    assert(output.pull(actual.data(),actual.size())==pcm.size() && actual==pcm);
+    assert(std::ranges::equal(valve.release(),pcm));
+    valve.observe(true,{},&output);
+    assert(std::ranges::equal(valve.release(),pcm));
+    valve.observe(false,{},&output);
+    assert(valve.release().empty());
+}
 void microphone() {
     using namespace viewer::audio;
     State state;
@@ -109,6 +186,33 @@ void microphone() {
     signal.interval(pcm,inside,pulse,step,step);
     assert(log.listen(0)->pcm==pcm);
     assert(pcm.size()==step*sampleRate && *std::min_element(pcm.begin(),pcm.end())<0);
+
+    GasTrack synced,physical;
+    synced.prime(inside,probe,state,0);
+    physical.prime(inside,probe,state,0);
+    const auto slow=synced.advance(inside,state,pulse,step,step,step/slowRate);
+    const auto natural=physical.advance(inside,state,pulse,step,step,step);
+    assert(natural.size()==step*sampleRate && slow.size()==step*sampleRate/slowRate);
+    assert(std::equal(natural.begin(),natural.end(),pcm.begin(),pcm.end()));
+    assert(synced.history.snapshot()->endMs()==physical.history.snapshot()->endMs());
+
+    // A playback-rate change must not drop the fractional physical phase
+    // accumulated by a succession of short solver ticks.
+    const double dt=1./(subSampleTicks*sampleRate);
+    for (std::size_t i=1;i<=subSampleTicks;++i) {
+        const auto block=physical.advance(inside,state,{},step+i*dt,dt,dt);
+        assert(block.size()==(i==subSampleTicks));
+    }
+    const auto recording=physical.history.snapshot();
+    assert(recording->pcm.size()==natural.size()+1 && recording->intervals.size()==2);
+    assert(recording->intervals.front().end==recording->intervals.back().start);
+    Queue queue;
+    std::vector<float> output(recording->pcm.size());
+    assert(queue.push(recording->pcm));
+    assert(queue.pull(output.data(),output.size())==0);
+    queue.flush();
+    assert(queue.pull(output.data(),output.size())==output.size() && output==recording->pcm);
+    assert(queue.pull(output.data(),output.size())==0);
 
     // Static charge is quiet. A pressure impulse entirely between visible
     // frames must reach the camera through a configured pressure shell.
@@ -144,22 +248,94 @@ void microphone() {
     for (unsigned i=0;i<cells;++i) air.field[i*channels]=ambient;
     air.field[cells/2*channels]=charge;
     air.field[viewer::air::densityIndex]=0;
-    probe.point={100,0,0};
+    probe.point=solidEye;
     assert(!probe.read(state,eye).connected());
-    probe.point={99,1,1};
+    probe.point=centreEye;
     assert(probe.read(state,eye).pressure==charge);
     probe.listener=Listener::Camera;
     auto camera=probe.read(state,eye);
     assert(camera.pressure==0 && camera.gain>probe.read(state,farEye).gain);
     state.quickExhaust.emplace().ventFlow=ventRate;
+    probe.pilot=0;
     assert(probe.read(state,eye).flow==ventRate);
     air.field[(cells-1)*channels]=charge;
     assert(probe.read(state,eye).pressure>0);
+
+    // Both boundary and pilot are active. A camera inside the grid must
+    // hear neither source, even with a shell excited between snapshots.
+    const auto solid=probe.read(state,solidEye),centre=probe.read(state,centreEye),adjacent=probe.read(state,adjacentEye);
+    assert(solid.medium==Medium::Solid && !solid.connected());
+    assert(centre.medium==Medium::Air && centre.pressure==charge && centre.gain==1 && !centre.flow);
+    assert(centre.cell==cells/2 && centre.joint==noJoint);
+    assert(adjacent.pressure==ambient && !centre.sameSource(adjacent));
+    assert(camera.medium==Medium::Exterior && camera.cell==outsideGrid);
+    signal.reset(centre,probe,state);
+    pcm.clear();
+    signal.interval(pcm,centre,pulse,step,step,&state);
+    signal.interval(pcm,solid,pulse,step,step,&state);
+    signal.interval(pcm,adjacent,pulse,step,step,&state);
+    assert(quiet(pcm));
+    // Traversing a cell edge never drops a fractional microphone sample.
+    pcm.clear();
+    for (std::size_t i=0;i<subSampleTicks;++i) signal.append(pcm,i%2 ? centre : adjacent,dt);
+    assert(pcm.size()==1 && quiet(pcm));
+    signal.interval(pcm,probe.read(state,eye),pulse,step,step,&state);
+    assert(!quiet(pcm));
+
+    viewer::MechanismTape tape;
+    tape.append(0,std::make_shared<State>(state));
+    air.field[centre.cell*channels]=ambient;
+    tape.append(step,std::make_shared<State>(state),pulse);
+    const auto cameraTake=renderGasRecording(tape,probe,centreEye,1);
+    assert(cameraTake && !quiet(cameraTake->pcm));
+    assert(quiet(renderGasRecording(tape,probe,solidEye,1)->pcm));
+    assert(quiet(renderGasRecording(tape,probe,adjacentEye,1)->pcm));
+    probe.listener=Listener::Point;
+    assert(cameraTake->pcm==renderGasRecording(tape,probe,eye,1)->pcm);
+}
+
+// Use an actual low-amplitude pressure disturbance in a rotated air grid.
+// The mic must stay quiet until the propagated signal reaches its cell.
+void resolvedCamera() {
+    using namespace viewer::audio;
+    cad::air::Domain domain{duct,bore,quietAir};
+    const std::vector<cad::BodyId> fluid(soundCells,cad::air::fluid);
+    const std::array<cad::BodyId,3> open{cad::air::fluid,cad::air::fluid,cad::air::fluid};
+    domain.geometry(fluid,std::vector(soundCells,open));
+    domain.begin();
+    Probe probe;
+    State state;
+    const auto listener=viewer::air::vector(domain.center(micCell))*viewer::air::millimetres;
+    viewer::MechanismTape tape;
+    auto publish=[&](double time) {
+        state.air=domain.snapshot();
+        tape.append(time,std::make_shared<State>(state));
+        const auto sample=probe.read(state,listener);
+        assert(sample.medium==Medium::Air && sample.cell==micCell);
+        assert(sample.pressure==float(domain.pressureAt(micCell)));
+        return sample;
+    };
+    GasTrack live;
+    live.prime(publish(0),probe,state,0);
+    double time=0;
+    for (unsigned i=0;i<soundSteps;++i) {
+        const double dt=domain.stableStep();
+        domain.advance(dt,i ? cad::qev::Flux{} : pulseInAir);
+        time+=dt;
+        const auto sample=publish(time);
+        if (!i) assert(domain.pressureAt(sourceCell)>ambient && sample.pressure==ambient);
+        live.advance(sample,state,{},time,dt,dt);
+    }
+    const auto replay=renderGasRecording(tape,probe,listener,1);
+    assert(replay && !quiet(replay->pcm) && replay->pcm==live.history.snapshot()->pcm);
 }
 }
 int main() {
+    checkGasCapture();
+    valveAudio();
     transport();
     microphone();
+    resolvedCamera();
     viewer::MechanismTape tape;
     for (int i=0;i<=duration;++i) {
         auto sample=std::make_shared<State>();
@@ -179,7 +355,7 @@ int main() {
         assert(tape.indexAt(tape.time(j))==j);
         assert(state.bodies.front().translation.x==tape.time(j));
         assert(state.joints.front().pressure==ambient+tape.time(j));
-        assert(tape.gas(j).size()==1 && tape.gas(j).front().pressure==state.joints.front().pressure);
+        assert(!tape.gas(j).empty() && tape.gas(j).back().pressure==state.joints.front().pressure);
         assert(state.coils.front().stress==tape.time(j));
     }
     tape.clear();

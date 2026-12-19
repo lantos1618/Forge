@@ -1,4 +1,4 @@
-import { Axis, Mate, b, createEngine, definePlayback, runMode, u, type LiveCheckpoint } from "../src/index.ts"
+import { Axis, Mate, b, createEngine, definePlayback, PlaybackControl, runMode, u, type LiveCheckpoint } from "../src/index.ts"
 
 // A cart on a rail with a linear spring and damper anchored at the centre.
 // Geometry is in millimetres. Integrate in metres, kilograms and seconds.
@@ -6,11 +6,19 @@ const stepMs=1, dt=u.ms(stepMs), mmPerMetre=1000, damping=u.NsPerM(0.012)
 const railLength=100, railWidth=22, railDepth=3, cartSide=20, cartDepth=10
 const slide={names:["cart"],axis:Axis.X}, liveControls=["stiffnessNPerM"] as const
 const bakeControls=["durationMs"] as const
-const readouts=[
-  {field:"mm",label:"Travel",unit:"mm",digits:2},
-  {field:"velocity",label:"Velocity",unit:"m/s",digits:3},
-  {field:"peakN",label:"Peak",unit:"N",digits:3},
-] as const
+// Forge provides the timeline and transport. List optional tools here and
+// group model inputs with the current frame's measurements in a named panel.
+const playbackUI={
+  controls:[PlaybackControl.Details, PlaybackControl.Peak, PlaybackControl.Spectrum],
+  panels:[{
+    title:"Cart motion",inputs:liveControls,
+    readouts:[
+      {field:"mm",label:"Travel",unit:"mm",digits:2},
+      {field:"velocity",label:"Velocity",unit:"m/s",digits:3},
+    ],
+  }],
+} as const
+const readouts=[{field:"peakN",label:"Peak",unit:"N",digits:3}] as const
 const controls=b.inputs({
   runMode,
   releaseMM:b.mm(24).range(1,32),
@@ -59,5 +67,5 @@ export default function createCart() {
     }
     return {slide,samples}
   }
-  return definePlayback(design,{live,bake,liveControls,bakeControls,readouts})
+  return definePlayback(design,{live,bake,liveControls,bakeControls,readouts,playbackUI})
 }

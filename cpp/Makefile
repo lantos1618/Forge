@@ -3,7 +3,7 @@ BUILD ?= build
 CXXFLAGS ?= -O3
 COMMON := -std=c++20 -Wall -Wextra -Wpedantic -fPIC -MMD -MP -Iinclude
 CORE := geom assembly resolver_lm physics_xpbd mechanism fea_tet4 optimize scene_ir ffi
-SUITES := geom assembly resolver physics mechanism coil qev air wave fea optimize ffi
+SUITES := geom assembly resolver physics mechanism coil qev air manifold wave wave_volume fea optimize ffi
 OBJECTS := $(addprefix $(BUILD)/,$(addsuffix .o,$(CORE)))
 TESTS := $(addprefix $(BUILD)/,$(addsuffix _test,$(SUITES)))
 REPLAY := tests/data/light-ram-0.19.0.csv
@@ -18,7 +18,8 @@ NODE_FLAGS := -isystem $(NODE_MODULES)/node-api-headers/include -isystem $(NODE_
 NODE_LINK := -shared
 ifeq ($(shell uname),Darwin)
 NODE_LINK := -bundle -undefined dynamic_lookup
-OBJECTS += $(BUILD)/air_metal.o
+OBJECTS += $(BUILD)/air_metal.o $(BUILD)/wave_metal.o $(BUILD)/manifold_metal.o
+TESTS += $(BUILD)/wave_metal_test $(BUILD)/manifold_metal_test
 AIR_LIBS := -framework Foundation -framework Metal
 endif
 
@@ -52,7 +53,7 @@ $(BUILD)/jolt/%.o: $(JOLT_ROOT)/Jolt/%.cpp $(JOLT_ROOT)/.verified Makefile
 endif
 $(BUILD)/mechanism.o: src/mechanism.cpp $(JOLT_ROOT)/.verified Makefile | $(BUILD)
 	$(CXX) $(COMMON) $(CXXFLAGS) $(JOLT_FLAGS) -c $< -o $@
-$(BUILD)/air_metal.o: src/air_metal.mm | $(BUILD)
+$(BUILD)/%_metal.o: src/%_metal.mm | $(BUILD)
 	$(CXX) $(COMMON) $(CXXFLAGS) -fobjc-arc -c $< -o $@
 $(BUILD)/%.o: src/%.cpp | $(BUILD)
 	$(CXX) $(COMMON) $(CXXFLAGS) -c $< -o $@
@@ -74,7 +75,7 @@ APP := ../Forge.app
 CONTENTS := $(APP)/Contents
 NODE ?= $(shell command -v node)
 MOTION_LIBS := -framework Cocoa -framework QuartzCore -framework AVFAudio -framework Accelerate
-VIEWER_OBJECTS := $(addprefix $(BUILD)/viewer_,App.o CommandPalette.o Viewport.o ModelSession.o ProjectTree.o AssemblyTree.o StudyPlayer.o PlaybackRuler.o RunDetails.o RatePicker.o SpectrumView.o SourceEditor.o MechanismPlayer.o GasMonitor.o WaveStudy.o PressureBar.o PerformancePanel.o)
+VIEWER_OBJECTS := $(addprefix $(BUILD)/viewer_,App.o CommandPalette.o Viewport.o ModelSession.o ProjectTree.o AssemblyTree.o StudyPlayer.o PlaybackRuler.o PlaybackWidgets.o RunDetails.o RatePicker.o SpectrumView.o SourceEditor.o MechanismPlayer.o GasMonitor.o SlicePanel.o PressureBar.o PerformancePanel.o)
 VIEWER_LIBS := $(MOTION_LIBS) -framework Metal -framework MetalKit -framework UniformTypeIdentifiers
 VIEWER_FLAGS := -std=c++20 -Wall -Wextra -fobjc-arc -MMD -MP -Iinclude
 
@@ -96,12 +97,16 @@ $(BUILD)/Forge: $(VIEWER_OBJECTS) $(LIBRARIES)
 	$(CXX) $(VIEWER_FLAGS) $(CXXFLAGS) $^ $(VIEWER_LIBS) -o $@
 camera-test: $(BUILD)/camera_test
 	$(BUILD)/camera_test
-viewer-test: camera-test $(BUILD)/study_player_test $(BUILD)/project_tree_test $(BUILD)/mechanism_tape_test $(BUILD)/command_search_test $(BUILD)/command_palette_test
+viewer-test: camera-test $(BUILD)/scalar_slice_test $(BUILD)/study_player_test $(BUILD)/slice_panel_test $(BUILD)/project_tree_test $(BUILD)/mechanism_tape_test $(BUILD)/command_search_test $(BUILD)/command_palette_test
 	$(BUILD)/study_player_test
+	$(BUILD)/scalar_slice_test
+	$(BUILD)/slice_panel_test
 	$(BUILD)/project_tree_test
 	$(BUILD)/mechanism_tape_test
 	$(BUILD)/command_search_test
 	$(BUILD)/command_palette_test
+$(BUILD)/slice_panel_test: $(BUILD)/viewer_SlicePanelTest.o $(BUILD)/viewer_SlicePanel.o
+	$(CXX) $(VIEWER_FLAGS) $(CXXFLAGS) $^ $(MOTION_LIBS) -o $@
 $(BUILD)/command_search_test: $(BUILD)/viewer_CommandSearchTest.o
 	$(CXX) $(VIEWER_FLAGS) $(CXXFLAGS) $^ -framework Foundation -o $@
 $(BUILD)/command_palette_test: $(BUILD)/viewer_CommandPaletteTest.o $(BUILD)/viewer_CommandPalette.o
@@ -110,8 +115,10 @@ $(BUILD)/mechanism_tape_test: viewer/MechanismTapeTest.cpp viewer/MechanismTape.
 	$(CXX) $(COMMON) $(CXXFLAGS) $< -o $@
 $(BUILD)/project_tree_test: $(BUILD)/viewer_ProjectTreeTest.o $(BUILD)/viewer_ProjectTree.o
 	$(CXX) $(VIEWER_FLAGS) $(CXXFLAGS) $^ -framework Cocoa -o $@
-$(BUILD)/study_player_test: $(BUILD)/viewer_StudyPlayerTest.o $(BUILD)/viewer_StudyPlayer.o $(BUILD)/viewer_PlaybackRuler.o $(BUILD)/viewer_RunDetails.o $(BUILD)/viewer_RatePicker.o $(BUILD)/viewer_SpectrumView.o
+$(BUILD)/study_player_test: $(BUILD)/viewer_StudyPlayerTest.o $(BUILD)/viewer_StudyPlayer.o $(BUILD)/viewer_PlaybackRuler.o $(BUILD)/viewer_PlaybackWidgets.o $(BUILD)/viewer_RunDetails.o $(BUILD)/viewer_RatePicker.o $(BUILD)/viewer_SpectrumView.o
 	$(CXX) $(VIEWER_FLAGS) $(CXXFLAGS) $^ $(MOTION_LIBS) -o $@
+$(BUILD)/scalar_slice_test: viewer/ScalarSliceTest.cpp viewer/ScalarSlice.hpp | $(BUILD)
+	$(CXX) $(COMMON) $(CXXFLAGS) $< -o $@
 $(BUILD)/camera_test: viewer/CameraTest.cpp viewer/Camera.hpp | $(BUILD)
 	$(CXX) $(COMMON) $(CXXFLAGS) $< -o $@
 endif

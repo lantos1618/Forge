@@ -32,6 +32,12 @@ double value(NSMenuItem *item) { return [item.representedObject doubleValue]; }
     [self selectItemAtIndex:0];
 }
 
+- (void)setShowsTarget:(BOOL)target {
+    if (_showsTarget==target) return;
+    _showsTarget=target;
+    self.needsDisplay=YES;
+}
+
 - (void)selectMultiplier:(double)rate {
     if (!std::isfinite(rate) || rate<=0) return;
     const NSInteger index=[self indexOfItemWithRepresentedObject:@(rate)];
@@ -75,7 +81,11 @@ double value(NSMenuItem *item) { return [item.representedObject doubleValue]; }
     NSRect number,arrow;
     NSDivideRect(rect,&arrow,&number,arrowWidth,NSMaxXEdge);
     NSString *title=self.titleOfSelectedItem;
+    if (_showsTarget) title=[@"Target " stringByAppendingString:title];
     auto font=[NSFont monospacedDigitSystemFontOfSize:textSize weight:NSFontWeightMedium];
+    const auto natural=[title sizeWithAttributes:@{NSFontAttributeName:font}].width;
+    const auto space=NSWidth(number)-4;
+    if (natural>space) font=[NSFont monospacedDigitSystemFontOfSize:textSize*space/natural weight:NSFontWeightMedium];
     auto style=@{NSForegroundColorAttributeName:ink,NSFontAttributeName:font};
     auto size=[title sizeWithAttributes:style];
     [title drawAtPoint:NSMakePoint(std::round(NSMidX(number)-size.width/2),std::round(NSMidY(rect)-size.height/2))

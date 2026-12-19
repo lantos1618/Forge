@@ -2,6 +2,7 @@ import { createRequire } from "node:module"
 import type { Kilograms, Newtons, Seconds, Vec3, Acceleration, Pascals } from "./Units.ts"
 import type { BarLoadCase, Motion, StressResult } from "./Studies.ts"
 import type { NativeState } from "./Mechanism.ts"
+import type { ManifoldBackend } from "./Manifold.ts"
 
 const ADDON = "../../cpp/build/cad.node"
 export interface Body {
@@ -48,6 +49,25 @@ export interface WaveHistory {
   readonly frames:readonly WaveFrame[]
 }
 interface Bindings {
+  Manifold: new (pitchM:number,tubes:Float64Array,inlets:Float64Array,outlets:Float64Array,
+                 backend?:ManifoldBackend|"v8-auto",groupWidth?:number,v8Groups?:number,adaptive?:boolean,
+                 localTimeStepping?:boolean) => {
+    adaptiveField():Float64Array
+    checkpoint():Float64Array
+    restore(state:Float64Array):void
+    cells():number
+    backend():"cpu"|"metal"
+    /** Cell counts describe the current mesh. Work counters accumulate over the grid's lifetime. */
+    profile():{submissions:number;substeps:number;gpuMs:number;waitMs:number;wallMs:number;
+      baseCells:number;fineCells:number;maxVolumeCells:number;meshChanges:number;
+      minCells:number;maxCells:number;activeCellSteps:number;
+      /** activeCellSteps and coarseCellSteps include the updates saved by paired fine steps. */
+      coarseCellSteps:number;skippedCoarseSteps:number;pairedSteps:number;
+      v8Groups:number;v8Dispatches:number;v8ParallelSubmissions:number}
+    stepPacked(dt:number,charges:Float64Array):Float64Array
+    /** Coupled Metal solve through the first step reaching the duration or step limit. */
+    stepV8(params:Float64Array,state:Float64Array,durationMs:number,maxSteps:number):Float64Array
+  }
   Exhaust: new (radiusM:number,stemM:number,headM:number) => {
     checkpoint(): Float64Array
     restore(state:Float64Array): void
@@ -56,6 +76,20 @@ interface Bindings {
     }
   }
   waveBenchmark(cells:200|400|800, reactive:boolean): WaveHistory
+  WaveVolume: new (nx:number, reactive:boolean, corrugated:boolean, backend?:"auto"|"cpu"|"metal",beam?:Float64Array) => {
+    backend():"cpu"|"metal"
+    /** Dimensionless tip, tip velocity, total X load and damping loss. */
+    beamState():Float64Array
+    /** GPU execution time for the last output interval. CPU runs report zero. */
+    lastGpuMs():number
+    /** Interleaved dimensionless pressure and reacted fraction, x fastest. */
+    fields():Float32Array
+    step():void
+    checkpoint():Float64Array
+    /** A same-backend checkpoint in native precision, for live replay. */
+    snapshot():Float64Array|Float32Array
+    restore(saved:Float64Array|Float32Array):void
+  }
   Mechanism: new (scene: Uint8Array, settings: Float64Array) => {
     coilProperties(index:number): {
       rate:number; mass:Kilograms; solidHeight:number; peakStressPerMetre:number

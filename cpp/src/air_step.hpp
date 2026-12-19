@@ -60,6 +60,7 @@ public:
     virtual ~Accelerator()=default;
     virtual void upload(const Domain&)=0;
     virtual void download(Domain&) const=0;
+    virtual double exteriorPressurePa(const Domain&) const=0;
     virtual void advance(Domain&,qev::Valve&,Interval&)=0;
     virtual void integrate(Domain&,Batch&)=0;
 };

@@ -1,5 +1,6 @@
 #import "Viewport.h"
 #import "Schema.h"
+#import "StudyChambers.h"
 #include "AirDisplay.hpp"
 #include "PressureScale.hpp"
 #include "StudyVectors.hpp"
@@ -45,6 +46,7 @@ NSString *const outlineFn = @"outline", *const shadowFn = @"shadow";
 NSString *const coilFn = @"coil", *const mechanismKey = @"mechanism";
 NSString *const chamberFn = @"chamber", *const pressureFn = @"pressure";
 NSString *const airFn = @"airLayer", *const airFragmentFn = @"airCell";
+NSString *const sectionFn=@"scalarSection", *const sectionFragmentFn=@"scalarCell";
 NSString *const vectorsFn=@"studyVector", *const vectorFragmentFn=@"studyArrow";
 NSString *const ratiosKey=@"stressRatios";
 NSString *const speedScaleKey=@"speedScale", *const pressureScaleKey=@"pressureScale";
@@ -432,6 +434,7 @@ NSPoint cursor(NSView *view, NSEvent *event) {
 @end
 @implementation Viewport {
     viewer::Camera _camera;
+    V3 _lastListener;
     std::vector<Part> _parts;
     Poses _poses;
     float _groundZ;
@@ -446,13 +449,18 @@ NSPoint cursor(NSView *view, NSEvent *event) {
     Bounds _fragmentTravel;
     BOOL _fractureStudy, _manualCamera;
     id<MTLBuffer> _airCells;
+    id<MTLBuffer> _sectionColours;
+    viewer::slice::Section _section;
+    viewer::slice::Display _sectionDisplay;
     cad::air::Grid _airGrid;
     float _ambient, _ambientK, _airRange;
     id<MTLCommandQueue> _queue;
     id<MTLRenderPipelineState> _ground, _solid, _line, _shadow, _coil, _pressure, _air, _vectorPipeline;
+    id<MTLRenderPipelineState> _sectionPipeline;
     id<MTLDepthStencilState> _depth, _readOnlyDepth;
     Axes *_axes;
     NSPoint _dragStart, _previous;
+    NSTimeInterval _dragStarted;
     BOOL _dragged, _recording, _slide;
     NSInteger _grabIndex;
     float _grabDepth;
@@ -498,6 +506,7 @@ NSPoint cursor(NSView *view, NSEvent *event) {
     if (!(_ground=pipeline(background,paper)) || !(_solid=pipeline(surface,surfaceColor)) || !(_coil=pipeline(coilFn,colorize)) ||
         !(_line=pipeline(outlineFn,colorize)) || !(_shadow=pipeline(shadowFn,colorize)) ||
         !(_vectorPipeline=pipeline(vectorsFn,vectorFragmentFn,true)) ||
+        !(_sectionPipeline=pipeline(sectionFn,sectionFragmentFn)) ||
         !(_pressure=pipeline(chamberFn,pressureFn,true)) || !(_air=pipeline(airFn,airFragmentFn,true))) return nil;
     auto descriptor=[MTLDepthStencilDescriptor new];
     descriptor.depthCompareFunction=MTLCompareFunctionLessEqual;
@@ -556,11 +565,10 @@ NSPoint cursor(NSView *view, NSEvent *event) {
     _thermalLimitK=viewer::pressure::ignitionRangeK;
     for (NSDictionary *sample in motion[field::samples]) {
         _vectorLimit=std::max(_vectorLimit,[sample[field::maxSpeed] floatValue]);
-        NSArray *gas=sample[field::gas];
-        if (gas.count==gasComponents) _gasLimitPa=std::max(_gasLimitPa,[gas.lastObject floatValue]);
-        _thermalLimitK=viewer::pressure::expandKelvin(_thermalLimitK,[sample[field::temperature] doubleValue]);
+        [self expandStudyLimits:sample[field::gas] temperatureK:sample[field::temperature] chambers:sample[field::chambers]];
     }
     _airCells=nil;
+    _sectionColours=nil;
     _springs.clear();
     NSMutableDictionary *coils=[NSMutableDictionary dictionary];
     for (NSDictionary *spec in mechanism[coilsKey]) if (spec[nameKey]) coils[spec[nameKey]]=spec;
@@ -636,15 +644,31 @@ NSPoint cursor(NSView *view, NSEvent *event) {
     }
     self.needsDisplay=YES;
 }
-- (void)applyStudyGas:(NSArray<NSNumber *> *)gas temperatureK:(NSNumber *)temperature {
+- (void)expandStudyLimits:(NSArray<NSNumber *> *)gas temperatureK:(NSNumber *)temperature
+                 chambers:(NSArray<NSDictionary *> *)chambers {
+    if (gas.count==gasComponents) _gasLimitPa=std::max(_gasLimitPa,[gas.lastObject floatValue]);
+    _thermalLimitK=viewer::pressure::expandKelvin(_thermalLimitK,temperature.doubleValue);
+    for (NSDictionary *row in chambers) {
+        _gasLimitPa=std::max(_gasLimitPa,[row[field::pressurePa] floatValue]);
+        _thermalLimitK=viewer::pressure::expandKelvin(_thermalLimitK,[row[field::temperature] doubleValue]);
+    }
+}
+- (void)applyStudyGas:(NSArray<NSNumber *> *)gas temperatureK:(NSNumber *)temperature
+              chambers:(NSArray<NSDictionary *> *)chambers {
     if (!_studyGas && !gas) return;
     _fields.clear();
-    if (gas.count==gasComponents) _gasLimitPa=std::max(_gasLimitPa,[gas.lastObject floatValue]);
+    [self expandStudyLimits:gas temperatureK:temperature chambers:chambers];
     const auto kelvin=temperature.doubleValue;
     _thermal=temperature!=nil;
-    _thermalLimitK=viewer::pressure::expandKelvin(_thermalLimitK,kelvin);
     _studyGas=gas.count==gasComponents && (_thermal ? kelvin>0 && std::isfinite(kelvin) : _gasLimitPa>0);
-    if (_studyGas) {
+    if (_studyGas && chambers.count) {
+        for (NSDictionary *row in chambers) {
+            const auto c=viewer::study::chamber(row);
+            const auto tint=_thermal ? viewer::pressure::color(c.temperature/_thermalLimitK,viewer::pressure::thermalPalette)
+                                     : viewer::pressure::color(c.pressure/_gasLimitPa);
+            _fields.push_back({c.base*mmPerMetre,c.axis,reference(c.axis),tint,c.radius*mmPerMetre,c.length*mmPerMetre});
+        }
+    } else if (_studyGas) {
         const float base=[gas[0] floatValue]*mmPerMetre;
         const float length=[gas[1] floatValue]*mmPerMetre;
         const float radius=[gas[2] floatValue]*mmPerMetre;
@@ -687,6 +711,20 @@ NSPoint cursor(NSView *view, NSEvent *event) {
 - (void)applyPressure:(const std::vector<PressureField>&)fields {
     _fields=fields;
     if (_pressureMode!=PressureMode::Off) self.needsDisplay=YES;
+}
+- (void)applyScalarSlice:(NSData *)values shape:(simd_uint3)shape lowerMM:(V3)lower
+                 upperMM:(V3)upper plane:(SlicePlane)plane layer:(unsigned)layer
+                 mixture:(BOOL)mixture pressureMax:(float)limit probe:(simd_uint3)probe {
+    if (!values && !_sectionColours) return;
+    self.needsDisplay=YES;
+    _sectionColours=nil;
+    _section={shape,viewer::slice::axes(plane),layer,lower,upper};
+    if (!values || !_section.valid(values.length) || _section.size()>self.device.maxBufferLength/sizeof(V3)) return;
+    auto colours=[self.device newBufferWithLength:_section.size()*sizeof(V3) options:MTLResourceStorageModeShared];
+    if (!colours || !_section.paint({static_cast<const std::byte *>(values.bytes),values.length},mixture,limit,
+                                    {static_cast<V3 *>(colours.contents),_section.size()})) return;
+    _sectionDisplay=_section.display(probe);
+    _sectionColours=colours;
 }
 - (void)applyAir:(const cad::air::State *)state range:(float)range ambientK:(float)ambientK {
     _ambientK=ambientK;
@@ -735,7 +773,8 @@ NSPoint cursor(NSView *view, NSEvent *event) {
             }
         }
     }
-    if (bounds.valid()) _camera.fit(bounds.low,bounds.high,_fitInsets.top,_fitInsets.bottom);
+    if (bounds.valid()) _camera.fit(bounds.low,bounds.high,_fitInsets.top,_fitInsets.bottom,
+                                    _fitInsets.left,_fitInsets.right);
     self.needsDisplay=YES;
 }
 - (void)orient:(viewer::View)view { _camera.orient(view); [self fitSelection:NO]; }
@@ -802,7 +841,8 @@ NSPoint cursor(NSView *view, NSEvent *event) {
         if (bounds.valid()) {
             _fragmentTravel.include(bounds.low);
             _fragmentTravel.include(bounds.high);
-            _camera.fit(_fragmentTravel.low,_fragmentTravel.high,_fitInsets.top,_fitInsets.bottom);
+            _camera.fit(_fragmentTravel.low,_fragmentTravel.high,_fitInsets.top,_fitInsets.bottom,
+                        _fitInsets.left,_fitInsets.right);
         }
     }
     const bool vectors=_showStudyVectors && (_deformedPart==NSNotFound || sheet) && !_vectors.empty();
@@ -873,6 +913,13 @@ NSPoint cursor(NSView *view, NSEvent *event) {
     [encoder setDepthStencilState:_depth];
     draw(_solid,Pass::Surface);
     if (_showEdges) draw(_line,Pass::Outline);
+    if (_sectionColours) {
+        [encoder setRenderPipelineState:_sectionPipeline];
+        [encoder setVertexBytes:&_sectionDisplay length:sizeof _sectionDisplay atIndex:0];
+        [encoder setVertexBytes:&u length:sizeof u atIndex:1];
+        [encoder setFragmentBuffer:_sectionColours offset:0 atIndex:0];
+        [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:verticesPerQuad];
+    }
     if (vectors) {
         const auto glyphs=viewer::study::project(_camera,size.width,size.height,_vectors,_vectorLimit);
         if (!glyphs.empty()) {
@@ -951,6 +998,11 @@ NSPoint cursor(NSView *view, NSEvent *event) {
     }
     [cmd presentDrawable:drawable];
     [cmd commit];
+    const auto current=_camera.listenerPositionMM();
+    if (!simd_equal(_lastListener,current)) {
+        _lastListener=current;
+        [NSNotificationCenter.defaultCenter postNotificationName:ForgeListenerMoved object:self];
+    }
 }
 - (BOOL)acceptsFirstResponder { return YES; }
 - (BOOL)resignFirstResponder {
@@ -1002,13 +1054,14 @@ NSPoint cursor(NSView *view, NSEvent *event) {
     _dragged=YES;
     [NSCursor.arrowCursor set];
     if (crank) {
-        if (turned && _crankDrag) _crankDrag(nil);
+        if (turned && _crankDrag) _crankDrag(nil,0);
     } else if (_grabEnded) _grabEnded();
 }
 - (void)mouseDown:(NSEvent *)e {
     [self cancelGrab];
     [self.window makeFirstResponder:self];
     _previous=_dragStart=cursor(self,e);
+    _dragStarted=e.timestamp;
     _dragged=NO;
     if (_poses.bodies.empty() || e.buttonNumber || (e.modifierFlags & NSEventModifierFlagShift)) return;
     if (_recording ? (!_crankBodies.count || !_crankDrag) : !_grabBegan) return;
@@ -1034,9 +1087,9 @@ NSPoint cursor(NSView *view, NSEvent *event) {
                 if (!_dragged && !moved) return;
                 if (!_dragged && _crankDrag) {
                     _dragged=YES;
-                    _crankDrag(@0);
+                    _crankDrag(@0,_dragStarted);
                 }
-                if (_crank.held && _crankDrag && _crank.move(_camera,target)) _crankDrag(@(_crank.degrees));
+                if (_crank.held && _crankDrag && _crank.move(_camera,target)) _crankDrag(@(_crank.degrees),e.timestamp);
             } else {
                 if (_grabMoved) _grabMoved(target);
                 _dragged|=moved;
@@ -1059,9 +1112,16 @@ NSPoint cursor(NSView *view, NSEvent *event) {
     const BOOL clicked=!_dragged && !e.buttonNumber;
     [self cancelGrab];
     if (!clicked) return;
-    const auto hit=[self partAt:cursor(self,e)].index;
-    self.selection=hit;
-    if (self.picked) self.picked(hit);
+    const auto p=cursor(self,e);
+    const auto hit=[self partAt:p];
+    if (_sectionColours && self.probeSlice) {
+        if (const auto cell=_section.pick(_camera,{float(p.x),float(p.y)},hit.depth)) {
+            self.probeSlice(*cell);
+            return;
+        }
+    }
+    self.selection=hit.index;
+    if (self.picked) self.picked(hit.index);
     if (e.clickCount==2) [self fitSelection:YES];
 }
 - (void)otherMouseDown:(NSEvent *)e { [self mouseDown:e]; }

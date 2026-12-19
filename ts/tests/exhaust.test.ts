@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import {test} from "node:test"
-import create from "../examples/engine.ts"
+import create from "../examples/08-engine.ts"
 import {probeStream,probeSound,runModes} from "../src/index.ts"
 import {session} from "../viewer.ts"
 
@@ -37,12 +37,15 @@ test("3D audio agrees across split crank steps, muted steps and 1x playback of t
   const wav=Buffer.from(audioWav,base64)
   const expected=probeStream().begin(0,intervalMs,normal)
   for (const s of samples) expected.push(s)
-  for (const [i,p] of expected.finish().entries())
+  const reference=expected.finish()
+  for (const [i,p] of reference.entries())
     assert.ok(Math.abs(p*pcmMax-wav.readInt16LE(pcmHeader+i*Int16Array.BYTES_PER_ELEMENT))<1)
   async function live(rate:number,parts:number,sound=true) {
     const update=session(engine)
-    await update({autoStudy:true})
-    const pcm:number[]=[]
+    const scene=await update({autoStudy:true})
+    assert.ok("motion" in scene && scene.motion && "live" in scene.motion)
+    assert.equal(scene.motion.audioPhysicalHz,hz)
+    const pcm:number[]=[], physical:number[]=[]
     let pressure=0
     for (let i=0;i<parts;i++) {
       const result=await update({advanceMs:intervalMs*rate/parts,audioRate:sound ? rate : 0})
@@ -52,6 +55,13 @@ test("3D audio agrees across split crank steps, muted steps and 1x playback of t
       if (!sound) {assert.equal(result.sample.audioPCM,undefined);continue}
       const bytes=Buffer.from(result.sample.audioPCM!,base64)
       for (let j=0;j<bytes.length;j+=Float32Array.BYTES_PER_ELEMENT) pcm.push(bytes.readFloatLE(j))
+      assert.equal(result.sample.audioPhysicalStartMs,physical.length*ms/hz)
+      const direct=Buffer.from(result.sample.audioPhysicalPCM!,base64)
+      for (let j=0;j<direct.length;j+=Float32Array.BYTES_PER_ELEMENT) physical.push(direct.readFloatLE(j))
+    }
+    if (sound) {
+      assert.equal(physical.length,Math.floor(intervalMs*rate*hz/ms))
+      assert.ok(physical.every((p,i)=>Math.abs(p-reference[i])<pcmError))
     }
     return {pcm,pressure}
   }

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import { b, createEngine, type MeshPart } from "../src/index.ts"
-import { Aluminium6061, createEnclosure } from "../examples/enclosure.ts"
+import { Aluminium6061, createEnclosure } from "../examples/02-enclosure.ts"
 import { section, svg, dxf } from "../plugins/Profiles.ts"
 
 const FRAME_WIDTH = 80, FRAME_HEIGHT = 50

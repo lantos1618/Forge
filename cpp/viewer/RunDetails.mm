@@ -11,6 +11,7 @@ constexpr CGFloat textSize=11, titleSize=12, textHeight=16, division=1, colourSc
 constexpr unsigned white=0xe6edf5, muted=0xafbdcd, separator=0x38424e, cursor=0x2bdbdf;
 constexpr unsigned palette[]={0x4bded0,0xf7b96a,0x95baff,0xd69de7,0x75cf96,0xf49087,0x85d7ff};
 constexpr double toMPa=1e-6,toMM2=1e6;
+constexpr double toPercent=100;
 constexpr CGFloat compareWidth=104, dashPattern[]={4,3}, referenceOpacity=0.68;
 NSString *const referenceLabel=@"Previous run", *const referenceHint=@"Dashed traces show the previous trajectory at the same simulated times.";
 constexpr NSInteger states=0, inputs=1;
@@ -21,10 +22,10 @@ NSString *const valueFormat=@"%.4g%@", *const blank=@"", *const space=@" ", *con
 NSString *const grip=@"gripNm", *const grabbed=@"grabbed", *const heatAdded=@"heatAdded", *const flow=@"flow";
 NSString *const count=@"count", *const choice=@"choice", *const timeSeparator=@"   ·   ";
 NSString *const hand=@"Hand torque", *const torqueUnit=@" N·m", *const newtons=@" N";
-NSDictionary *const controlNames=@{@"throttlePct":@"Throttle",@"loadMilliNm":@"Brake load",
+NSDictionary *const controlNames=@{@"throttlePct":@"Throttle",@"loadMilliNm":@"Brake load",@"loadNm":@"Brake load",
     @"heatJ":@"Heat setting",@"advanceDeg":@"Advance",@"driveN":@"Drive force",
     @"spark":@"Spark",@"bore":@"Bore",@"stress":@"Stress overlay"};
-NSDictionary *const controlUnits=@{@"throttlePct":@" %",@"loadMilliNm":@" mN·m",
+NSDictionary *const controlUnits=@{@"throttlePct":@" %",@"loadMilliNm":@" mN·m",@"loadNm":torqueUnit,
     @"heatJ":@" J",@"advanceDeg":@"°",@"driveN":newtons};
 struct Track {
     NSString *key,*label,*suffix;
@@ -32,6 +33,7 @@ struct Track {
     NSDictionary *control=nil;
 };
 const Track metrics[]={
+    {field::peakPressure,@"Peak pressure",@""}, {field::meanReacted,@"Reacted",@" %",toPercent},
     {field::rpm,@"Speed",@" rpm"}, {field::pressure,@"Pressure",@" bar abs"},
     {field::temperature,@"Temperature",@" K"}, {field::torque,@"Gas torque",torqueUnit},
     {field::mm,@"Travel",@" mm"}, {field::velocity,@"Velocity",@" m/s"},
@@ -109,7 +111,10 @@ void text(NSString *string,NSRect area,NSColor *ink,BOOL alignRight=NO) {
     _states.clear();
     _inputs.clear();
     NSDictionary *first=samples.firstObject;
-    for (const Track& track:metrics) if (first[track.key]) _states.push_back(track);
+    for (const Track& track:metrics) {
+        if (first[field::volumeData] && [track.key isEqual:field::mm] && !first[field::velocity] && !first[field::load]) continue;
+        if (first[track.key]) _states.push_back(track);
+    }
     for (NSDictionary *spec in controls) {
         if (![spec[field::live] boolValue]) continue;
         NSString *key=spec[field::key], *unit=spec[field::unit];

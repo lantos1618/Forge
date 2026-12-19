@@ -1,8 +1,10 @@
 import { exhaustSound, exhaustStream, probeSound, probeStream, type EngineAudio } from "../src/ExhaustSound.ts"
-import { b, u, runMode, definePlayback, maximumSpeed, Mate, createEngine, type Infer, type LiveCheckpoint, type RigidPose, type Vec3 } from "../src/index.ts"
+import { b, u, runMode, definePlayback, maximumSpeed, Mate, createEngine, PlaybackControl as Tool, type Infer, type LiveCheckpoint, type RigidPose, type Vec3 } from "../src/index.ts"
 import { direction } from "../src/CoilMesh.ts"
 import { CYCLE_DEG, RAD_PER_RPM, loadReferenceRpm, engineCycle, engineSteps, linkage, camAt, valveAt,
   standardValve, standardCamDeg, longestCamDeg, type EngineSpec, type EngineCheckpoint } from "../src/EngineCycle.ts"
+
+const playbackUI={controls:[Tool.Details,Tool.Peak,Tool.Spark,Tool.Vectors,Tool.Pressure,Tool.Thermal,Tool.Audio,Tool.Spectrum]} as const
 
 export interface EngineKeyframe {
   readonly atMs:number
@@ -67,6 +69,7 @@ const exhaustOptions=["Pulse","Estimated","3D air"], estimated=1, resolved=2
 // Match STEP_DEG in EngineCycle.ts and the symmetry-reduced port domain
 // in cad/exhaust.hpp. The cylinder itself always has one thermodynamic state.
 const airStudy={analysis:"0D cylinder · 3D exhaust",resolution:"1° steps · 9 × 9 × 8 exhaust"}
+const exhaustGrid={headLayers:2,probeX:2,probeZ:4,cellCentre:0.5} as const
 const orificeStudy={analysis:"0D cylinder · orifice exhaust",resolution:"1° steps · 1 bar outlet"}
 export const controls = b.inputs({
   runMode,
@@ -266,7 +269,7 @@ function motionAt(spec:EngineSpec,deg:number,rpm=0) {
   const {theta,crankX,crankZ,rodAngle,wristZ,slope}=linkage(spec,deg)
   const omega=rpm*RAD_PER_RPM
   const deck=spec.rodM+spec.strokeM/2+u.mm(crownHeight)+spec.clearanceM
-  const phase=deg%CYCLE_DEG
+  const phase=((deg%CYCLE_DEG)+CYCLE_DEG)%CYCLE_DEG
   const exhaustOpen=CYCLE_DEG-(spec.camDurationDeg ?? standardCamDeg)
   const axleZ=deck+u.mm(camHeight)
   function poppet(x:number,angle:number) {
@@ -329,10 +332,12 @@ function validateBake(plan:EngineBake) {
 
 export default function createEngineStudy() {
   const design=createEngine({controls,model})
-  const grip:{targetDeg:number|null}={targetDeg:null}
-  function grabCrank(targetDeg:number|null) {
-    if (targetDeg!==null && !Number.isFinite(targetDeg)) throw new RangeError(badGrab)
+  const grip:{targetDeg:number|null;driveRpm?:number}={targetDeg:null}
+  function grabCrank(targetDeg:number|null,driveRpm?:number) {
+    if ((targetDeg!==null && !Number.isFinite(targetDeg)) ||
+        (driveRpm!==undefined && (targetDeg===null || !Number.isFinite(driveRpm)))) throw new RangeError(badGrab)
     grip.targetDeg=targetDeg
+    grip.driveRpm=driveRpm
   }
   function specification():EngineSpec {
     const {bore,stroke,clearance,initialRpm,spark,heatJ,advanceDeg,throttlePct,camLift,camDurationDeg}=design.settings
@@ -367,6 +372,12 @@ export default function createEngineStudy() {
     const bodies=Object.keys(start) as BodyName[]
     const deck=spec.rodM+spec.strokeM/2+u.mm(crownHeight)+spec.clearanceM
     const {barrel,head}=design.resolve().parts.frame.parts
+    // cad/air_solver.hpp places the first cell centre half a cell above
+    // the inside face. The port's local +X and +Z match the CAD frame.
+    const spacing=head.depth/exhaustGrid.headLayers
+    const aboveHead=(exhaustGrid.probeZ+exhaustGrid.cellCentre-exhaustGrid.headLayers)*spacing
+    const audioProbeM:Vec3|undefined=spec.exhaustHeadM===undefined ? undefined :
+      [u.mm(portX+exhaustGrid.probeX*spacing),0,u.mm(head.top+aboveHead)]
     const housing=b.housing(barrel.mat!,{radiusMM:spec.boreM/(2*milli),thicknessMM:liner,
       lengthMM:barrel.depth,capMM:head.depth,capMaterial:head.mat})
     const solver=engineSteps(spec,startDeg,plan?.cycles,plan ? undefined : grip,saved?.solver)
@@ -394,7 +405,7 @@ export default function createEngineStudy() {
         }
       }
     }
-    return {bodies,housing,frames:frames(),checkpoint:solver.checkpoint}
+    return {bodies,housing,frames:frames(),checkpoint:solver.checkpoint,...(audioProbeM && {audioProbeM})}
   }
   function liveStream(saved?:SavedEngine) {
     const {checkpoint,...simulation}=stream(undefined,saved)
@@ -406,12 +417,12 @@ export default function createEngineStudy() {
   function bake(overrides:Partial<EngineBake>={}) {
     const plan={...bakePlan,...design.settings,...overrides}
     validateBake(plan)
-    const {frames,bodies,housing}=stream(plan)
+    const {frames,bodies,housing,audioProbeM}=stream(plan)
     const samples=Array.from(frames)
     const stalled=samples.length<plan.cycles*CYCLE_DEG+1
     const audioWav=design.settings.exhaust===resolved ? probeSound(samples) : exhaustSound(samples,design.settings.exhaust===estimated)
     return {bodies,samples,housing,playbackScale:plan.playbackScale,displayStride:plan.displayStride,
-      pressureScale,speedScale,stalled,audioWav}
+      pressureScale,speedScale,stalled,audioWav,...(audioProbeM && {audioProbeM})}
   }
   function resolve() {
     const result=design.resolve()
@@ -443,5 +454,5 @@ export default function createEngineStudy() {
     get joints(){return design.joints}, get mechanism(){return design.mechanism},
     hasPhysics:design.hasPhysics,physics:design.physics,stress:design.stress,optimize:design.optimize,
     mesh,resolve,specification,cycle,
-  },{live:liveStream,bake,liveControls,liveGeometryControls,bakeControls,pinnedControls,readouts})
+  },{live:liveStream,bake,liveControls,liveGeometryControls,bakeControls,pinnedControls,readouts,playbackUI})
 }

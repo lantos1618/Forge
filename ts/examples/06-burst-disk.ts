@@ -1,7 +1,9 @@
-import { b, createEngine, definePlayback, runMode, type FieldMesh, Mate, u, type Infer, type MeshPart, type LiveCheckpoint } from "../src/index.ts"
+import { b, createEngine, PlaybackControl as Tool, definePlayback, runMode, type FieldMesh, Mate, u, type Infer, type MeshPart, type LiveCheckpoint } from "../src/index.ts"
 import { burstDepth, burstDuration, burstHeat, burstRadius, burstSteps, runBurst, type BurstCheckpoint } from "../src/BurstStudy.ts"
 import { aluminiumLabel, sheetAluminium, type DiaphragmMesh } from "../src/Diaphragm.ts"
-import { ventSound, ventStream, type EngineAudio } from "../src/ExhaustSound.ts"
+import { ventRecording, ventStream, type EngineAudio } from "../src/ExhaustSound.ts"
+
+const playbackUI={controls:[Tool.Details,Tool.Peak,Tool.Vectors,Tool.Pressure,Tool.Thermal,Tool.Audio,Tool.Spectrum]} as const
 
 const MM=1e3, US=1e6, XYZ=3, COVER="cover", playbackScale=0.001
 const radius=burstRadius*MM, depth=burstDepth*MM, wall=4, flange=radius+10
@@ -9,7 +11,7 @@ const flangeDepth=4, baseDepth=5, clampDepth=3, plugRadius=4, plugDepth=6
 const tipRadius=1.3, tipDepth=2, screwCount=8, screwRadius=2.3, boltCircle=flange-5
 const levels=[6,8,12], meshOptions=["216","384","864"], middle=1
 const analysis="Membrane · uniform gas"
-const audioLabel="Disk · flow estimate", monitorBytes=512
+const audioLabel="Disk · filtered flow", audioTransient=true, jetNoise=false, monitorBytes=512
 const maxAdvanceMs=0.025, speedScale=100, pressureScale=2e6, pascalPerBar=1e5
 const pulse=["Off","On"], ON=1
 const liveControls=["heatJ","spark","stress"] as const
@@ -130,7 +132,7 @@ export default function createBurstDisk() {
   function capture(state:BurstCheckpoint,stress:boolean,audio:EngineAudio):LiveCheckpoint {
     return Object.freeze({bytes:state.bytes+monitorBytes,restore:()=>stream(true,state,stress,audio.fork())})
   }
-  function stream(running:boolean,saved?:BurstCheckpoint,showStress=design.settings.stress===ON,audio=ventStream()) {
+  function stream(running:boolean,saved?:BurstCheckpoint,showStress=design.settings.stress===ON,audio=ventStream(jetNoise)) {
     const {bodies,parts}=design.resolve()
     const {mass}=bodies.cover
     // The fixed end plate is the bottom. The membrane has its own solve.
@@ -149,14 +151,15 @@ export default function createBurstDisk() {
         showStress=design.settings.stress===ON
       }
     }
-    return {frames:samples(),housing,playbackScale,speedScale,pressureScale,maxAdvanceMs,audio,audioLabel,
+    return {frames:samples(),housing,playbackScale,speedScale,pressureScale,maxAdvanceMs,audio,audioLabel,audioTransient,
       checkpoint:()=>capture(solver.checkpoint(),showStress,audio.fork())}
   }
   function bake() {
     const {frames,housing}=stream(false)
     const samples=Array.from(frames)
-    return {samples,housing,playbackScale,audioLabel,audioScale:playbackScale,audioWav:ventSound(samples,playbackScale)}
+    return {samples,housing,playbackScale,audioLabel,audioTransient,audioScale:playbackScale,
+      ...ventRecording(samples,playbackScale,jetNoise)}
   }
-  const playback=definePlayback(design,{live:()=>stream(true),bake,liveControls,readouts})
+  const playback=definePlayback(design,{live:()=>stream(true),bake,liveControls,readouts,playbackUI})
   return Object.assign(playback,{frames,materialLabel:aluminiumLabel})
 }
