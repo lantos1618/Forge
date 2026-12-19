@@ -41,4 +41,4 @@ jobs:
       - name: Load the native WebGPU binding without requiring a GPU
         run: node --input-type=module -e "import 'webgpu'"
       # npm test would rebuild the addon with Make and platform defaults.
-      - run: node --test tests/sdk/v8_solver.test.ts tests/sdk/v8_adaptive.test.ts tests/sdk/v8_webgpu.test.ts
+      - run: node --test tests/sdk/v8_solver.test.ts tests/sdk/v8_adaptive.test.ts tests/sdk/v8_webgpu.test.ts tests/sdk/v8_benchmark.test.ts

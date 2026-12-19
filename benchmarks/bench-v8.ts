@@ -39,12 +39,15 @@ const meshes=meshOptions.filter(mesh=>values.mesh==="rates" ||
 const first=values.first===undefined ? 0 : meshes.findIndex(m=>m===values.first)
 if (first<0) throw new RangeError("--first must name a mesh included in this comparison")
 const runOrder=[...meshes.slice(first),...meshes.slice(0,first)]
-const paired=compareCoarse || compareMesh || backends.length===2
+// A standalone WebGPU trial on Windows or Linux must collect the same
+// per-crank pressure and two physical PCM streams as the paired Mac run.
+const gpuTrace=compareGpu || values.backend==="webgpu"
+const collectTrace=compareCoarse || compareMesh || backends.length===2 || gpuTrace
 const pitches=pitchesMM.filter(p=>values.pitch==="all" || p===Number(values.pitch))
 if (cpuOnly && !["cpu","auto"].includes(values.backend))
   throw new RangeError("Coarse and compare modes require the CPU backend")
 if (webgpuFirst && !compareGpu) throw new RangeError("--webgpu-first requires --backend gpu")
-if (compareGpu || values.backend==="webgpu") {
+if (gpuTrace) {
   if (values.mode==="1d" || values.mesh!=="uniform")
     throw new RangeError("WebGPU requires the uniform 3D exhaust mesh")
   if (process.env.FORGE_V8_SPLIT==="1")
@@ -113,7 +116,7 @@ class TimedManifold extends Manifold {
     const result=super.stepPacked(dt,charges)
     this.airMs+=performance.now()-start
     ++this.airCalls
-    if (paired) this.pressure(dt,result[3*(charges.length/4)])
+    if (collectTrace) this.pressure(dt,result[3*(charges.length/4)])
     return result
   }
   override stepV8(params:Float64Array,state:Float64Array,durationMs:number,maxSteps:number) {
@@ -121,7 +124,7 @@ class TimedManifold extends Manifold {
     const result=super.stepV8(params,state,durationMs,maxSteps)
     this.v8Ms+=performance.now()-start
     ++this.v8Calls
-    if (paired) {
+    if (collectTrace) {
       for (let at=0;at<result.length && result[at]!==0;) {
         const n=result[at+countOffset]
         if (!(n>=2)) throw new Error("Invalid V8 pressure trace")
@@ -152,7 +155,7 @@ async function profile(exhaust:number,load:string,requested:ManifoldBackend="aut
   const backend=grid?.backend()
   if (requested!=="auto") assert.equal(backend,requested,"Requested manifold backend did not run")
   const request={advanceMs:batch,audioRate:1}
-  let solve=0, pack=0, json=0, steps=0, previous=0, simulated=0
+  let solve=0, pack=0, json=0, steps=0, previous=0, simulated=0, pressureStart=0
   let before:ReturnType<TimedManifold["profile"]>|undefined,lastOutletPa=0
   const timings:number[]=[], rpms:number[]=[]
   const sources:SourceBlock[]=[]
@@ -160,6 +163,7 @@ async function profile(exhaust:number,load:string,requested:ManifoldBackend="aut
   for (let i=-warmup;i<repeats;i++) {
     if (i===0 && grid) {
       grid.airMs=grid.airCalls=grid.v8Ms=grid.v8Calls=0
+      pressureStart=grid.trace.length
       before=grid.profile()
     }
     const start=performance.now()
@@ -181,7 +185,7 @@ async function profile(exhaust:number,load:string,requested:ManifoldBackend="aut
       if (grid) {
         assert.ok(outletPa!==undefined && Number.isFinite(outletPa) && audioSourcesPCM?.length===2)
         lastOutletPa=outletPa
-        if (paired) {
+        if (collectTrace) {
           assert.ok(hz && audioPhysicalStartMs!==undefined)
           sources.push({first:Math.round(audioPhysicalStartMs*hz/engineGas.MS_PER_S),banks:audioSourcesPCM})
         }
@@ -232,6 +236,10 @@ async function profile(exhaust:number,load:string,requested:ManifoldBackend="aut
       wait:mean(after.waitMs-before.waitMs)},
   }
   if (nativeStep) assert.ok(Object.values(nativeStep.meanMs).every(time=>time===null || (Number.isFinite(time) && time>=0)))
+  const adapter=after?.adapter
+  if (backend==="webgpu") assert.ok(adapter && !adapter.isFallbackAdapter &&
+    (adapter.vendor || adapter.device || adapter.architecture || adapter.description),
+    "Missing hardware WebGPU adapter identity")
   if (backend==="webgpu" || (compareGpu && backend==="metal")) {
     assert.ok(steps>0 && substeps>0 && v8Calls>0 && !airCalls,`Expected only coupled ${backend} steps`)
     assert.ok(grid && after && grid.groupWidth===1 && grid.cells()===after.baseCells,
@@ -247,11 +255,17 @@ async function profile(exhaust:number,load:string,requested:ManifoldBackend="aut
     }
   }
   const rate=simulated/total
+  const trace=gpuTrace && grid && {pressureSamples:grid.trace.length-pressureStart,sourcePcmHz:hz,
+    sourcePcmSamples:[0,1].map(bank=>{
+      const {first,end}=bankSamples(sources,bank)
+      return end-first
+    })}
   const result={mode:modes[exhaust],load,settings,...meshStats,...(grid && {backend,pitchMm,cells:grid.cells(),lastOutletPa,
       ...(grid.groupWidth>1 && {groupWidth:grid.groupWidth})}),nativeStep,
     rpm:[Math.round(Math.min(...rpms)),Math.round(Math.max(...rpms))],lastRpm:rpms.at(-1)!,
     ...(backend==="metal" && {metalPath:v8Calls ? (airCalls ? "mixed" : "batched") : airCalls ? "split" : "idle"}),
-    ...(backend==="webgpu" && {webgpuPath:"batched"}),
+    ...(backend==="webgpu" && {webgpuPath:"batched",adapter}),
+    ...(trace && {trace}),
     steps,airCalls,v8Calls,simulatedMs:round(simulated),wallMs:round(total),workerRate:round(rate),
     speedupNeededFor1x:rate>0 ? round(Math.max(1,1/rate)) : null,
     meanMs:{manifold:mean(airMs),coupledV8:mean(v8Ms),otherIntegrationAndAudio:mean(solve-airMs-v8Ms),
@@ -408,4 +422,6 @@ try {
 } finally {
   native.Manifold=Manifold
 }
-console.log(JSON.stringify({cpu:cpus()[0]?.model,node:process.version,batchMs:batch,repeats,warmup,requestedGroups,results,comparisons},null,2))
+const report={cpu:cpus()[0]?.model,node:process.version,batchMs:batch,repeats,warmup,requestedGroups,results,comparisons}
+export type V8Trial=typeof report
+console.log(JSON.stringify(report,null,2))

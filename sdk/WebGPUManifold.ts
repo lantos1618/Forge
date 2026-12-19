@@ -1,5 +1,6 @@
 import {MessageChannel, receiveMessageOnPort, Worker} from "node:worker_threads"
 import type {native} from "./Native.ts"
+import type {WebGPUAdapter} from "./WebGPUAdapter.ts"
 
 type Grid=InstanceType<typeof native.Manifold>
 export type GridData={
@@ -11,6 +12,7 @@ export type Batch={
   durationMs:number; maxSteps:number; done:Int32Array
 }
 export type Result={
+  adapter?:WebGPUAdapter
   cells:Float32Array; trace:Float32Array; mass:number; energy:number
   submissions:number; dispatches:number; substeps:number; gpuMs:number; waitMs:number
 }
@@ -56,6 +58,7 @@ export function withWebGPU(Base:typeof native.Manifold):typeof native.Manifold {
   return class extends Base {
     #id=Symbol()
     #groups=0
+    #adapter?:WebGPUAdapter
     #stats={submissions:0,substeps:0,wallMs:0,waitMs:0,gpuMs:0,v8Dispatches:0}
     constructor(...args:ConstructorParameters<typeof Base>) {
       const enabled=args[4]==="webgpu"
@@ -91,7 +94,8 @@ export function withWebGPU(Base:typeof native.Manifold):typeof native.Manifold {
       const p=super.profile()
       if (!this.#groups) return p
       const m=this.#stats
-      return {...p,...m,wallMs:m.wallMs+p.wallMs,v8Groups:this.#groups,v8ParallelSubmissions:this.#groups>1 ? m.submissions : 0,
+      return {...p,...m,adapter:this.#adapter,wallMs:m.wallMs+p.wallMs,v8Groups:this.#groups,
+        v8ParallelSubmissions:this.#groups>1 ? m.submissions : 0,
         substeps:p.substeps+m.substeps,activeCellSteps:p.activeCellSteps+m.substeps*this.cells()}
     }
     override stepV8(params:Float64Array,state:Float64Array,durationMs:number,maxSteps:number) {
@@ -102,6 +106,7 @@ export function withWebGPU(Base:typeof native.Manifold):typeof native.Manifold {
         throw new RangeError("Invalid WebGPU V8 batch")
       const start=performance.now()
       const r=dispatch(this.#id,this,{params,state,durationMs,maxSteps,groups:this.#groups})
+      if (r.adapter) this.#adapter=Object.freeze(r.adapter)
       const m=this.#stats
       m.submissions+=r.submissions
       m.substeps+=r.substeps

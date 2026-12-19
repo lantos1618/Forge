@@ -1,4 +1,5 @@
 import {withWebGPU,type GridData} from "./WebGPUManifold.ts"
+import type {WebGPUAdapter} from "./WebGPUAdapter.ts"
 import { createRequire } from "node:module"
 import type { Kilograms, Newtons, Seconds, Vec3, Acceleration, Pascals } from "./Units.ts"
 import type { BarLoadCase, Motion, StressResult } from "./Studies.ts"
@@ -63,6 +64,8 @@ interface Bindings {
     loadWebgpu(cells:Float32Array,mass:number,energy:number):void
     /** Cell counts describe the current mesh. Work counters accumulate over the grid's lifetime. */
     profile():{submissions:number;substeps:number;gpuMs:number;waitMs:number;wallMs:number;
+      /** Supplied by the WebGPU worker after its first completed batch. */
+      adapter?:WebGPUAdapter;
       baseCells:number;fineCells:number;maxVolumeCells:number;meshChanges:number;
       minCells:number;maxCells:number;activeCellSteps:number;
       /** activeCellSteps and coarseCellSteps include the updates saved by paired fine steps. */

@@ -19,6 +19,7 @@
     "bench:lod": "node benchmarks/bench-lod.ts",
     "bench:wave": "node benchmarks/bench-wave.ts",
     "bench:v8": "node benchmarks/bench-v8.ts",
+    "bench:v8:gpu": "node benchmarks/bench-v8-gpu.ts",
     "web": "node web/server.mjs",
     "test:web": "node web/smoke.mjs",
     "view": "make viewer && ./Forge.app/Contents/MacOS/Forge",

@@ -1,0 +1,117 @@
+name: Full-resolution V8 GPU benchmark
+
+# A push to Forge tests packaging on standard runners only. To run hardware,
+# install this file on the default branch of a private runner repository.
+on:
+  push:
+    branches: [cpp]
+    paths: [.github/workflows/v8-gpu.yml]
+  workflow_dispatch:
+    inputs:
+      forge_sha:
+        description: Full reviewed commit at the tip of lantos1618/Forge cpp
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: v8-gpu-${{ github.repository }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: >-
+      (github.event_name == 'push' && github.repository == 'lantos1618/Forge') ||
+      (github.event_name == 'workflow_dispatch' && github.event.repository.private &&
+       github.ref_name == github.event.repository.default_branch)
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: linux
+            runner: ubuntu-22.04
+            configure: -DCMAKE_CXX_COMPILER=g++-12
+          - os: win32
+            runner: windows-2022
+            configure: -A x64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v6
+        id: source
+        with:
+          repository: lantos1618/Forge
+          ref: cpp
+          persist-credentials: false
+      - name: Reject a changed branch tip or an arbitrary source revision
+        if: steps.source.outputs.commit != (inputs.forge_sha || github.sha)
+        run: exit 1
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - run: npm ci --ignore-scripts
+      - run: >-
+          cmake -S . -B build -DFORGE_PORTABLE_CPU=ON -DFORGE_NODE_ADDON=ON
+          -DBUILD_TESTING=OFF -DCMAKE_BUILD_TYPE=Release ${{ matrix.configure }}
+      - run: cmake --build build --target forge_node --config Release --parallel 4
+      - uses: actions/upload-artifact@v7
+        with:
+          name: v8-input-${{ matrix.os }}
+          if-no-files-found: error
+          retention-days: 1
+          path: |
+            build/cad.node
+            package*.json
+            sdk/
+            plugins/
+            examples/
+            engine/webgpu/
+            benchmarks/bench-v8*.ts
+            benchmarks/results/v8-webgpu-m2-pro.jsonl
+            tests/sdk/v8*.test.ts
+
+  measure:
+    needs: build
+    name: ${{ matrix.os }} · ${{ github.event_name == 'workflow_dispatch' && 'GPU' || 'Package check' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: linux
+            standard: ubuntu-24.04
+            gpu: forge-linux-gpu
+          - os: win32
+            standard: windows-2022
+            gpu: forge-windows-gpu
+    runs-on: ${{ github.event_name == 'workflow_dispatch' && github.event.repository.private && matrix.gpu || matrix.standard }}
+    timeout-minutes: 10
+    env:
+      FORGE_REVISION: ${{ inputs.forge_sha || github.sha }}
+      FORGE_TEST_WEBGPU: ${{ github.event_name == 'workflow_dispatch' && '1' || '0' }}
+      EXPECTED_OS: ${{ matrix.os }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: v8-input-${{ matrix.os }}
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - run: node -e "require('node:assert/strict').equal(process.platform, process.env.EXPECTED_OS)"
+      - run: npm ci --omit=dev --ignore-scripts
+      - run: node --input-type=module -e "import 'webgpu'"
+      - name: Check the runner package and V8 parity
+        run: node --test tests/sdk/v8_benchmark.test.ts tests/sdk/v8_webgpu.test.ts
+      - name: Run six hardware trials
+        if: github.event_name == 'workflow_dispatch'
+        run: npm run bench:v8:gpu
+      - uses: actions/upload-artifact@v7
+        if: github.event_name == 'workflow_dispatch'
+        with:
+          name: v8-results-${{ matrix.os }}
+          path: build/v8-gpu/
+          if-no-files-found: error
+          retention-days: 14

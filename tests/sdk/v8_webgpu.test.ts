@@ -5,6 +5,7 @@ import {engineGas} from "../../sdk/EngineCycle.ts"
 import {outletStream} from "../../sdk/ExhaustSound.ts"
 import {manifoldBackends} from "../../sdk/Manifold.ts"
 import {v8Steps,type V8Frame} from "../../sdk/V8Cycle.ts"
+import {dawnBackend,hardwareAdapter} from "../../sdk/WebGPUAdapter.ts"
 
 const hardware={skip:process.env.FORGE_TEST_WEBGPU!=="1" && "Set FORGE_TEST_WEBGPU=1 on a hardware WebGPU adapter"}
 const start=405,markMs=3.211,endMs=8.733
@@ -23,6 +24,17 @@ function specification(backend:"cpu"|"webgpu") {
 test("WebGPU rejects adaptive V8 meshes before requesting a GPU",()=>{
   const spec=specification("webgpu")
   assert.throws(()=>v8Steps({...spec,manifold:{...spec.manifold!,mesh:"adaptive"}}),/uniform/i)
+})
+
+test("V8 accepts hardware and rejects software devices even if reported as non-fallback",()=>{
+  const info={vendor:"nvidia",architecture:"ampere",device:"0x1234",description:"driver",isFallbackAdapter:false}
+  assert.deepEqual(hardwareAdapter(info),{...info,backend:dawnBackend})
+  assert.equal(hardwareAdapter({...info,vendor:"amd",description:"AMD Software: Adrenalin Edition"}).vendor,"amd")
+  for (const override of [{isFallbackAdapter:true},{architecture:"swiftshader"},{device:"llvmpipe"},
+      {description:"Mesa lavapipe"},{description:"Microsoft Basic Render Driver"},{device:"WARP"},
+      {vendor:"microsoft",device:"0x008c"},{description:"CPU renderer"},
+      {vendor:"",device:"",architecture:"",description:""}])
+    assert.throws(()=>hardwareAdapter({...info,...override}),/fallback or software adapter/)
 })
 
 function advance(solver:ReturnType<typeof v8Steps>,target:number) {
@@ -59,6 +71,7 @@ test("WebGPU matches full-grid CPU back pressure, shaft and both microphones thr
     const spec=specification(backend)
     const solver=v8Steps(spec,start)
     assert.equal(solver.backend,backend)
+    assert.equal(solver.profile!().adapter,undefined)
     solver.next()
     const first=advance(solver,markMs)
     const saved=solver.checkpoint()
@@ -66,6 +79,9 @@ test("WebGPU matches full-grid CPU back pressure, shaft and both microphones thr
     const frames=first.concat(second)
     if (backend==="webgpu") {
       const stats=solver.profile!()
+      assert.equal(stats.adapter?.backend,dawnBackend)
+      assert.equal(stats.adapter?.isFallbackAdapter,false)
+      t.diagnostic(JSON.stringify(stats.adapter))
       assert.ok("v8Dispatches" in stats && stats.submissions>0 && stats.substeps>frames.length)
       assert.ok(stats.v8Dispatches>=2*stats.substeps)
     }

@@ -1,5 +1,6 @@
 import {readFile} from "node:fs/promises"
 import {workerData,type MessagePort} from "node:worker_threads"
+import {dawnBackend,hardwareAdapter} from "./WebGPUAdapter.ts"
 import type {Batch,GridData,Result} from "./WebGPUManifold.ts"
 
 const storageBytes=4096, traceBytes=128*1024*4
@@ -9,10 +10,10 @@ const shader=(name:string)=>readFile(new URL(`../engine/webgpu/${name}.wgsl`,imp
 async function start() {
   const {create,globals}=await import("webgpu")
   const {GPUBufferUsage:usage,GPUMapMode,GPUShaderStage}=globals as typeof globalThis
-  const gpu=create([])
+  const gpu=create(["backend="+dawnBackend])
   const adapter=await gpu.requestAdapter({powerPreference:"high-performance"})
-  if (!adapter || adapter.info.isFallbackAdapter)
-    throw new Error("No hardware WebGPU adapter available. Select CPU for the V8 manifold.")
+  if (!adapter) throw new Error("No hardware WebGPU adapter available for "+dawnBackend+". Select CPU for the V8 manifold.")
+  const identity=hardwareAdapter(adapter.info)
   const timestamps=adapter.features.has("timestamp-query")
   const device=await adapter.requestDevice({requiredFeatures:timestamps ? ["timestamp-query"] : []})
   device.pushErrorScope("validation")
@@ -140,7 +141,7 @@ async function start() {
         const exported=new Float32Array(data,fluxAt,flux.size/4)
         let mass=0,energy=0
         for (let i=0;i<exported.length;i+=2) { mass+=exported[i]; energy+=exported[i+1] }
-        return {cells,trace:records,mass:mass*volume,energy:energy*volume,
+        return {cells,trace:records,mass:mass*volume,energy:energy*volume,adapter:request.grid ? identity : undefined,
           submissions,dispatches:encoded*2+Number(!!request.grid),substeps,gpuMs,waitMs}
       } finally { readback.unmap() }
     }
