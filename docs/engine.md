@@ -37,7 +37,7 @@ The pressure gauge colours the cylindrical charge between the piston and head by
 
 ## Define a bake in code
 
-Choose **File → Code** (⌘E) and edit `bakePlan` at the top of [08-engine.ts](../ts/examples/08-engine.ts). The default 27 cycles last about a second at the default operating point. RPM changes the duration, and a stall ends the recording early. The sidebar overrides the starting settings for the current session. Saving the file changes the defaults for future runs.
+Choose **File → Code** (⌘E) and edit `bakePlan` at the top of [08-engine.ts](../examples/08-engine.ts). The default 27 cycles last about a second at the default operating point. RPM changes the duration, and a stall ends the recording early. The sidebar overrides the starting settings for the current session. Saving the file changes the defaults for future runs.
 
 To run a one-off experiment from TypeScript, pass overrides to `recording()`. This example closes the throttle partway at 250 ms and reopens it under greater load at 650 ms.
 
@@ -71,9 +71,9 @@ Choose **Exhaust** under Inputs to compare the three paths.
 | **Estimated** | Orifice against a fixed 1 bar reservoir. | Filtered derivative of mass flow plus repeatable broadband noise scaled by jet power. |
 | **Pulse** | Same fixed reservoir. | Filtered derivative of mass flow alone. |
 
-The [3D exhaust](../cpp/include/cad/exhaust.hpp) uses the [finite-volume compressible Euler solver](../cpp/include/cad/air_solver.hpp) on the CPU. The 9 × 9 × 8 grid uses 2.5 mm cells, a centred port and stem, a 5 mm head and open exterior boundaries. Symmetry reduces duplicate cell updates for this fixed geometry. The full grid remains available for numerical checks. The valve opening controls mass, enthalpy and momentum transfer. Acoustic substeps obey the grid stability limit even when the display advances multiple crank degrees.
+The [3D exhaust](../engine/include/cad/exhaust.hpp) uses the [finite-volume compressible Euler solver](../engine/include/cad/air_solver.hpp) on the CPU. The 9 × 9 × 8 grid uses 2.5 mm cells, a centred port and stem, a 5 mm head and open exterior boundaries. Symmetry reduces duplicate cell updates for this fixed geometry. The full grid remains available for numerical checks. The valve opening controls mass, enthalpy and momentum transfer. Acoustic substeps obey the grid stability limit even when the display advances multiple crank degrees.
 
-The probe is 5 mm off axis and 6.25 mm beyond the head. Forge samples it at least 96,000 times per simulated second while the field is active. The [audio converter](../ts/src/ExhaustSound.ts) integrates the pressure over each output sample, removes slow drift with a 12 Hz high-pass filter and applies fixed listening gain and a peak limit. Live and Baked share this conversion. Muting keeps the gas solver running. No recording or generated noise is mixed into the 3D signal.
+The probe is 5 mm off axis and 6.25 mm beyond the head. Forge samples it at least 96,000 times per simulated second while the field is active. The [audio converter](../sdk/ExhaustSound.ts) integrates the pressure over each output sample, removes slow drift with a 12 Hz high-pass filter and applies fixed listening gain and a peak limit. Live and Baked share this conversion. Muting keeps the gas solver running. No recording or generated noise is mixed into the 3D signal.
 
 This is a **near-field pressure trace**. It includes local flow pressure. The coarse symmetric grid cannot resolve turbulent mixing noise, arbitrary obstructions, a muffler or propagation to a distant listener. Digital levels have no calibrated relationship to acoustic loudness.
 
@@ -99,7 +99,7 @@ Click the waveform icon to inspect the signal even while muted. Open **ⓘ** ind
 
 While solving, **Live** displays the latest 4.8 seconds of audio. Zero marks the latest analysed window. Pausing or scrubbing back shows the retained audio against simulated time. The cursor follows playback. Forge keeps generating audio when muted, so you can rewind, unmute and listen. The ear button selects which recorded signal the waveform panel analyses. **Baked** analyses the original 48 kHz waveform even in slow motion. **Spectrum** uses up to 4,096 samples (85.3 ms) around the playhead in recordings and the latest second during live solving. It reports the strongest peak over 15 Hz–20 kHz. **Mower reference** adds the fixed recording trace. **Compare runs…** opens the saved comparison below.
 
-The [spectrogram](../cpp/viewer/Spectrogram.hpp) uses centred Hann windows of 4,096 samples for lower frequencies and 1,024 for higher frequencies with twofold zero padding. Live emits a column every 10 ms with about 43 ms lookahead. Baked distributes 480 columns over the clip. Colour spans −90 to −15 dBFS with a full-scale sine as reference. The [spectrum](../cpp/viewer/Spectrum.hpp) removes the mean and uses a Hann window and a 65,536-point FFT. The viewer analyses PCM before device buffering and system volume.
+The [spectrogram](../engine/acoustics/Spectrogram.hpp) uses centred Hann windows of 4,096 samples for lower frequencies and 1,024 for higher frequencies with twofold zero padding. Live emits a column every 10 ms with about 43 ms lookahead. Baked distributes 480 columns over the clip. Colour spans −90 to −15 dBFS with a full-scale sine as reference. The [spectrum](../engine/acoustics/Spectrum.hpp) removes the mean and uses a Hann window and a 65,536-point FFT. The viewer analyses PCM before device buffering and system volume.
 
 ## Compare with a recording
 
@@ -123,7 +123,7 @@ The saved spectrogram uses an 8,192-sample Hann window, 16,384-point FFT and 4 m
 
 ## What drives the motion
 
-[EngineCycle](../ts/src/EngineCycle.ts) integrates uniform ideal gas and the slider crank in one-degree steps. The [geometry](../ts/examples/08-engine.ts) supplies the piston, wrist pin and rod masses, flywheel dimensions and rotating mounts. Exact linkage kinematics set piston descent, volume and the rod angle. Positive piston velocity points downwards. Net gas work against atmospheric back pressure and the shaft load changes kinetic energy. The rod is a uniform slender rod. Bearings, small journals and crank web inertia are omitted.
+[EngineCycle](../sdk/EngineCycle.ts) integrates uniform ideal gas and the slider crank in one-degree steps. The [geometry](../examples/08-engine.ts) supplies the piston, wrist pin and rod masses, flywheel dimensions and rotating mounts. Exact linkage kinematics set piston descent, volume and the rod angle. Positive piston velocity points downwards. Net gas work against atmospheric back pressure and the shaft load changes kinetic energy. The rod is a uniform slender rod. Bearings, small journals and crank web inertia are omitted.
 
 Each step splits volume change into two adiabatic intervals with heat release or gas exchange at the midpoint. The intake reservoir is at 1 bar absolute and 298.15 K. The gas has a fixed heat-capacity ratio of 1.4. The smaller of the valve curtain area and free port area around the stem limits flow, with an assumed discharge coefficient of 0.7. The intake also sees the projected butterfly opening. Flow follows the pressure gradient and [chokes at the sonic condition](https://www1.grc.nasa.gov/beginners-guide-to-aeronautics/mass-flow-rate-equations/). Residual gas carries into the next stroke.
 
@@ -131,7 +131,7 @@ Each step splits volume change into two adiabatic intervals with heat release or
 
 ## Inspect the data
 
-From `ts/`, after building the native addon, use Node.js to inspect one complete cycle.
+From the repository root, after building the native addon, use Node.js to inspect one complete cycle.
 
 ```sh
 node --input-type=module - <<'JS'
@@ -142,7 +142,7 @@ const cycle = engine.cycle()
 console.table(cycle.filter(s => s.angleDeg % 90 === 0),
   ["angleDeg", "ms", "pressureBar", "outletPa", "rpm", "torqueNm", "shaftWorkJ"])
 JS
-node --test tests/engine_cycle.test.ts tests/exhaust.test.ts
+node --test tests/sdk/engine_cycle.test.ts tests/sdk/exhaust.test.ts
 ```
 
 `cycle()` throws if the engine stalls. `live()` supplies a stateful iterator in Live mode. `recording()` returns samples with rigid transforms relative to the starting design. In 3D air, `outletPa` is absolute port pressure. Each active `probePa` array spans the previous `intervalMs` with evenly spaced gauge pressures, including both endpoints. Only audio conversion consumes the raw arrays in the viewer.

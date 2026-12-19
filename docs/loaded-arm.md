@@ -13,7 +13,7 @@ The floating readout reports the actual volume mesh. At resolution 48 it uses **
 
 Click the **waveform** button in Live or Baked for the first three unloaded bending frequencies in the load plane. The default model gives approximately **1.06, 6.66 and 18.7 kHz**. Lengthening the arm lowers these frequencies. The load sweep consists of independent equilibria, so changing its playback speed or the applied load leaves the estimates unchanged.
 
-The [model](../ts/examples/01-loaded-arm.ts) uses an [Euler–Bernoulli cantilever approximation](https://emweb.unl.edu/Mechanics-Pages/Scott-Whitney/325hweb/Beams.htm) based on the span, cross section, density and Young’s modulus. It assumes a rigid clamp and neglects preload, shear and rotary inertia. Expect larger errors for short, thick arms and higher modes. The panel reports natural frequencies only. The static stress solve supplies no vibration amplitudes or microphone recording.
+The [model](../examples/01-loaded-arm.ts) uses an [Euler–Bernoulli cantilever approximation](https://emweb.unl.edu/Mechanics-Pages/Scott-Whitney/325hweb/Beams.htm) based on the span, cross section, density and Young’s modulus. It assumes a rigid clamp and neglects preload, shear and rotary inertia. Expect larger errors for short, thick arms and higher modes. The panel reports natural frequencies only. The static stress solve supplies no vibration amplitudes or microphone recording.
 
 ## Controls
 
@@ -33,7 +33,7 @@ The aluminium uses an illustrative elastic modulus of 69 GPa, Poisson ratio of 0
 
 ## Build a study
 
-The [design](../ts/examples/01-loaded-arm.ts) registers a linear static study on one uncut rectangular extrusion. Positive force acts along local −Z. The native [Tet4 solver](../cpp/src/fea_tet4.cpp) fixes all degrees of freedom on the minimum-X face and integrates uniform traction over the maximum-X face. For a different design, replace `parts.arm` with the solid you want to study.
+The [design](../examples/01-loaded-arm.ts) registers a linear static study on one uncut rectangular extrusion. Positive force acts along local −Z. The native [Tet4 solver](../engine/materials/fea_tet4.cpp) fixes all degrees of freedom on the minimum-X face and integrates uniform traction over the maximum-X face. For a different design, replace `parts.arm` with the solid you want to study.
 
 ```ts
 const tip = b.stress(model, {
@@ -47,11 +47,11 @@ const design = createEngine({ controls, model, stress: { tip } })
 const result = await design.stress.tip.solve()
 ```
 
-Both force and resolution also accept constants. Omitting `loadCase` selects the axial test. The [surface helpers](../ts/src/StressSurface.ts) take the result, CAD mesh part, resolved rotation and yield stress. In Live, `cantileverSample` reads the nodal fields on the selected planes for a single applied load. In Baked, `cantileverSweep` uses linear superposition to generate the load levels from one full-load solution. Each frame represents a static equilibrium. The frame index carries no time or velocity information.
+Both force and resolution also accept constants. Omitting `loadCase` selects the axial test. The [surface helpers](../sdk/StressSurface.ts) take the result, CAD mesh part, resolved rotation and yield stress. In Live, `cantileverSample` reads the nodal fields on the selected planes for a single applied load. In Baked, `cantileverSweep` uses linear superposition to generate the load levels from one full-load solution. Each frame represents a static equilibrium. The frame index carries no time or velocity information.
 
 ## Inspect internal stress
 
-From `ts/`, run the following with the native addon built. At one quarter of the span, the top surface is in axial tension and the bottom is in compression. Equivalent stress alone cannot distinguish the two.
+From the repository root, run the following with the native addon built. At one quarter of the span, the top surface is in axial tension and the bottom is in compression. Equivalent stress alone cannot distinguish the two.
 
 ```sh
 node --input-type=module <<'JS'
@@ -65,7 +65,7 @@ console.table(Array.from({ length: nz + 1 }, (_, z) => {
     downwardMM: -displacements[3 * node + 2] * 1000 }
 }))
 JS
-node --test tests/loaded_arm.test.ts
+node --test tests/sdk/loaded_arm.test.ts
 ```
 
 The arrays cover the full grid in local coordinates. Each displacement occupies three consecutive entries in metres. Stress arrays use pascals. The native solver performs the linear solve in double precision. The returned display buffers use 32-bit floats.

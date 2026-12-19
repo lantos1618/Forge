@@ -1,6 +1,6 @@
 # Forge projects
 
-A project is a folder. Forge opens `ts/examples` by default with `04-lever.ts` active. Use **File → Open Project…** (⇧⌘O) or the folder button in **Project** to switch folders. Forge keeps the current design running if it belongs to the new folder. Otherwise the viewport waits for you to open a design.
+A project is a folder. Forge opens `examples` by default with `04-lever.ts` active. Use **File → Open Project…** (⇧⌘O) or the folder button in **Project** to switch folders. Forge keeps the current design running if it belongs to the new folder. Otherwise the viewport waits for you to open a design.
 
 ## Command palette
 
@@ -42,8 +42,8 @@ See [runtime and state ownership](runtime.md) for the edit rules.
 From the repository root, open a folder for browsing or include a model path relative to that folder.
 
 ```sh
-open -n Forge.app --args "$PWD/ts/examples"
-open -n Forge.app --args "$PWD/ts/examples" 07-qev.ts
+open -n Forge.app --args "$PWD/examples"
+open -n Forge.app --args "$PWD/examples" 07-qev.ts
 ```
 
 A single absolute model path also works. Project-relative model paths must remain inside their folder. Forge uses a new model session when you switch designs. Opening a project does not rewrite files or install dependencies.

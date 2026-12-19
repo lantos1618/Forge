@@ -17,7 +17,7 @@ PIVOT_HZ = 512
 START, END = 48, 51
 LOW, HIGH = 15, 20_000
 FLOOR = -60
-OUTPUT = Path(__file__).resolve().parents[1] / "cpp/viewer/MowerSpectrum.hpp"
+OUTPUT = Path(__file__).resolve().parents[1] / "desktop/MowerSpectrum.hpp"
 HEADER = """#pragma once
 // Derived from WWS Lawnmower.ogg, 48–51 s. Leena Ahonen / Work With Sounds,
 // Werstas, CC BY 4.0. See THIRD_PARTY.md and reference/mower_spectrum.py.

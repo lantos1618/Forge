@@ -28,22 +28,22 @@ In **Live**, the mic follows the camera. Cell probes use published air snapshots
 
 The preview works while live sound is muted. A new vent replaces it. Resetting or switching microphones clears it. For a longer take or to compare listening positions, use **Capture**.
 
-The [exterior monitor](../cpp/viewer/ExteriorMicrophone.hpp) estimates the separate pilot contribution from the rate of change of its mass flow, smooths it and mixes in the grid-edge signal. Fixed compression and a 48 Hz high-pass filter reduce low-frequency offsets before the housing mix. A quieter vent keeps its lower level.
+The [exterior monitor](../engine/acoustics/ExteriorMicrophone.hpp) estimates the separate pilot contribution from the rate of change of its mass flow, smooths it and mixes in the grid-edge signal. Fixed compression and a 48 Hz high-pass filter reduce low-frequency offsets before the housing mix. A quieter vent keeps its lower level.
 
 ## Check gravity and temperature
 
-Select **Sheet and gate**, set **Supply Bar Abs** to **1** and set **Sheet Lift** to **10 mm**. This starts the sheet above the rails so you can see it drop without a jet. **Sheet Lift** sets an initial position and starts a fresh run. At zero lift the rails support the sheet. The [model](../ts/examples/07-qev.ts) sets world gravity with `Axis.NegZ.scale(u.mPerS2(9.80665))`. The clock shows simulated time.
+Select **Sheet and gate**, set **Supply Bar Abs** to **1** and set **Sheet Lift** to **10 mm**. This starts the sheet above the rails so you can see it drop without a jet. **Sheet Lift** sets an initial position and starts a fresh run. At zero lift the rails support the sheet. The [model](../examples/07-qev.ts) sets world gravity with `Axis.NegZ.scale(u.mPerS2(9.80665))`. The clock shows simulated time.
 
 Choose **Thermal** and **3D** or **Slice** to see gas temperatures. The pilot and cylinder have separate uniform temperatures. **Air ΔT** shows the departure from ambient temperature in each exterior fluid cell, calculated from the solved pressure and density. The display does not calculate heat conduction through the sheet or housing.
 
 ## Compare equal intervals in the API
 
-After [building the addon](../README.md#run-the-example), run this from `ts/` with Node 24. Each trial has 24 ms on supply and 2 ms on vent. The two **Air Cell Size** choices are 3 mm and 2 mm, in that order.
+After [building the addon](../README.md#run-the-example), run this from the repository root with Node 24. Each trial has 24 ms on supply and 2 ms on vent. The two **Air Cell Size** choices are 3 mm and 2 mm, in that order.
 
 ```sh
 FORGE_AIR_BACKEND=cpu node --input-type=module <<'JS'
 import createQev, { Exhaust, Resolution, exhaustTop } from "./examples/07-qev.ts"
-import { airCell, u } from "./src/index.ts"
+import { airCell, u } from "./sdk/index.ts"
 
 const valve = createQev()
 const cupMiddle = u.mm(exhaustTop + 18)
@@ -81,6 +81,6 @@ These are sample CPU results in bar absolute and milligrams. **Retained** measur
 
 ## Change the cup
 
-Edit `withReceiver` in [07-qev.ts](../ts/examples/07-qev.ts). The base sits on the nozzle rim, with a 10 mm through-hole feeding a 22 mm diameter, 24 mm deep cavity. The base, shell and optional lid belong to the fixed housing. To try a vent hole, cut a circle from the lid profile before extruding it. Keep all walls within the air grid and check both cell sizes. A small hole can disappear on a coarse grid.
+Edit `withReceiver` in [07-qev.ts](../examples/07-qev.ts). The base sits on the nozzle rim, with a 10 mm through-hole feeding a 22 mm diameter, 24 mm deep cavity. The base, shell and optional lid belong to the fixed housing. To try a vent hole, cut a circle from the lid profile before extruding it. Keep all walls within the air grid and check both cell sizes. A small hole can disappear on a coarse grid.
 
-The [solver](motion.md#what-is-resolved) resolves ideal gas flow in 3D near the outlet, including inside the cup. The pilot and working cylinder each have a single chamber pressure. The walls are rigid and the model omits seal leakage and material failure. The [receiver tests](../ts/tests/receiver.test.ts) check the pressure response and mass balance.
+The [solver](motion.md#what-is-resolved) resolves ideal gas flow in 3D near the outlet, including inside the cup. The pilot and working cylinder each have a single chamber pressure. The walls are rigid and the model omits seal leakage and material failure. The [receiver tests](../tests/sdk/receiver.test.ts) check the pressure response and mass balance.

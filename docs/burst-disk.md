@@ -31,7 +31,7 @@ The study prescribes heat in one uniform volume. It has no spatial combustion fr
 
 In **Live**, run past the first tear, then scrub back to **0.10 ms** and turn **Spark** off. Press **Space** to see how far the existing pressure and sheet motion carry the deformation. The edit [restores a checkpoint](runtime.md#branch-from-a-live-checkpoint) with the gas mass and energy, pulse phase, vertex velocities, plastic strain and cracks at that time. Once accepted it replaces later frames. To review the original motion, press **Play** without editing.
 
-**Spark**, **Heat** and **Stress** are live inputs. Mesh, duration and thickness define the setup and require a fresh run. See [the model controls](../ts/examples/06-burst-disk.ts).
+**Spark**, **Heat** and **Stress** are live inputs. Mesh, duration and thickness define the setup and require a fresh run. See [the model controls](../examples/06-burst-disk.ts).
 
 | Control | Default | What it changes |
 | --- | ---: | --- |
@@ -46,7 +46,7 @@ With the defaults, the first sampled tear occurs at 0.26 ms and the first rim sh
 
 ## What drives the shape
 
-[Diaphragm.ts](../ts/src/Diaphragm.ts) divides the circular span into 384 triangles on eight rings by default. The outer ring starts clamped. Differential pressure acts along each deformed triangle’s normal. The solver advances the vertices with lumped masses, in-plane elastic and plastic forces, and a bending moment computed from the local curvature.
+[Diaphragm.ts](../sdk/Diaphragm.ts) divides the circular span into 384 triangles on eight rings by default. The outer ring starts clamped. Differential pressure acts along each deformed triangle’s normal. The solver advances the vertices with lumped masses, in-plane elastic and plastic forces, and a bending moment computed from the local curvature.
 
 - **Tearing** occurs when accumulated plastic strain under tensile loading reaches the material’s fracture strain. The in-plane model uses a plane-stress approximation with a von Mises yield surface and linear hardening.
 - **Shearing** occurs at the clamp. The transverse reaction at a rim vertex divided by its supported arc length and sheet thickness gives a local shear stress. Reaching the shear strength releases that support.
@@ -55,7 +55,7 @@ When tension breaks a seam, the solver splits the local fan of triangles across 
 
 ## How the gas responds
 
-[BurstStudy.ts](../ts/src/BurstStudy.ts) starts a cylindrical chamber at 1 bar absolute and 293.15 K. The spark adds a smooth, prescribed heat pulse. The model treats the gas as a single uniform volume with constant specific heats. It computes the pressure difference across the sheet, advances the sheet, and subtracts the signed pressure work from the gas energy. Recoil can return energy to the gas.
+[BurstStudy.ts](../sdk/BurstStudy.ts) starts a cylindrical chamber at 1 bar absolute and 293.15 K. The spark adds a smooth, prescribed heat pulse. The model treats the gas as a single uniform volume with constant specific heats. It computes the pressure difference across the sheet, advances the sheet, and subtracts the signed pressure work from the gas energy. Recoil can return energy to the gas.
 
 The solver sums the areas between opposing crack edges and between the released rim and its original support. The aperture starts at zero for coincident edges and is bounded by the disk area. Overlapping gaps can overestimate the open area. A compressible orifice model allows choked outflow and admits ambient air if chamber pressure falls below ambient. The gas and sheet exchange updates at most 2.5 µs apart. The sheet takes smaller internal steps based on its mesh, stiffness and density.
 
@@ -63,11 +63,11 @@ The calculation runs in TypeScript on the CPU. It omits combustion chemistry, sp
 
 ## Inspect the samples
 
-Run this from `ts/` with Node 24. The standalone solver uses metres, joules and seconds. Each frame includes `ms`, `pressureBar` and `temperatureK` for display.
+Run this from the repository root with Node 24. The standalone solver uses metres, joules and seconds. Each frame includes `ms`, `pressureBar` and `temperatureK` for display.
 
 ```sh
 node --input-type=module - <<'JS'
-import { runBurst, burstHeat, burstDuration } from "./src/BurstStudy.ts"
+import { runBurst, burstHeat, burstDuration } from "./sdk/BurstStudy.ts"
 
 const frames = runBurst({ thickness: 0.0005, heat: burstHeat, duration: burstDuration, rings: 8 })
 const events = [
@@ -81,7 +81,7 @@ console.table(events.filter(Boolean), [
   "massResidual", "energyResidual",
 ])
 JS
-node --test tests/diaphragm.test.ts tests/burst.test.ts
+node --test tests/sdk/diaphragm.test.ts tests/sdk/burst.test.ts
 ```
 
 `openingArea` is in m². Positive `flow` means net outward kg/s averaged over the preceding frame. `volume` is the signed volume swept by the cover and `chamberVolume` includes the original gas volume. The residuals check gas mass in kg and gas energy in J, including heat, pressure work and enthalpy crossing the opening.

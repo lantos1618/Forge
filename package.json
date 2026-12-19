@@ -1,0 +1,33 @@
+{
+  "name": "forge-cad",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": "./sdk/index.ts",
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "scripts": {
+    "build": "make addon",
+    "check": "tsc --noEmit",
+    "test": "npm run build && npm run check && node --test tests/sdk/*.test.ts",
+    "example": "node examples/02-enclosure.ts",
+    "agent": "node sdk/agent.ts",
+    "bench:agent": "node benchmarks/bench-agent.ts",
+    "bench:air": "node benchmarks/bench-air.ts",
+    "bench:lod": "node benchmarks/bench-lod.ts",
+    "bench:wave": "node benchmarks/bench-wave.ts",
+    "bench:v8": "node benchmarks/bench-v8.ts",
+    "view": "make viewer && ./Forge.app/Contents/MacOS/Forge",
+    "bench": "node benchmarks/bench.ts"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "node-addon-api": "^8.9.2",
+    "node-api-headers": "^1.4.0",
+    "typescript": "5.9.3"
+  },
+  "dependencies": {
+    "fflate": "0.8.2"
+  }
+}

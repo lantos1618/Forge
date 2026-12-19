@@ -8,7 +8,7 @@ The overlay and [comparison plot](docs/engine.md) use spectral data derived from
 
 Forge links [Jolt Physics](https://github.com/jrouwe/JoltPhysics/tree/v5.3.0) into the native 3D solver. The Make and CMake builds verify the source archive against SHA-256 `e7f9621e480646c434150e1fbe3a9410f4ec4b04ffe54791e0678326b741b918` before extraction.
 
-For an offline build, place the [release source archive](https://codeload.github.com/jrouwe/JoltPhysics/tar.gz/refs/tags/v5.3.0) at `cpp/build/deps/JoltPhysics-v5.3.0.tar.gz`. Forge includes the MIT licence in `Forge.app/Contents/Resources/Jolt-LICENSE.txt`. Keep a copy with any separately distributed binaries that include Jolt.
+For an offline build, place the [release source archive](https://codeload.github.com/jrouwe/JoltPhysics/tar.gz/refs/tags/v5.3.0) at `build/deps/JoltPhysics-v5.3.0.tar.gz`. Forge includes the MIT licence in `Forge.app/Contents/Resources/Jolt-LICENSE.txt`. Keep a copy with any separately distributed binaries that include Jolt.
 
 ### MIT licence
 
