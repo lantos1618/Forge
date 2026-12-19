@@ -63,3 +63,25 @@ node benchmarks/bench-v8.ts --mode 3d --backend gpu --pitch 9.83 --load loaded -
 ```
 
 For Windows, Linux or a portable Mac build, change `--backend gpu` to `--backend webgpu`. Use `--backend cpu --groups auto` for the reference. Run `npm run test:web` for offscreen rendering and live interaction checks. To require GPU compute and compare against the CPU, set `FORGE_TEST_WEBGPU=1` in your environment and run `node --test tests/sdk/v8_webgpu.test.ts`.
+
+### Hardware benchmark on Windows, Linux and macOS
+
+After building the addon, run `npm run bench:v8:gpu`. The [benchmark](../benchmarks/bench-v8-gpu.ts) launches six separate processes at the settings above. It checks the adapter, workgroup count, cell updates, simulation interval, final shaft speed, pressure trace and both audio clocks. It rejects software adapters and mixed CPU/GPU stepping. On a Metal-enabled Mac, use `npm run bench:v8:gpu -- --paired` to alternate the two backends and compare the traces directly.
+
+| Output under `build/v8-gpu/` | Contents |
+|---|---|
+| `trials.jsonl` | Per-trial timing, host, driver information where available, solver counters and trace lengths |
+| `summary.json` | Median throughput, time per request, speedup needed for 1× and reference identity |
+| `summary.md` | Report for GitHub Actions or local review |
+
+The standalone report uses the **recorded 0.1877× Metal median** above. A paired run measures Metal again on the same computer. These comparisons include CPU and driver costs. A Windows or Linux result compared with an M2 Pro measures two different systems.
+
+A [second set of six pairs at 7b05a5b](../benchmarks/results/v8-gpu-7b05a5b-m2-pro.jsonl) measured 0.0912× Metal and 0.0540× WebGPU on the M2 Pro. Both completed the same 17,203 gas steps and 1,352 crank steps per trial as the earlier series. Three interleaved checks of the previous revision also ran more slowly than the first series. The cause of the difference between sessions is unknown. Keep the series separate when comparing machines.
+
+### Running the benchmark on GitHub
+
+The [workflow](../.github/workflows/v8-gpu.yml) builds the native addon on standard runners and packages the exact sources for each OS. Pushes that change the workflow on Forge's `cpp` branch exercise both packages on standard runners. A green **Package check** means the addon loaded and the hardware-independent tests passed. Only **GPU** jobs execute the full hardware parity tests and benchmarks.
+
+For an isolated benchmark repository, install the workflow at `.github/workflows/v8-gpu.yml` on its default branch. Use a private repository and [restrict the runner group](https://docs.github.com/en/actions/how-tos/manage-runners/larger-runners/manage-larger-runners) to it. The two x64 runner labels are `forge-windows-gpu` and `forge-linux-gpu`. They need D3D12 on Windows or a working hardware Vulkan driver on Linux. A GPU exposed only to CUDA will not suffice.
+
+Dispatch **Full-resolution V8 GPU benchmark** from that default branch, supplying the full reviewed SHA currently at the tip of `lantos1618/Forge` branch `cpp`. The build rejects a different revision before executing its code. Each GPU job has a ten-minute timeout. It first checks CPU agreement, audio, checkpoint restore and reverse drive. Successful jobs publish their summaries and `v8-results-win32` or `v8-results-linux` artifacts for 14 days. A missing hardware adapter fails the run.
